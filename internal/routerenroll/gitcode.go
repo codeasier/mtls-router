@@ -50,13 +50,27 @@ type GitCode struct {
 	client           *http.Client
 	clientID, secret string
 	now              func() time.Time
+	callback         string
 }
 
 func NewGitCode(cfg Config) (*GitCode, error) {
 	if cfg.Validate() != nil {
 		return nil, ErrConfig
 	}
-	secret, err := readPrivateFile(cfg.ClientSecretFile, 16*1024)
+	return newGitCode(cfg.ClientID, cfg.ClientSecretFile, EnrollOrigin+"/enroll/gitcode/callback")
+}
+
+// NewRouterAuthGitCode shares the provider checks without loading a certificate
+// store or issuer. Neither caller can supply an arbitrary callback origin.
+func NewRouterAuthGitCode(clientID, secretFile string) (*GitCode, error) {
+	if !stableIDPattern.MatchString(clientID) || secretFile == "" {
+		return nil, ErrConfig
+	}
+	return newGitCode(clientID, secretFile, "https://gateway.codeasier.top/auth/gitcode/callback")
+}
+
+func newGitCode(clientID, secretFile, callback string) (*GitCode, error) {
+	secret, err := readPrivateFile(secretFile, 16*1024)
 	if err != nil {
 		return nil, ErrConfig
 	}
@@ -65,10 +79,14 @@ func NewGitCode(cfg Config) (*GitCode, error) {
 	if !boundedProviderToken(value) {
 		return nil, ErrConfig
 	}
-	return &GitCode{client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, clientID: cfg.ClientID, secret: value, now: time.Now}, nil
+	return &GitCode{client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, clientID: clientID, secret: value, now: time.Now, callback: callback}, nil
 }
 func (g *GitCode) AuthorizationURL(state string) string {
-	values := url.Values{"client_id": {g.clientID}, "redirect_uri": {EnrollOrigin + "/enroll/gitcode/callback"}, "response_type": {"code"}, "scope": {gitcodeScope}, "state": {state}}
+	callback := g.callback
+	if callback == "" {
+		callback = EnrollOrigin + "/enroll/gitcode/callback"
+	}
+	values := url.Values{"client_id": {g.clientID}, "redirect_uri": {callback}, "response_type": {"code"}, "scope": {gitcodeScope}, "state": {state}}
 	return authorizeURL + "?" + values.Encode()
 }
 func (g *GitCode) Exchange(ctx context.Context, code string) (GitCodeToken, error) {

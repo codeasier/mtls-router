@@ -49,6 +49,7 @@ jobs:
               - 'systemd/**'
               - 'deploy/**'
               - 'testdata/router-mtls-v1/**'
+              - 'testdata/router-auth-v1/**'
             frontend:
               - 'desktop/src/**'
               - 'desktop/package.json'
@@ -100,7 +101,7 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Shell tests
         run: make test-shell
-      - name: Install real nginx for enrollment TLS and CRL integration
+      - name: Install real nginx for authentication, enrollment TLS and CRL integration
         run: sudo apt-get update && sudo apt-get install -y nginx procps lsof
       - name: Test
         run: go test ./...

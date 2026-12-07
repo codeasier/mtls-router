@@ -1,0 +1,117 @@
+# Development template: include in http{}, provision DNS/server TLS/OAuth first.
+# Keep the old relay/enroll vhosts separate and protected during migration.
+log_format codeasier_auth_safe '$request_method $uri $status $body_bytes_sent $request_time';
+upstream codeasier_auth_control { server 127.0.0.1:19103; }
+upstream codeasier_auth_verifier { server unix:/run/codeasier-router-auth/verify.sock; }
+upstream codeasier_auth_models { server REPLACE_WITH_VERIFIED_BACKEND:20128; }
+map $codeasier_auth_status $codeasier_auth_code {
+    default ROUTER_SESSION_EXPIRED;
+    login_required ROUTER_LOGIN_REQUIRED;
+    session_expired ROUTER_SESSION_EXPIRED;
+}
+
+server {
+    listen 443 ssl;
+    server_name gateway.codeasier.top;
+    ssl_certificate /etc/nginx/tls/gateway-fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/gateway-key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_verify_client off;
+    client_header_timeout 5s;
+    client_body_timeout 10s;
+    client_max_body_size 16k;
+    access_log off;
+    error_log /var/log/nginx/codeasier-auth-error.log crit;
+
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 20s;
+    proxy_send_timeout 10s;
+    proxy_pass_request_headers off;
+    proxy_set_header Host gateway.codeasier.top;
+    proxy_set_header Content-Type $http_content_type;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header Authorization $http_authorization;
+
+    location = /auth/ready { proxy_pass http://codeasier_auth_control; }
+    location = /auth/native/start { proxy_pass http://codeasier_auth_control; }
+    location = /auth/native/verify { proxy_pass http://codeasier_auth_control; }
+    location = /auth/native/authorize { proxy_pass http://codeasier_auth_control; }
+    location = /auth/gitcode/callback { proxy_pass http://codeasier_auth_control; }
+    location = /auth/native/approve { proxy_pass http://codeasier_auth_control; }
+    location = /auth/native/poll { proxy_pass http://codeasier_auth_control; }
+    location = /auth/native/cancel { proxy_pass http://codeasier_auth_control; }
+    location = /auth/session { proxy_pass http://codeasier_auth_control; }
+    location = /auth/session/refresh { proxy_pass http://codeasier_auth_control; }
+    location = /auth/session/logout { proxy_pass http://codeasier_auth_control; }
+    location /auth/ { return 404; }
+    location = /version { return 404; }
+    location = /health { return 404; }
+
+    location = /_codeasier_verify {
+        internal;
+        proxy_pass http://codeasier_auth_verifier/auth/internal/verify;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host gateway.codeasier.top;
+        proxy_set_header X-Codeasier-Session $http_x_codeasier_session;
+    }
+    location @codeasier_login {
+        default_type application/json;
+        add_header X-Codeasier-Auth-Status $codeasier_auth_status always;
+        add_header Cache-Control no-store always;
+        return 401 '{"code":"$codeasier_auth_code","error":"$codeasier_auth_code"}';
+    }
+    location @codeasier_member {
+        default_type application/json;
+        add_header X-Codeasier-Auth-Status membership_required always;
+        add_header Cache-Control no-store always;
+        return 403 '{"code":"ORG_MEMBERSHIP_REQUIRED","error":"ORG_MEMBERSHIP_REQUIRED"}';
+    }
+    location @codeasier_unavailable {
+        default_type application/json;
+        add_header X-Codeasier-Auth-Status unavailable always;
+        add_header Cache-Control no-store always;
+        return 503 '{"code":"AUTH_UNAVAILABLE","error":"AUTH_UNAVAILABLE"}';
+    }
+
+    location / {
+        auth_request /_codeasier_verify;
+        auth_request_set $codeasier_auth_status $upstream_http_x_codeasier_auth_status;
+        error_page 401 = @codeasier_login;
+        error_page 403 = @codeasier_member;
+        # auth_request treats verifier statuses other than 2xx/401/403 as errors.
+        # proxy_intercept_errors off keeps model-side 500s out of this mapping.
+        error_page 500 = @codeasier_unavailable;
+        client_max_body_size 0;
+        proxy_pass http://codeasier_auth_models;
+        proxy_pass_request_headers on;
+        proxy_http_version 1.1;
+        proxy_set_header Connection close;
+        proxy_set_header X-Codeasier-Session "";
+        proxy_set_header X-Codeasier-Auth-Status "";
+        proxy_set_header X-Codeasier-Certificate-Status "";
+        proxy_set_header X-Codeasier-Client-Verify "";
+        proxy_set_header X-Codeasier-Client-Cert "";
+        proxy_set_header X-Codeasier-User "";
+        proxy_set_header X-Codeasier-Device "";
+        proxy_set_header X-Codeasier-Issuer "";
+        proxy_set_header X-Codeasier-Serial "";
+        proxy_hide_header X-Codeasier-Auth-Status;
+        proxy_hide_header X-Codeasier-Certificate-Status;
+        proxy_hide_header X-Codeasier-Session;
+        proxy_hide_header X-Codeasier-Client-Verify;
+        proxy_hide_header X-Codeasier-Client-Cert;
+        proxy_hide_header X-Codeasier-User;
+        proxy_hide_header X-Codeasier-Device;
+        proxy_hide_header X-Codeasier-Issuer;
+        proxy_hide_header X-Codeasier-Serial;
+        add_header X-Codeasier-Auth-Status $codeasier_auth_status always;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_intercept_errors off;
+        proxy_next_upstream off;
+        proxy_read_timeout 3600s;
+    }
+}

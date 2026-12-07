@@ -596,7 +596,7 @@ assert_filter_paths ci "$ci_scope_block" \
 assert_filter_paths go "$ci_scope_block" \
   '*.go' 'cmd/**/*.go' 'internal/**/*.go' 'go.mod' 'go.sum' 'setup.sh' \
   'setup.ps1' 'scripts/**' 'tests/setup_*.sh' 'Dockerfile' 'systemd/**' \
-  'deploy/**' 'testdata/router-mtls-v1/**'
+  'deploy/**' 'testdata/router-mtls-v1/**' 'testdata/router-auth-v1/**'
 assert_filter_paths frontend "$ci_scope_block" \
   'desktop/src/**' 'desktop/package.json' 'desktop/package-lock.json' \
   'desktop/.npmrc' 'desktop/.prettierignore' 'desktop/index.html' \

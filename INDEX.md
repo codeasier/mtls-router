@@ -144,6 +144,7 @@ Rust 侧绝不向 webview 暴露 shell/fs/http 权限（由 `lib.rs` 中的测�
 | `internal/routermeta` | [INDEX.md](internal/routermeta/INDEX.md) | `/version` 与 `/health` handler                                                                                                      |
 | `internal/certs`      | [INDEX.md](internal/certs/INDEX.md)      | PEM 解析为 client cert + CA pool                                                                                                     |
 | `internal/routerenroll` | [INDEX.md](internal/routerenroll/INDEX.md) | 个人设备自动领证合同、CSR/SPKI 绑定及独立证书控制面 |
+| `internal/routerauth` | [INDEX.md](internal/routerauth/INDEX.md) | 开发中的应用层会话准入服务、新 gateway origin、独立存储与无证书登录；生产客户端尚未切换 |
 | `internal/version`    | [INDEX.md](internal/version/INDEX.md)    | 链接期构建元数据变量                                                                                                                 |
 | `internal/log`        | [INDEX.md](internal/log/INDEX.md)        | 访问日志响应记录器                                                                                                                   |
 | `internal/tlspolicy`  | [INDEX.md](internal/tlspolicy/INDEX.md)  | TLS 最低版本解析                                                                                                                     |

@@ -13,7 +13,7 @@
 | `http.go` / `http_test.go` | `ValidateListen`、`NewHTTPServer`、`NewHandler`、`Serve`；显式 loopback、有界 HTTP、最小 ready、封闭访问日志与退出 |
 | `store.go` / `store_test.go` | `OpenStore`；证书专用 SQLite schema、单连接 immediate 事务、WAL/FULL、AES-256-GCM 与 epoch/user/token-version 绑定、重启/未知 schema/错误密钥拒绝 |
 | `store_unix.go` / `store_other.go` | Unix 服务账户所有权/0700/0600 与单主 OS 锁；非 Unix 签发主不支持且闭合拒绝 |
-| `policy.go` / `gitcode.go` / `gitcode_test.go` | `LoadConfig` / `ActivatePolicy` / `NewGitCode`；组织稳定 ID/epoch、固定 OAuth/user/membership、最小 scope、加密 token 版本与可信用户绑定 |
+| `policy.go` / `gitcode.go` / `gitcode_test.go` | `LoadConfig` / `ActivatePolicy` / `NewGitCode`；组织稳定 ID/epoch、固定 OAuth/user/membership、最小 scope、加密 token 版本与可信用户绑定；`NewRouterAuthGitCode` 仅为新会话服务复用提供商，固定 gateway 回调，不加载证书或改变旧回调 |
 | `issuer.go` / `issuer_test.go` | `LoadIssuer` / `NewIssuer` / `Issue`；P-256、匹配 PKCS#8、专用 clientAuth/pathLen=0 issuing CA、代码构造 URI 身份、随机 serial、期限上界 |
 | `ledger.go` / `ledger_test.go` | 私有 `issueAuthorized`；事务签发台账/设备绑定/幂等恢复/唯一 serial、无秘密 `CertificateSummary`、撤销意图与封闭审计 |
 | `admin.go` | `OpenAdmin`；仅服务账户私有目录权限保护的 `List` / `Revoke`，不读取秘密或取得签发能力，不创建公网管理 API |

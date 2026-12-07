@@ -1,0 +1,32 @@
+{
+  "version": "1",
+  "origin": "https://gateway.codeasier.top",
+  "callback_path": "/auth/gitcode/callback",
+  "session_header": "X-Codeasier-Session",
+  "status_header": "X-Codeasier-Auth-Status",
+  "access_ttl_seconds": 600,
+  "refresh_ttl_seconds": 2592000,
+  "membership_ttl_seconds": 300,
+  "login_ttl_seconds": 600,
+  "poll_interval_seconds": 5,
+  "native_start": {
+    "version": "1",
+    "device_kind": "cli",
+    "device_label": "synthetic-device",
+    "challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "challenge_method": "S256"
+  },
+  "session": {
+    "version": "1",
+    "access_token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "refresh_token": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+    "access_expires_at": 1800000600,
+    "refresh_expires_at": 1802592000,
+    "audience": "https://gateway.codeasier.top",
+    "session_id": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+    "policy_epoch": 1,
+    "user_id": "synthetic-user",
+    "username": "synthetic",
+    "organization_id": "synthetic-org"
+  }
+}
