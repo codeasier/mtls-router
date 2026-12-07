@@ -19,6 +19,7 @@ const HEADER_LIMIT: usize = 64 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct TrustTarget {
+    pub expected_auth: Option<router_contract::upstream_auth::UpstreamAuth>,
     pub authority: String,
     pub pid: i32,
     pub deployment_id: String,
@@ -26,6 +27,36 @@ pub struct TrustTarget {
     pub started_at: String,
     pub executable: String,
     pub binary_path: String,
+}
+
+impl TrustTarget {
+    pub fn from_discovery(
+        listener: &crate::manager_core::trustedrouter::Listener,
+        found: &crate::manager_core::trustedrouter::Discovery,
+        expected_auth: router_contract::upstream_auth::UpstreamAuth,
+        deployment_id: &str,
+        protocol_version: &str,
+    ) -> Result<Self, WorkbenchError> {
+        if !crate::manager_core::trustedrouter::trusted_state_matches(
+            found,
+            listener,
+            deployment_id,
+            protocol_version,
+        ) {
+            return Err(WorkbenchError::new(SafeKind::Identity));
+        }
+        let state = &found.state;
+        Ok(Self {
+            expected_auth: Some(expected_auth),
+            authority: listener.authority.clone(),
+            pid: state.pid,
+            deployment_id: deployment_id.into(),
+            protocol_version: protocol_version.into(),
+            started_at: state.process_started_at.clone(),
+            executable: state.process_executable.clone(),
+            binary_path: state.binary_path.clone(),
+        })
+    }
 }
 
 pub type DialFn = Arc<dyn Fn(&str) -> std::io::Result<TcpStream> + Send + Sync>;
@@ -121,8 +152,9 @@ impl BoundSession {
         let remote: WireVersion = serde_json::from_slice(&version.body)
             .map_err(|_| WorkbenchError::new(SafeKind::Identity))?;
         if remote.pid <= 0
-            || remote.upstream_auth != "per_user_mtls"
-            || remote.auth_protocol_version != "1"
+            || !target.expected_auth.is_some_and(|mode| {
+                mode.matches(&remote.upstream_auth, &remote.auth_protocol_version)
+            })
             || remote.pid != target.pid
             || remote.deployment_id != target.deployment_id
             || remote.management_protocol_version != target.protocol_version

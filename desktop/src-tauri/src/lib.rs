@@ -61,7 +61,12 @@ fn embedded_manager(data_dir: &str) -> ManagerClient {
         &ownership,
         std::path::Path::new(data_dir),
     ) {
-        Ok(runtime) => ManagerClient::new(Arc::new(production_factory(runtime))),
+        Ok(runtime) => {
+            let backend = runtime.backend.clone();
+            ManagerClient::new(Arc::new(production_factory(runtime))).with_router_trust(move || {
+                Some((backend.upstream_auth()?, backend.trusted_discovery()))
+            })
+        }
         Err(error) => ManagerClient::failed(error),
     }
 }

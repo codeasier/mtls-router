@@ -106,8 +106,11 @@ pub fn read(path: impl AsRef<Path>) -> Result<RouterState, StateError> {
             serde_json::from_slice(&data).map_err(|_| StateError::Corrupt)?;
         if record.schema_version != 1
             || record.owner != "cli"
-            || record.upstream_auth != "per_user_mtls"
-            || record.auth_protocol_version != "1"
+            || router_contract::upstream_auth::UpstreamAuth::from_markers(
+                &record.upstream_auth,
+                &record.auth_protocol_version,
+            )
+            .is_none()
             || record.pid <= 0
             || record.process_started_at.is_empty()
             || !Path::new(&record.process_executable).is_absolute()
@@ -253,6 +256,50 @@ mod tests {
         assert!(!protects_pid(&[&desktop], 0));
         assert!(!protects_pid(&[&desktop], 4102));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn private_cli_record_recognizes_both_generations_without_trusting_unknown_markers() {
+        use router_contract::upstream_auth::UpstreamAuth;
+        let dir = temp_path("private-cli");
+        router_identity::private_files::directory(&dir).unwrap();
+        let path = dir.join("router-state.json");
+        let mut record = router_contract::cli_state::ProcessRecord::new(
+            process::Identity {
+                pid: 91,
+                started_at: "start".into(),
+                executable: std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            },
+            "127.0.0.1:19099".into(),
+            "v1".into(),
+            "prod-a".into(),
+        );
+        for mode in [UpstreamAuth::PersonalMtls, UpstreamAuth::GitcodeOauth] {
+            record.upstream_auth = mode.kind().into();
+            record.auth_protocol_version = mode.protocol_version().into();
+            router_identity::private_files::atomic_write(
+                &path,
+                &serde_json::to_vec(&record).unwrap(),
+            )
+            .unwrap();
+            let state = read(&path).unwrap();
+            assert_eq!(state.listen_addr, "http://127.0.0.1:19099");
+            assert_eq!(state.process_started_at, "start");
+            assert_eq!(state.binary_path, record.process_executable);
+        }
+        record.auth_protocol_version = "99".into();
+        router_identity::private_files::atomic_write(&path, &serde_json::to_vec(&record).unwrap())
+            .unwrap();
+        assert_eq!(read(&path), Err(StateError::Corrupt));
+        record.auth_protocol_version = "1".into();
+        record.upstream_auth = "unknown".into();
+        router_identity::private_files::atomic_write(&path, &serde_json::to_vec(&record).unwrap())
+            .unwrap();
+        assert_eq!(read(&path), Err(StateError::Corrupt));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

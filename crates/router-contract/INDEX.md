@@ -8,6 +8,7 @@
 | `src/error.rs` | `CommandError` 与安全错误结构，桌面凭据错误转换留在桌面适配 |
 | `src/process.rs` | PID/OS start/executable 关联与完整身份下的信号 |
 | `src/cli_state.rs` | schema 1 无秘密 `ProcessRecord`、预期 XDG 路径及代码拥有的认证标记 |
+| `src/upstream_auth.rs` | 宿主选择的封闭认证代际；个人 mTLS 与 GitCode 会话即使协议均为 1 也不互认 |
 | `src/redaction.rs` | 字段白名单、PEM/API key/OAuth/原生证明清洗 |
 | `src/manager_diagnostics.rs` | 有界闭集诊断环，不保留原始 stderr |
 | `src/windows_security.rs` | Windows 当前用户 SID、保护 DACL 与私有权限检查 |

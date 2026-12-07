@@ -25,6 +25,7 @@ fn conformance_vectors_never_send_authorization_on_failure() {
         }
         if case["listen"].as_str() != Some("loopback") {
             let target = TrustTarget {
+                expected_auth: Some(router_contract::upstream_auth::UpstreamAuth::PersonalMtls),
                 authority: case["listen"]
                     .as_str()
                     .unwrap_or("10.66.0.2:19099")
@@ -80,6 +81,7 @@ fn conformance_vectors_never_send_authorization_on_failure() {
             }
         });
         let target = TrustTarget {
+            expected_auth: Some(router_contract::upstream_auth::UpstreamAuth::PersonalMtls),
             authority: server.authority(),
             pid: 91,
             deployment_id: "prod-a".into(),
@@ -160,9 +162,171 @@ fn version_response(
     (200, close, body)
 }
 
+#[test]
+fn session_workbench_never_sends_key_to_wrong_auth_or_process_generation() {
+    use router_contract::upstream_auth::UpstreamAuth;
+    use serde_json::json;
+
+    for expected_auth in [Some(UpstreamAuth::GitcodeOauth), None] {
+        for process_status in [Status::Genuine, Status::Stale, Status::Absent] {
+            for patch in [
+                json!({}),
+                json!({"upstream_auth":"per_user_mtls"}),
+                json!({"upstream_auth":"unknown"}),
+                json!({"upstream_auth":null}),
+                json!({"auth_protocol_version":"99"}),
+                json!({"pid":92}),
+                json!({"deployment_id":"other"}),
+                json!({"management_protocol_version":"3"}),
+            ] {
+                let allow = expected_auth.is_some()
+                    && process_status == Status::Genuine
+                    && patch.as_object().unwrap().is_empty();
+                let mut version = json!({
+                    "pid":91, "deployment_id":"prod-a", "management_protocol_version":"4",
+                    "upstream_auth":"gitcode_oauth", "auth_protocol_version":"1",
+                });
+                for (key, value) in patch.as_object().unwrap() {
+                    version[key] = value.clone();
+                }
+                let count = Arc::new(AtomicU64::new(0));
+                let observed = count.clone();
+                let server = TestHttp::start(move |request| {
+                    if !request.authorization.is_empty() {
+                        observed.fetch_add(1, Ordering::SeqCst);
+                    }
+                    match request.path.as_str() {
+                        "/version" => (200, "keep-alive", serde_json::to_vec(&version).unwrap()),
+                        "/health" => (200, "keep-alive", br#"{"status":"ok"}"#.to_vec()),
+                        _ => (200, "keep-alive", br#"{"data":[]}"#.to_vec()),
+                    }
+                });
+                let target = TrustTarget {
+                    expected_auth,
+                    authority: server.authority(),
+                    pid: 91,
+                    deployment_id: "prod-a".into(),
+                    protocol_version: "4".into(),
+                    started_at: "start".into(),
+                    executable: "/router".into(),
+                    binary_path: "/router".into(),
+                };
+                let hooks = ChannelHooks {
+                    validate: Some(Arc::new(move |_, _| Ok(process_status))),
+                    ..ChannelHooks::default()
+                };
+                let result = BoundSession::connect(
+                    &target,
+                    &hooks,
+                    Instant::now() + Duration::from_secs(2),
+                    Arc::new(AtomicBool::new(false)),
+                )
+                .and_then(|mut session| {
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    session.get(
+                        "/v1/models",
+                        "Bearer workbench-session-key-canary",
+                        deadline,
+                        1024,
+                    )?;
+                    session.post(
+                        "/v1/images/generations",
+                        "Bearer workbench-session-key-canary",
+                        b"{}",
+                        deadline,
+                        1024,
+                    )
+                });
+                assert_eq!(
+                    result.is_ok(),
+                    allow,
+                    "{expected_auth:?} {process_status:?} {patch}"
+                );
+                assert_eq!(count.load(Ordering::SeqCst), if allow { 2 } else { 0 });
+            }
+        }
+    }
+}
+
 struct TestReq {
     path: String,
     authorization: String,
+}
+
+#[test]
+fn workbench_uses_recorded_identity_instead_of_blessing_a_reused_pid() {
+    use crate::manager_core::trustedrouter::{
+        normalize_listener, Discovery, RemoteVersion, RouterIdentity,
+    };
+    use crate::manager_core::Classification;
+    use router_contract::upstream_auth::UpstreamAuth;
+
+    let keys = Arc::new(AtomicU64::new(0));
+    let observed = keys.clone();
+    let server = TestHttp::start(move |request| {
+        if !request.authorization.is_empty() {
+            observed.fetch_add(1, Ordering::SeqCst);
+        }
+        (200, "keep-alive", br#"{"pid":91,"deployment_id":"prod-a","management_protocol_version":"4","upstream_auth":"gitcode_oauth","auth_protocol_version":"1"}"#.to_vec())
+    });
+    let listener = normalize_listener(&server.authority()).unwrap();
+    let mut found = Discovery {
+        classification: Classification::ExternalCompatible,
+        owner: "cli".into(),
+        listen_addr: listener.router_base_url.clone(),
+        version: RemoteVersion {
+            pid: 91,
+            deployment_id: "prod-a".into(),
+            management_protocol_version: "4".into(),
+        },
+        state: RouterIdentity {
+            pid: 91,
+            owner: "cli".into(),
+            listen_addr: listener.router_base_url.clone(),
+            binary_path: "/recorded/router".into(),
+            process_started_at: "recorded-start".into(),
+            process_executable: "/recorded/router".into(),
+            deployment_id: "prod-a".into(),
+            management_protocol_version: "4".into(),
+        },
+    };
+    let target =
+        TrustTarget::from_discovery(&listener, &found, UpstreamAuth::GitcodeOauth, "prod-a", "4")
+            .unwrap();
+    let hooks = ChannelHooks {
+        validate: Some(Arc::new(|identity, binary| {
+            assert_eq!(identity.started_at, "recorded-start");
+            assert_eq!(identity.executable, "/recorded/router");
+            assert_eq!(binary, "/recorded/router");
+            Ok(Status::Stale)
+        })),
+        ..ChannelHooks::default()
+    };
+    let result = BoundSession::connect(
+        &target,
+        &hooks,
+        Instant::now() + Duration::from_secs(2),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .and_then(|mut session| {
+        session.get(
+            "/v1/models",
+            "Bearer reused-pid-key-canary",
+            Instant::now() + Duration::from_secs(2),
+            1024,
+        )
+    });
+    assert!(result.is_err());
+    assert_eq!(keys.load(Ordering::SeqCst), 0);
+    found.classification = Classification::UnknownOccupant;
+    assert!(TrustTarget::from_discovery(
+        &listener,
+        &found,
+        UpstreamAuth::GitcodeOauth,
+        "prod-a",
+        "4"
+    )
+    .is_err());
 }
 
 struct TestHttp {

@@ -7,7 +7,7 @@ use crate::error::{CommandError, Result};
 use crate::image_workbench::channel::TrustTarget;
 use crate::image_workbench::service::{EventSink, Readiness};
 use crate::image_workbench::{SafeKind, WorkbenchError};
-use crate::manager_core::process;
+use crate::manager_core::trustedrouter::normalize_listener;
 use crate::types::RouterStatus;
 
 pub const CHAT_DELTA_EVENT: &str = "workbench-chat-delta";
@@ -328,15 +328,24 @@ async fn bind_target(state: &AppState) -> Result<TrustTarget> {
         .pid
         .ok_or_else(|| CommandError::from(WorkbenchError::new(SafeKind::NotReady)))?
         as i32;
-    let identity = process::inspect(pid)
+    let listener = normalize_listener(&authority)
         .map_err(|_| CommandError::from(WorkbenchError::new(SafeKind::Identity)))?;
-    Ok(TrustTarget {
-        authority,
-        pid,
-        deployment_id: env!("MTLS_DEPLOYMENT_ID").to_owned(),
-        protocol_version: env!("MTLS_MANAGEMENT_PROTOCOL_VERSION").to_owned(),
-        started_at: identity.started_at,
-        executable: identity.executable.clone(),
-        binary_path: identity.executable,
-    })
+    let manager = state.manager.clone();
+    let (expected_auth, found) =
+        tauri::async_runtime::spawn_blocking(move || manager.router_trust())
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| CommandError::from(WorkbenchError::new(SafeKind::Identity)))?;
+    if found.state.pid != pid {
+        return Err(CommandError::from(WorkbenchError::new(SafeKind::Identity)));
+    }
+    TrustTarget::from_discovery(
+        &listener,
+        &found,
+        expected_auth,
+        env!("MTLS_DEPLOYMENT_ID"),
+        env!("MTLS_MANAGEMENT_PROTOCOL_VERSION"),
+    )
+    .map_err(CommandError::from)
 }

@@ -298,7 +298,16 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<(), E>>,
 {
-    match dispatch_management(&request, identity, provider, probe).await {
+    let management = if let Some(client) = proxy
+        .transport
+        .session_client()
+        .filter(|_| request.uri().path() == super::HEALTH_PATH)
+    {
+        Some(super::handlers::handle_session_health(&request, probe, client).await)
+    } else {
+        dispatch_management(&request, identity, provider, probe).await
+    };
+    match management {
         Some(response) => {
             let (parts, body) = response.into_parts();
             Response::from_parts(parts, body.map_err(|never| match never {}).boxed())

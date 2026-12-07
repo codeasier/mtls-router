@@ -119,6 +119,7 @@ React UI ──Tauri invoke──▶ Rust commands.rs ──ManagerClient (proto
 - Cleanup IPC 精确只发送 Agent、revision token 和漂移批准，不访问 `CredentialStore`、model flow、router 或模型目录；cleanup write 属于 non-replayable lifecycle 操作。
 - CSP：`default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' image-asset: http://image-asset.localhost; style-src 'self' 'unsafe-inline'`。未使用的 `asset:` 已去掉。
 - 对话生图数据在 `{data_dir}/image-workbench/`，不进入 `DesktopPaths` IPC，不写 IndexedDB，不读 `image-conversations/`；快照与错误不含 key、prompt、图片字节或绝对路径。存储契约：`version` 为写入方 schema，`min_reader_version` 为可安全读取的最老构建；加字段只升 `version`，破坏性变更才升 `min_reader_version`。损坏或不兼容时不自动覆盖、不扫盘删图；只有用户点重建才清空。
+- 认证代际由 `BuildInfo::upstream_auth()` 的封闭合同决定，经 backend 传给 discovery 与模型/用量 coordinator；工作台通过 `ManagerClient` 的原生只读回调取得同一 backend 的可信发现，使用记录的 PID/start/executable，不以状态中的 PID 重新 inspect 后授权。所有带 key 请求仍在同一不可重拨连接上复验 `/version` 和 OS 身份。`per_user_mtls/1` 与 `gitcode_oauth/1` 不互认，缺标记/未知模式不获 key；认证不兼容本身不授权终止进程。生产宿主仍为旧 mTLS，后续装配改用会话模式时预期代际随 BuildInfo 同步切换。
 - manager 握手在启动时校验：version、management protocol v4、deployment ID；v4 occupant 响应枚举、字段组合、标识上限和 token 规则均 fail closed。
 - Updater 公钥与 endpoint 只在 stable tag 构建的 runner 临时配置中注入；公钥指纹由 repository variable 固定，每个原生产物上传前均验证签名与公钥匹配。Tauri updater 签名独立于 Windows/macOS 平台签名/notarization；非 stable 构建不生成 updater 产物，私钥和密码只来自 GitHub Secrets，不写入仓库配置或日志。
 

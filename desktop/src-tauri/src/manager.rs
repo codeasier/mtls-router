@@ -77,12 +77,18 @@ struct ManagerReply {
 
 #[derive(Clone)]
 pub struct ManagerClient {
+    router_trust: Option<Arc<dyn Fn() -> Option<NativeRouterTrust> + Send + Sync>>,
     sender: mpsc::Sender<Call>,
     activity: Arc<ActivityState>,
     session_epoch: Arc<AtomicU64>,
     startup_error: Option<CommandError>,
     diagnostics: ManagerDiagnosticRing,
 }
+
+pub(crate) type NativeRouterTrust = (
+    router_contract::upstream_auth::UpstreamAuth,
+    crate::manager_core::trustedrouter::Discovery,
+);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ManagerActivity {
@@ -127,6 +133,7 @@ impl ManagerClient {
             diagnostics.clone(),
         ));
         Self {
+            router_trust: None,
             sender,
             activity,
             session_epoch,
@@ -146,6 +153,7 @@ impl ManagerClient {
         let stage = stage_for_code(&error.code);
         diagnostics.record(stage, error.code.clone());
         Self {
+            router_trust: None,
             sender,
             activity,
             session_epoch: Arc::new(AtomicU64::new(0)),
@@ -156,6 +164,19 @@ impl ManagerClient {
 
     pub fn last_diagnostic(&self) -> Option<ManagerDiagnostic> {
         self.diagnostics.last()
+    }
+
+    /// Native backend evidence, never reconstructed from IPC or an HTTP claim.
+    pub(crate) fn with_router_trust(
+        mut self,
+        trust: impl Fn() -> Option<NativeRouterTrust> + Send + Sync + 'static,
+    ) -> Self {
+        self.router_trust = Some(Arc::new(trust));
+        self
+    }
+
+    pub(crate) fn router_trust(&self) -> Option<NativeRouterTrust> {
+        self.router_trust.as_ref().and_then(|trust| trust())
     }
 
     pub fn is_busy(&self) -> bool {

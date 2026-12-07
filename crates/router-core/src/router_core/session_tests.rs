@@ -353,7 +353,7 @@ async fn session_upload_and_sse_remain_streaming_across_local_deactivation() {
 
 #[tokio::test]
 async fn session_management_starts_without_login_and_keeps_code_owned_auth_identity() {
-    let (_dir, client, _) = client(false);
+    let (dir, client, _) = client(false);
     let supervisor = RouterSupervisor::spawn(SupervisorConfig {
         defaults: RouterDefaults {
             listen_addr: "127.0.0.1:0".into(),
@@ -370,6 +370,12 @@ async fn session_management_starts_without_login_and_keeps_code_owned_auth_ident
     let address = supervisor.start().await.unwrap();
     let health = super::personal_tests::request(&address, "/health").await;
     assert_eq!(health.status(), 200);
+    let body = health.into_body().collect().await.unwrap().to_bytes();
+    let health: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(health["status"], "degraded");
+    assert_eq!(health["auth"]["status"], "logged_out");
+    assert_eq!(health["auth"]["remote_revocation_pending"], false);
+    assert_eq!(health["auth"].as_object().unwrap().len(), 2);
     let version = super::personal_tests::request(&address, "/version")
         .await
         .into_body()
@@ -382,6 +388,112 @@ async fn session_management_starts_without_login_and_keeps_code_owned_auth_ident
     assert_eq!(version["auth_protocol_version"], "1");
     let missing = super::personal_tests::request(&address, "/v1/models").await;
     assert_eq!(missing.status(), 401);
+    write_state(
+        &dir,
+        &serde_json::json!({"schema_version":99,"access_token":"health-secret-canary"}),
+    );
+    let health = super::personal_tests::request(&address, "/health").await;
+    assert_eq!(health.status(), 200);
+    let body = health.into_body().collect().await.unwrap().to_bytes();
+    let health: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(health["status"], "degraded");
+    assert_eq!(health["auth"]["status"], "unavailable");
+    assert!(!String::from_utf8_lossy(&body).contains("health-secret-canary"));
+    supervisor.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn session_management_ignores_proxy_saturation_and_slow_auth_probe() {
+    let (_dir, client, token) = client(true);
+    let started = Arc::new(Notify::new());
+    let server = start_https_handler({
+        let started = started.clone();
+        move |request| {
+            let started = started.clone();
+            let token = token.clone();
+            async move {
+                match request.uri().path() {
+                    "/auth/session" => {
+                        assert_eq!(
+                            request.headers()["authorization"],
+                            format!("Bearer {token}")
+                        );
+                        assert!(request.headers().get("x-api-key").is_none());
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        Response::builder()
+                            .status(503)
+                            .header("X-Codeasier-Auth-Status", "unavailable")
+                            .body(boxed_bytes("{}"))
+                            .unwrap()
+                    }
+                    "/v1/hang" => {
+                        started.notify_one();
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        Response::new(boxed_bytes("{}"))
+                    }
+                    _ => panic!("management path reached upstream"),
+                }
+            }
+        }
+    })
+    .await;
+    let supervisor = RouterSupervisor::spawn(SupervisorConfig {
+        defaults: RouterDefaults {
+            listen_addr: "127.0.0.1:0".into(),
+            upstream_url: server.url.clone(),
+            timeout: Duration::from_secs(1),
+            ..RouterDefaults::default()
+        },
+        env: RouterEnv::default(),
+        flags: RouterFlags::default(),
+        materials: TlsMaterials::session_fixture(
+            client,
+            server.url.parse().unwrap(),
+            server.certs.ca.clone(),
+        ),
+        identity: BuildInfo::default().with_session_auth(),
+        limits: SupervisorLimits {
+            request_timeout: Duration::from_millis(50),
+            max_concurrent_requests: 1,
+            ..SupervisorLimits::default()
+        },
+        logger: None,
+    });
+    let address = supervisor.start().await.unwrap();
+    let first = tokio::spawn({
+        let address = address.clone();
+        async move {
+            super::personal_tests::request(&address, "/v1/hang")
+                .await
+                .status()
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(1), started.notified())
+        .await
+        .unwrap();
+    let second = tokio::spawn({
+        let address = address.clone();
+        async move {
+            super::personal_tests::request(&address, "/v1/hang")
+                .await
+                .status()
+        }
+    });
+    assert_eq!(
+        super::personal_tests::request(&address, "/version")
+            .await
+            .status(),
+        200
+    );
+    let health = super::personal_tests::request(&address, "/health").await;
+    assert_eq!(health.status(), 200);
+    let body = health.into_body().collect().await.unwrap().to_bytes();
+    let health: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(health["status"], "degraded");
+    assert_eq!(health["auth"]["status"], "unavailable");
+    assert_eq!(first.await.unwrap(), 504);
+    assert_eq!(second.await.unwrap(), 504);
+    assert_eq!(supervisor.status().max_active_requests, 1);
     supervisor.shutdown().await.unwrap();
 }
 

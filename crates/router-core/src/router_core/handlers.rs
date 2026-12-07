@@ -70,6 +70,17 @@ impl BuildInfo {
         self
     }
 
+    pub fn upstream_auth(&self) -> Option<router_contract::upstream_auth::UpstreamAuth> {
+        use router_contract::upstream_auth::UpstreamAuth;
+        if self.session_auth {
+            Some(UpstreamAuth::GitcodeOauth)
+        } else if self.personal_auth {
+            Some(UpstreamAuth::PersonalMtls)
+        } else {
+            None
+        }
+    }
+
     pub fn commit(&self) -> &str {
         &self.commit
     }
@@ -138,19 +149,12 @@ pub fn handle_version<B>(
     payload.insert("pid".to_owned(), Value::from(std::process::id()));
     payload.remove("upstream_auth");
     payload.remove("auth_protocol_version");
-    if identity.personal_auth {
+    if let Some(mode) = identity.upstream_auth() {
+        payload.insert("upstream_auth".into(), Value::String(mode.kind().into()));
         payload.insert(
-            "upstream_auth".into(),
-            Value::String("per_user_mtls".into()),
+            "auth_protocol_version".into(),
+            Value::String(mode.protocol_version().into()),
         );
-        payload.insert("auth_protocol_version".into(), Value::String("1".into()));
-    }
-    if identity.session_auth {
-        payload.insert(
-            "upstream_auth".into(),
-            Value::String("gitcode_oauth".into()),
-        );
-        payload.insert("auth_protocol_version".into(), Value::String("1".into()));
     }
     json_response(StatusCode::OK, Value::Object(payload), false)
 }
@@ -164,18 +168,48 @@ where
         return method_not_allowed();
     }
 
-    let body = match probe().await {
-        Ok(()) => json!({
+    json_response(StatusCode::OK, health_payload(probe().await.is_ok()), false)
+}
+
+pub(super) async fn handle_session_health<B, F, Fut, E>(
+    request: &Request<B>,
+    probe: F,
+    client: &router_auth::NativeClient,
+) -> Response<Full<Bytes>>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<(), E>>,
+{
+    if request.method() != Method::GET {
+        return method_not_allowed();
+    }
+    let reachable = probe().await.is_ok();
+    let summary = client.summary().await;
+    let mut body = health_payload(reachable && summary.is_ok());
+    // Only lifecycle state is public here, never account, device proof or tokens.
+    body["auth"] = match summary {
+        Ok(summary) => json!({
+            "status": summary.phase,
+            "remote_revocation_pending": summary.remote_revocation_pending,
+        }),
+        Err(_) => json!({"status": "unavailable"}),
+    };
+    json_response(StatusCode::OK, body, false)
+}
+
+fn health_payload(reachable: bool) -> Value {
+    if reachable {
+        json!({
             "status": "ok",
             "upstream": "reachable",
-        }),
-        Err(_) => json!({
+        })
+    } else {
+        json!({
             "status": "degraded",
             "upstream": "unreachable",
             "error": HEALTH_PROBE_FAILED,
-        }),
-    };
-    json_response(StatusCode::OK, body, false)
+        })
+    }
 }
 
 /// Exact-path dispatcher for `/version` and `/health`. Other paths, including
@@ -355,6 +389,37 @@ mod tests {
         .2;
         assert_eq!(first["started_at"], "2026-06-21T00:00:00Z");
         assert_eq!(second["started_at"], "2026-06-21T00:00:00Z");
+    }
+
+    #[tokio::test]
+    async fn version_auth_generation_cannot_be_negotiated_by_extra_metadata() {
+        let provider = || {
+            let mut extra = Map::new();
+            extra.insert("upstream_auth".into(), json!("forged"));
+            extra.insert("auth_protocol_version".into(), json!("99"));
+            extra
+        };
+        for (identity, kind) in [
+            (BuildInfo::default(), None),
+            (
+                BuildInfo::default().with_personal_auth(),
+                Some("per_user_mtls"),
+            ),
+            (
+                BuildInfo::default().with_session_auth(),
+                Some("gitcode_oauth"),
+            ),
+        ] {
+            let (_, _, value) = body_json(handle_version(
+                &get(VERSION_PATH),
+                &identity,
+                Some(&provider),
+            ))
+            .await;
+            assert_eq!(value["upstream_auth"].as_str(), kind);
+            assert_eq!(value["auth_protocol_version"].as_str(), kind.map(|_| "1"));
+            assert_eq!(value["management_protocol_version"], "4");
+        }
     }
 
     #[tokio::test]
