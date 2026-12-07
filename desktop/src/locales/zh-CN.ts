@@ -1,13 +1,14 @@
 export const zhCN = {
   "identity.title": "GitCode 身份认证",
-  "identity.phase.disconnected": "需要登录",
-  "identity.phase.authorizing": "等待浏览器授权",
-  "identity.phase.connected": "已认证",
-  "identity.phase.renewing": "正在自动刷新",
-  "identity.phase.expired": "登录已过期，请重新登录",
-  "identity.phase.reauth_required": "需要重新登录",
-  "identity.phase.rejected": "当前授权已失效，请重新登录",
-  "identity.phase.revocation_pending": "本地已退出登录",
+  "identity.phase.logged_out": "需要登录",
+  "identity.phase.login_pending": "等待浏览器授权",
+  "identity.phase.authenticated": "已认证",
+  "identity.phase.refreshing": "正在自动刷新",
+  "identity.phase.login_expired": "登录已过期，请重新登录",
+  "identity.phase.needs_login": "需要重新登录",
+  "identity.phase.membership_required": "当前账号不是指定组织成员，无法准入",
+  "identity.phase.unavailable": "认证暂时不可用，请稍后重试",
+  "identity.phase.logout_pending": "本地已退出登录",
   "identity.keyIndependent":
     "请先使用 GitCode 账号完成身份认证以继续使用控制台；模型调用仍使用原 API 密钥，Agent 配置保持不变。",
   "identity.account": "账号 ID：{user}",
@@ -17,20 +18,26 @@ export const zhCN = {
   "identity.confirm":
     "请在浏览器确认登录并核对确认码 {code}；完成后将自动进入应用。",
   "identity.failed": "登录认证暂时未完成，可重试或重新发起登录。",
-  "identity.error.certServiceUnavailable":
-    "认证服务不可用，请检查网络或稍后重试（CERT_SERVICE_UNAVAILABLE）。",
-  "identity.error.certReauthRequired":
-    "GitCode 授权已失效，请重新登录（CERT_REAUTH_REQUIRED）。",
+  "identity.error.serviceUnavailable":
+    "认证服务不可用，请检查网络或稍后重试（AUTH_UNAVAILABLE）。",
+  "identity.error.loginRequired": "会话已失效，请重新登录。",
+  "identity.error.loginExpired": "本次登录已过期，请重新发起登录。",
+  "identity.error.loginDenied": "浏览器中已拒绝本次登录，可重新发起登录。",
+  "identity.error.loginCancelled": "本次登录已取消。",
   "identity.error.operationConflict":
-    "已有认证操作尚未完成，请稍后重试（CERT_OPERATION_CONFLICT）。",
+    "已有认证操作尚未完成，请稍后重试（AUTH_OPERATION_CONFLICT）。",
   "identity.error.storageUnavailable":
-    "无法读取本地登录状态存储（IDENTITY_STORAGE_UNAVAILABLE）。",
-  "identity.error.busy": "认证服务繁忙，请稍后重试（IDENTITY_BUSY）。",
+    "无法读取本地会话存储（AUTH_STORAGE_UNAVAILABLE）。",
+  "identity.error.busy": "认证操作繁忙或轮询过快，请稍后重试。",
   "identity.error.invalidState":
-    "本地登录状态异常，请重新登录（IDENTITY_STATE_INVALID）。",
+    "本地会话状态异常，已停止使用；请导出诊断后按恢复指南处理（AUTH_STATE_INVALID）。",
   "identity.connect": "连接 GitCode 账号",
   "identity.renew": "刷新登录状态",
-  "identity.disconnect": "取消并重置",
+  "identity.disconnect": "退出 GitCode 登录",
+  "identity.cancel": "取消登录",
+  "identity.maintenance": "更新与诊断",
+  "identity.browserNotOpened":
+    "未能自动打开浏览器，请复制上方链接到浏览器完成登录。",
   "app.homeAria": "CodeasierRouter 首页",
   "app.navigationAria": "主导航",
   "app.localMode": "本地模式",

@@ -98,6 +98,108 @@ async fn login(c: &NativeClient) {
 }
 
 #[tokio::test]
+async fn native_maintenance_completes_login_refreshes_and_recovers_offline_logout() {
+    let temp = Temp::new();
+    let clock = Arc::new(AtomicI64::new(1800000000));
+    let online = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let h: Handler = {
+        let online = online.clone();
+        let refreshes = refreshes.clone();
+        let clock = clock.clone();
+        Arc::new(move |route, _| {
+            let online = online.clone();
+            let refreshes = refreshes.clone();
+            let clock = clock.clone();
+            Box::pin(async move {
+                if !online.load(Ordering::SeqCst) {
+                    return Err(AuthError::Unavailable);
+                }
+                match route {
+                    Route::Start => reply(201, json!(started())),
+                    Route::Poll => reply(
+                        200,
+                        json!({"status":"authenticated","session":session(1800000000,1,2)}),
+                    ),
+                    Route::Refresh => {
+                        refreshes.fetch_add(1, Ordering::SeqCst);
+                        reply(200, json!(session(clock.load(Ordering::SeqCst), 4, 5)))
+                    }
+                    Route::Cancel | Route::Logout => reply(204, Value::Null),
+                }
+            })
+        })
+    };
+    let c = client(&temp, h.clone(), clock.clone());
+    assert_eq!(c.maintain().await.unwrap().phase, "logged_out");
+    c.begin("desktop", "Synthetic desktop").await.unwrap();
+    assert_eq!(c.maintain().await.unwrap().phase, "authenticated");
+    assert_eq!(refreshes.load(Ordering::SeqCst), 0);
+    clock.store(1800000571, Ordering::SeqCst);
+    assert_eq!(c.maintain().await.unwrap().phase, "authenticated");
+    assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+    online.store(false, Ordering::SeqCst);
+    assert_eq!(c.logout().await.unwrap().phase, "logout_pending");
+    let restarted = client(&temp, h, clock);
+    assert!(
+        restarted
+            .maintain()
+            .await
+            .unwrap()
+            .remote_revocation_pending
+    );
+    online.store(true, Ordering::SeqCst);
+    assert_eq!(restarted.maintain().await.unwrap().phase, "logged_out");
+    assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn maintenance_does_not_replay_failed_exchange_or_resume_cancelled_login() {
+    for failure in [
+        AuthError::Unavailable,
+        AuthError::LoginDenied,
+        AuthError::MembershipRequired,
+    ] {
+        let temp = Temp::new();
+        let polls = Arc::new(AtomicUsize::new(0));
+        let handler: Handler = {
+            let polls = polls.clone();
+            Arc::new(move |route, _| {
+                let polls = polls.clone();
+                Box::pin(async move {
+                    match route {
+                        Route::Start => reply(201, json!(started())),
+                        Route::Poll => {
+                            polls.fetch_add(1, Ordering::SeqCst);
+                            Err(failure)
+                        }
+                        Route::Cancel | Route::Logout => reply(204, Value::Null),
+                        _ => panic!("failed login must not refresh"),
+                    }
+                })
+            })
+        };
+        let c = client(&temp, handler, Arc::new(AtomicI64::new(1800000000)));
+        c.begin("desktop", "Synthetic desktop").await.unwrap();
+        assert_eq!(c.maintain().await.unwrap_err(), failure);
+        let summary = c.maintain().await.unwrap();
+        assert_eq!(
+            summary.phase,
+            if failure == AuthError::MembershipRequired {
+                "membership_required"
+            } else {
+                "needs_login"
+            }
+        );
+        assert_eq!(summary.last_error.as_deref(), Some(failure.code()));
+        c.begin("desktop", "Replacement login").await.unwrap();
+        c.logout().await.unwrap();
+        assert_eq!(c.maintain().await.unwrap().phase, "logged_out");
+        assert_eq!(polls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
 async fn shared_fixture_and_private_store_are_independent_from_identity_and_keys() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../testdata/router-auth-v1/protocol.json"

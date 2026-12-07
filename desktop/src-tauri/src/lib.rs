@@ -135,10 +135,10 @@ fn build_app() -> tauri::Result<tauri::App<tauri::Wry>> {
             let paths = paths::resolve()?;
             let credentials = load_credentials(std::path::PathBuf::from(&paths.credentials_path));
             let manager = embedded_manager(&paths.data_dir);
-            if let Ok(identity) = runtime::identity_client(std::path::Path::new(&paths.data_dir)) {
+            if let Ok(auth) = runtime::auth_client(std::path::Path::new(&paths.data_dir)) {
                 tauri::async_runtime::spawn(async move {
                     let (_hold, stop) = tokio::sync::watch::channel(false);
-                    identity.run_maintenance(stop).await;
+                    auth.run_maintenance(stop).await;
                 });
             }
             let diagnostics = diagnostic_snapshot::DiagnosticStore::with_recorded_state(

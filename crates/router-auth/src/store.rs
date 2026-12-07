@@ -191,14 +191,18 @@ impl fmt::Debug for AuthStore {
     }
 }
 impl AuthStore {
-    pub fn open(data_dir: &Path) -> Result<Self> {
+    /// Keep local management available; every credential read still validates state.
+    pub fn for_runtime(data_dir: &Path) -> Result<Self> {
         let root = data_dir.join("auth");
         private_files::directory(&root)?;
-        let store = Self {
+        Ok(Self {
             root,
             #[cfg(test)]
             fail_write: Default::default(),
-        };
+        })
+    }
+    pub fn open(data_dir: &Path) -> Result<Self> {
+        let store = Self::for_runtime(data_dir)?;
         let _ = store.read_sync()?;
         Ok(store)
     }

@@ -92,12 +92,14 @@ export function createMockDesktopApi(
   let autostart = true;
   let identity: IdentitySummary = {
     generation: 0,
-    phase: "disconnected",
-    user_id: null,
-    device_id: null,
-    expires_at: null,
-    revocation_pending: false,
-    error_code: null,
+    phase: "logged_out",
+    account: null,
+    access_expires_at: null,
+    refresh_expires_at: null,
+    verification_uri: null,
+    short_code: null,
+    remote_revocation_pending: false,
+    last_error: null,
   };
   let identityTicks = 0;
   let revision = 0;
@@ -147,13 +149,19 @@ export function createMockDesktopApi(
 
   return {
     getIdentityStatus: async () => {
-      if (identity.phase === "authorizing" && ++identityTicks >= 2)
+      if (identity.phase === "login_pending" && ++identityTicks >= 2)
         identity = {
           ...identity,
-          phase: "connected",
-          user_id: "mock-member",
-          device_id: "b5c2fb58-d5e8-4dc2-9b04-38209df797d0",
-          expires_at: Math.floor(Date.now() / 1000) + 30 * 86400,
+          phase: "authenticated",
+          account: {
+            user_id: "mock-member",
+            username: "mock-member",
+            organization_id: "mock-org",
+          },
+          access_expires_at: Math.floor(Date.now() / 1000) + 600,
+          refresh_expires_at: Math.floor(Date.now() / 1000) + 30 * 86400,
+          verification_uri: null,
+          short_code: null,
         };
       return structuredClone(identity);
     },
@@ -161,15 +169,18 @@ export function createMockDesktopApi(
       identity = {
         ...identity,
         generation: identity.generation + 1,
-        phase: "authorizing",
-        user_id: null,
-        device_id: null,
-        expires_at: null,
+        phase: "login_pending",
+        account: null,
+        access_expires_at: null,
+        refresh_expires_at: null,
+        verification_uri:
+          "https://gateway.codeasier.top/auth/native/verify?transaction=mock",
+        short_code: "ABCD-EFGH",
       };
       identityTicks = 0;
       return {
         verification_uri:
-          "https://enroll.codeasier.top/enroll/native/verify?transaction=mock",
+          "https://gateway.codeasier.top/auth/native/verify?transaction=mock",
         short_code: "ABCD-EFGH",
         browser_opened: true,
       };
@@ -179,11 +190,13 @@ export function createMockDesktopApi(
       identity = {
         ...identity,
         generation: identity.generation + 1,
-        phase: "revocation_pending",
-        user_id: null,
-        device_id: null,
-        expires_at: null,
-        revocation_pending: true,
+        phase: "logout_pending",
+        account: null,
+        access_expires_at: null,
+        refresh_expires_at: null,
+        verification_uri: null,
+        short_code: null,
+        remote_revocation_pending: true,
       };
       return structuredClone(identity);
     },

@@ -389,7 +389,14 @@ function AppContent({ api }: { api: DesktopApi }) {
         </header>
 
         <div className="main-scroll">
-          <IdentityPanel api={api} />
+          <IdentityPanel
+            api={api}
+            maintenance={
+              activeSection === "settings" || activeSection === "logs"
+            }
+            onMaintenance={() => navigate("settings")}
+            confirmationPending={pendingLeave !== null}
+          />
           {blockedLeaveAttempt > 0 && (
             <p
               key={blockedLeaveAttempt}

@@ -783,6 +783,49 @@ impl NativeClient {
         let _ = self.recover_cleanup().await;
         self.summary().await
     }
+
+    /// Native hosts drive this independently of WebView polling or model traffic.
+    pub async fn maintain(&self) -> Result<AuthSummary> {
+        let summary = self.recover().await?;
+        if summary.verification_uri.is_some() {
+            self.poll().await?;
+        } else if summary.account.is_some() {
+            self.access_token().await?;
+        }
+        self.summary().await
+    }
+
+    pub async fn run_maintenance(&self, mut stop: tokio::sync::watch::Receiver<bool>) {
+        let mut failures = 0u32;
+        loop {
+            if *stop.borrow() {
+                break;
+            }
+            let result = tokio::select! {
+                _ = stop.changed() => break,
+                result = self.maintain() => result,
+            };
+            let seconds = match result {
+                Ok(summary) => {
+                    failures = 0;
+                    if summary.verification_uri.is_some() {
+                        5
+                    } else {
+                        15
+                    }
+                }
+                Err(_) => {
+                    failures = (failures + 1).min(4);
+                    (5u64 << failures).min(60)
+                }
+            };
+            tokio::select! {
+                _ = stop.changed() => break,
+                _ = tokio::time::sleep(Duration::from_secs(seconds)) => {}
+            }
+        }
+    }
+
     async fn cleanup(&self) -> Result<()> {
         let _operation = self.store.operation_lock("cleanup.lock").await?;
         let now = (self.now)();

@@ -6,6 +6,8 @@ CodeasierRouter 是面向 AI 编码 Agent 的本地反向代理，在 `127.0.0.1
 
 代理会透明转发请求体和 Server-Sent Events 响应。它不做协议转换：本地流量是 HTTP，上游流量是带 mTLS 的 HTTPS。
 
+**开发分支说明：**桌面现已使用 GitCode 组织原生会话和模型 API key 访问 `https://gateway.codeasier.top`，无需客户端证书。迁移期间 CLI 与现有发布版本保留证书认证。登录、退出与恢复见[应用层认证](APPLICATION-AUTH.md)；生产网关与平台验收仍待完成。
+
 ## 分发说明：历史 Go CLI
 
 > 历史 Go `mtls-router` / `mtls-router-manager`、setup 和服务包装继续冻结在 **v0.4.1** 及更早 tag，新版本不重建、不覆盖。新的 Rust Linux CLI 仅使用 `CodeasierRouter-cli-linux-amd64.tar.gz` / `CodeasierRouter-cli-linux-arm64.tar.gz` 及校验/GitHub provenance，与桌面包和 updater feed 分离，见 [Linux CLI](LINUX-CLI.md)。

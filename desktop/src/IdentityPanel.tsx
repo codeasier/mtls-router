@@ -4,32 +4,59 @@ import type { DesktopApi, IdentityAuthorization, IdentitySummary } from "./ipc";
 import type { TranslationKey } from "./locales/zh-CN";
 
 const phases = new Set([
-  "disconnected",
-  "authorizing",
-  "connected",
-  "renewing",
-  "expired",
-  "reauth_required",
-  "revocation_pending",
-  "rejected",
+  "logged_out",
+  "login_pending",
+  "authenticated",
+  "refreshing",
+  "login_expired",
+  "needs_login",
+  "logout_pending",
+  "membership_required",
+  "unavailable",
 ]);
 
 const errorMessages: Record<string, TranslationKey> = {
-  CERT_SERVICE_UNAVAILABLE: "identity.error.certServiceUnavailable",
-  CERT_REAUTH_REQUIRED: "identity.error.certReauthRequired",
-  CERT_OPERATION_CONFLICT: "identity.error.operationConflict",
-  IDENTITY_STORAGE_UNAVAILABLE: "identity.error.storageUnavailable",
-  IDENTITY_BUSY: "identity.error.busy",
-  IDENTITY_STATE_INVALID: "identity.error.invalidState",
+  AUTH_UNAVAILABLE: "identity.error.serviceUnavailable",
+  ROUTER_LOGIN_REQUIRED: "identity.error.loginRequired",
+  ROUTER_SESSION_EXPIRED: "identity.error.loginRequired",
+  AUTH_LOGIN_EXPIRED: "identity.error.loginExpired",
+  AUTH_LOGIN_DENIED: "identity.error.loginDenied",
+  AUTH_LOGIN_CANCELLED: "identity.error.loginCancelled",
+  ORG_MEMBERSHIP_REQUIRED: "identity.phase.membership_required",
+  AUTH_OPERATION_CONFLICT: "identity.error.operationConflict",
+  AUTH_STORAGE_UNAVAILABLE: "identity.error.storageUnavailable",
+  AUTH_BUSY: "identity.error.busy",
+  AUTH_SLOW_DOWN: "identity.error.busy",
+  AUTH_STATE_INVALID: "identity.error.invalidState",
 };
 
-export function IdentityPanel({ api }: { api: DesktopApi }) {
+function errorCode(error: unknown): string | null {
+  return typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+    ? error.code
+    : null;
+}
+
+export function IdentityPanel({
+  api,
+  maintenance = false,
+  onMaintenance,
+  confirmationPending = false,
+}: {
+  api: DesktopApi;
+  maintenance?: boolean;
+  onMaintenance?: () => void;
+  confirmationPending?: boolean;
+}) {
   const { t } = useI18n();
   const [summary, setSummary] = useState<IdentitySummary | null>(null);
   const [authorization, setAuthorization] =
     useState<IdentityAuthorization | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [operationError, setOperationError] = useState<string | null>(null);
   const epoch = useRef({ value: 0 });
   const working = useRef(false);
   const refresh = useCallback(async () => {
@@ -39,10 +66,15 @@ export function IdentityPanel({ api }: { api: DesktopApi }) {
       const next = await api.getIdentityStatus();
       if (current !== epoch.current.value) return;
       setSummary(next);
-      setFailed(Boolean(next.error_code));
-      if (next.phase !== "authorizing") setAuthorization(null);
-    } catch {
-      if (current === epoch.current.value) setFailed(true);
+      setFailed(Boolean(next.last_error));
+      setAuthorization((current) =>
+        current?.verification_uri === next.verification_uri ? current : null,
+      );
+    } catch (error) {
+      if (current === epoch.current.value) {
+        setFailed(true);
+        setOperationError(errorCode(error));
+      }
     }
   }, [api]);
   useEffect(() => {
@@ -60,6 +92,7 @@ export function IdentityPanel({ api }: { api: DesktopApi }) {
     const current = ++epoch.current.value;
     setBusy(true);
     setFailed(false);
+    setOperationError(null);
     try {
       if (operation === "connect") {
         const next = await api.connectIdentity?.();
@@ -70,8 +103,11 @@ export function IdentityPanel({ api }: { api: DesktopApi }) {
         await api.disconnectIdentity?.();
         if (current === epoch.current.value) setAuthorization(null);
       }
-    } catch {
-      if (current === epoch.current.value) setFailed(true);
+    } catch (error) {
+      if (current === epoch.current.value) {
+        setFailed(true);
+        setOperationError(errorCode(error));
+      }
     } finally {
       working.current = false;
       if (current === epoch.current.value) {
@@ -80,20 +116,34 @@ export function IdentityPanel({ api }: { api: DesktopApi }) {
       }
     }
   }
-  if (!api.getIdentityStatus) return null;
+  if (!api.getIdentityStatus || confirmationPending) return null;
   const phase =
-    summary && phases.has(summary.phase) ? summary.phase : "disconnected";
-  const active = phase === "connected" || phase === "renewing";
-  if (active && !failed && !summary?.error_code) return null;
-  const errorText =
-    (summary?.error_code && errorMessages[summary.error_code]) ||
-    "identity.failed";
+    summary && phases.has(summary.phase) ? summary.phase : "logged_out";
+  const active = phase === "authenticated" || phase === "refreshing";
+  if (active && !failed && !summary?.last_error && !maintenance) return null;
+  const code = operationError ?? summary?.last_error;
+  const errorText = (code && errorMessages[code]) || "identity.failed";
+  const pending =
+    authorization ??
+    (summary?.verification_uri && summary.short_code
+      ? {
+          verification_uri: summary.verification_uri,
+          short_code: summary.short_code,
+          browser_opened: true,
+        }
+      : null);
   return (
-    <div className="dialog-backdrop identity-backdrop">
+    <div
+      className={
+        maintenance
+          ? "identity-maintenance"
+          : "dialog-backdrop identity-backdrop"
+      }
+    >
       <section
         className="identity-panel"
-        role="dialog"
-        aria-modal="true"
+        role={maintenance ? "region" : "dialog"}
+        aria-modal={maintenance ? undefined : true}
         aria-label={t("identity.title")}
         aria-busy={busy}
       >
@@ -113,19 +163,25 @@ export function IdentityPanel({ api }: { api: DesktopApi }) {
         </header>
         <div className="identity-panel__copy">
           <p>{t("identity.keyIndependent")}</p>
-          {summary?.revocation_pending && (
+          {summary?.account && (
+            <p>{t("identity.account", { user: summary.account.username })}</p>
+          )}
+          {summary?.remote_revocation_pending && (
             <small role="status">{t("identity.remotePending")}</small>
           )}
-          {authorization && (
+          {pending && (
             <div className="identity-panel__code" role="status">
-              <p>{t("identity.confirm", { code: authorization.short_code })}</p>
+              <p>{t("identity.confirm", { code: pending.short_code })}</p>
               <strong className="identity-panel__short-code">
-                {authorization.short_code}
+                {pending.short_code}
               </strong>
-              <code>{authorization.verification_uri}</code>
+              <code>{pending.verification_uri}</code>
+              {!pending.browser_opened && (
+                <p>{t("identity.browserNotOpened")}</p>
+              )}
             </div>
           )}
-          {(failed || summary?.error_code) && (
+          {(failed || code) && (
             <p className="identity-panel__error" role="alert">
               {t(errorText)}
             </p>
@@ -142,14 +198,36 @@ export function IdentityPanel({ api }: { api: DesktopApi }) {
               {t("identity.connect")}
             </button>
           )}
-          {(phase === "authorizing" || phase === "expired") && (
+          {(pending ||
+            summary?.account ||
+            active ||
+            phase === "needs_login" ||
+            phase === "membership_required" ||
+            phase === "login_expired") && (
             <button
               type="button"
               className="text-button"
               disabled={busy}
               onClick={() => void act("disconnect")}
             >
-              {t("identity.disconnect")}
+              {t(pending ? "identity.cancel" : "identity.disconnect")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="text-button"
+            disabled={busy}
+            onClick={() => void act("renew")}
+          >
+            {t("identity.renew")}
+          </button>
+          {!maintenance && onMaintenance && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={onMaintenance}
+            >
+              {t("identity.maintenance")}
             </button>
           )}
         </div>

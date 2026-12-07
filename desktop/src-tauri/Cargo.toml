@@ -19,6 +19,7 @@ tauri-build = { version = "=2.6.3", features = [] }
 [dependencies]
 router-contract = { path = "../../crates/router-contract" }
 router-core = { path = "../../crates/router-core" }
+router-auth = { path = "../../crates/router-auth" }
 router-identity = { path = "../../crates/router-identity" }
 base64 = "=0.22.1"
 bytes = "=1.12.1"

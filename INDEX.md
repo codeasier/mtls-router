@@ -1,6 +1,6 @@
 # mtls-router
 
-面向 AI 编程 Agent 的本地反向代理。本地 HTTP 经个人设备 mTLS 与原 API key 访问固定 `relay.codeasier.top`，统一客户端包仅含公有信任。Tauri 桌面与无 GUI Linux Rust CLI 共用合同/身份/流式核心；私钥在设备运行时生成，一键 GitCode 领证走独立 `enroll.codeasier.top`，不进入模型路径。
+面向 AI 编程 Agent 的本地反向代理。本分支 Tauri 桌面已以 GitCode 组织原生会话 + 原 API key 经平台公信 HTTPS 访问固定 `gateway.codeasier.top`；无 GUI Linux Rust CLI 和既有发布仍以个人 mTLS 访问 `relay.codeasier.top`、经 `enroll.codeasier.top` 领证。共享合同/会话/身份/流式核心；CLI、构建发布和生产迁移仍在进行。
 
 1. **mtls-router**（Go，冻结）— 单二进制反向代理，支持 SSE 流式、健康探测、后台模式
 2. **mtls-router-manager**（Go，冻结）— 基于 stdin/stdout JSON 协议的控制面，负责路由生命周期与 Agent 配置
@@ -13,8 +13,8 @@
 ## 数据流
 
 ```
-Tauri UI (React) ──invoke──▶ Rust commands ──protocol v4 JSON 行（进程内 ManagerClient）──▶ manager_core ──supervisor 线程──▶ router_core ──mTLS──▶ upstream
-                 ──invoke/event──▶ image_workbench（独立 loopback HTTP/1.1）──▶ 同一 router_core ──mTLS──▶ 上游聊天/生图
+Tauri UI (React) ──invoke──▶ Rust commands ──protocol v4 JSON 行（进程内 ManagerClient）──▶ manager_core ──supervisor 线程──▶ router_core ──会话 HTTPS──▶ gateway
+                 ──invoke/event──▶ image_workbench（独立 loopback HTTP/1.1）──▶ 同一 router_core ──会话 HTTPS──▶ 上游聊天/生图
 ```
 
 桌面**路由生命周期控制面**只通过 `ManagerClient`/进程内 manager v4 管理独立 supervisor 线程。证书命令是窄原生控制面，调用 `router-identity`，不接受 WebView 提供 key/CSR/origin。工作台是本地数据面：Rust 在同一不可重拨连接上验证认证代际、OS 进程与 health 后发模型调用；WebView 不持 key。正常无 Go 子进程。历史同安装旧代只有完整身份证明后才能显式迁移，外部/未知进程不自动终止。
@@ -97,7 +97,7 @@ key 绝不出现于环境变量、CLI 参数、model config、日志或 journal 
 **后端**（Rust，Tauri 2）：
 
 - `src/lib.rs` — 应用入口：插件注册（无 shell 插件）、setup（`installation.json` → `runtime` → 进程内 `InProcessFactory`）、invoke handler 注册；`--verify-manager-handshake` 在临时目录构造内嵌 manager 校验身份，并由 CLI 打印 version、deployment ID、protocol、manager target 与 rustc target triple
-- `src/runtime.rs` — 公有信任、私有 identity snapshot、`SupervisorConfig`、安装 generation 3 与 manager session、preset/simplify 装配；不含共享 client key
+- `src/runtime.rs` — 固定 gateway、平台服务端验证与私有 auth 客户端/会话 `SupervisorConfig`，安装 generation 3 与 manager session、preset/simplify 装配；不读取旧 identity/客户端证书
 - `src/commands.rs` — Tauri 命令处理器，代理到 manager client；`AppState`、`ModelFlow`，以及不接收凭据/model flow 的 cleanup preview/write command
 - `src/manager.rs` — `ManagerClient` 与 `TransportFactory` trait：单请求在飞、watchdog、一次性恢复；生产 transport 为 `manager_core::InProcessFactory`；cleanup write 禁止不确定投递后的自动 replay
 - `src/manager_core/` — 内嵌 protocol v4 控制面：lifecycle、occupant、Agent、trusted-router、`discovery`（Go discovery 移植）、`embedded`（生产 `Backend`：状态调和 + 端口分类 + 会话日志 + `desktop-state.json` 自有记录）、`legacy`（一次性完整身份校验迁移与每代际终止闩）、`session`（生产装配）

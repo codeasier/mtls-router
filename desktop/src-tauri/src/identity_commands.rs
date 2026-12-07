@@ -3,16 +3,16 @@ use crate::{
     error::{CommandError, Result},
     runtime,
 };
-use router_identity::{ConnectionSummary, NativeClient};
+use router_auth::{AuthSummary, NativeClient};
 use serde::Serialize;
 use std::path::Path;
 use tauri_plugin_opener::OpenerExt;
 
 fn client(state: &AppState) -> Result<NativeClient> {
-    runtime::identity_client(Path::new(&state.paths.data_dir))
+    runtime::auth_client(Path::new(&state.paths.data_dir))
 }
-fn error(value: router_identity::IdentityError) -> CommandError {
-    CommandError::new(value.code(), "certificate operation could not complete")
+fn error(value: router_auth::AuthError) -> CommandError {
+    CommandError::new(value.code(), "authentication operation could not complete")
 }
 
 #[derive(Serialize)]
@@ -23,8 +23,8 @@ pub struct AuthorizationSummary {
 }
 
 #[tauri::command]
-pub async fn identity_status(state: tauri::State<'_, AppState>) -> Result<ConnectionSummary> {
-    client(&state)?.status().await.map_err(error)
+pub async fn identity_status(state: tauri::State<'_, AppState>) -> Result<AuthSummary> {
+    client(&state)?.summary().await.map_err(error)
 }
 #[tauri::command]
 pub async fn identity_connect(
@@ -32,24 +32,30 @@ pub async fn identity_connect(
     state: tauri::State<'_, AppState>,
 ) -> Result<AuthorizationSummary> {
     let started = client(&state)?
-        .connect("desktop", "CodeasierRouter Desktop")
+        .begin("desktop", "CodeasierRouter Desktop")
         .await
         .map_err(error)?;
+    let verification_uri = started
+        .verification_uri
+        .ok_or_else(|| error(router_auth::AuthError::Conflict))?;
+    let short_code = started
+        .short_code
+        .ok_or_else(|| error(router_auth::AuthError::Conflict))?;
     let browser_opened = app
         .opener()
-        .open_url(&started.verification_uri, None::<&str>)
+        .open_url(&verification_uri, None::<&str>)
         .is_ok();
     Ok(AuthorizationSummary {
-        verification_uri: started.verification_uri,
-        short_code: started.short_code,
+        verification_uri,
+        short_code,
         browser_opened,
     })
 }
 #[tauri::command]
-pub async fn identity_renew(state: tauri::State<'_, AppState>) -> Result<ConnectionSummary> {
-    client(&state)?.renew().await.map_err(error)
+pub async fn identity_renew(state: tauri::State<'_, AppState>) -> Result<AuthSummary> {
+    client(&state)?.maintain().await.map_err(error)
 }
 #[tauri::command]
-pub async fn identity_disconnect(state: tauri::State<'_, AppState>) -> Result<ConnectionSummary> {
+pub async fn identity_disconnect(state: tauri::State<'_, AppState>) -> Result<AuthSummary> {
     client(&state)?.logout().await.map_err(error)
 }

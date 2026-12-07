@@ -2309,6 +2309,7 @@ dependencies = [
  "rcgen",
  "regex",
  "rfd",
+ "router-auth",
  "router-contract",
  "router-core",
  "router-identity",
