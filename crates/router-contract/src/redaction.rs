@@ -39,7 +39,7 @@ fn patterns() -> &'static Patterns {
         )
         .expect("auth header pattern"),
         key: Regex::new(
-            r#"(?i)((?:api[_-]?key|auth(?:entication|orization)?|token|secret|password|verifier|csrf|oauth[_-]?code|private[_-]?key|signature)["']?\s*[:=]\s*["']?)([^"'\s,}]+)"#,
+            r#"(?i)((?:x-codeasier-session|access[_-]?token|refresh[_-]?token|api[_-]?key|auth(?:entication|orization)?|token|secret|password|verifier|csrf|oauth[_-]?code|private[_-]?key|signature)["']?\s*[:=]\s*["']?)([^"'\s,}]+)"#,
         )
         .expect("key pattern"),
         sk: Regex::new(r"\bsk-[A-Za-z0-9_-]{8,}\b").expect("sk pattern"),
@@ -275,6 +275,11 @@ pub fn contain_panic(_payload: &str) -> ContainedFailure {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn application_session_headers_and_native_token_fields_are_redacted() {
+        let text=super::sanitize_text("X-Codeasier-Session: session-value-canary\n{\"access_token\":\"access-value-canary\",\"refresh_token\":\"refresh-value-canary\"}");
+        assert!(!text.contains("canary"));
+    }
     use super::*;
     use crate::manager_diagnostics::{
         ManagerDiagnosticRing, STAGE_HANDSHAKE, STAGE_SPAWN, STAGE_UNEXPECTED_EXIT,

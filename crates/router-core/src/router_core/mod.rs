@@ -44,5 +44,7 @@ pub use tls::{CertificateState, MtlsTransport, TlsMaterials, TlsMinVersion};
 mod parity;
 #[cfg(test)]
 mod personal_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

@@ -4,6 +4,8 @@
 
 本服务实现不会切换现有桌面或 CLI 客户端，不创建 DNS/TLS、不登记 OAuth 回调，也不修改生产网关。现有发布版本继续使用原有认证方式。新回调计划为 `https://gateway.codeasier.top/auth/gitcode/callback`。
 
+共享 Rust `router-auth` 库现已实现原生登录、私有会话存储、跨进程刷新与可恢复退出。`router-core` 提供无客户端证书的 HTTPS 会话模式，将会话与模型凭据分开注入，并拒绝模型请求进入认证控制面。桌面/CLI 生产装配、可信发现兼容与发布迁移仍为后续工作。
+
 ## 服务准备
 
 新增服务入口为 `cmd/codeasier-router-auth`，在 Unix 服务宿主上前台运行，不加载签发私钥、设备证书或模型 API key。`init` 显式创建新实例，`serve` 要求已存在且有效的状态，二者均不会静默重置旧数据。

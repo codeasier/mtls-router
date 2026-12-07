@@ -73,7 +73,9 @@ jobs:
               - 'desktop/src-tauri/**'
               - 'internal/manager/**'
               - 'internal/routerenroll/**'
+              - 'internal/routerauth/**'
               - 'cmd/codeasier-router-enroll/**'
+              - 'cmd/codeasier-router-auth/**'
               - 'deploy/nginx/**'
               - 'go.mod'
               - 'go.sum'
@@ -149,7 +151,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test shared crates without GUI system packages
-        run: cargo test --locked -p router-contract -p router-core -p router-identity -p codeasier-router
+        run: cargo test --locked -p router-contract -p router-core -p router-identity -p router-auth -p codeasier-router
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -159,6 +161,10 @@ jobs:
         env:
           MTLS_TEST_RUST_NATIVE: '1'
         run: go test ./internal/routerenroll -run TestRealNginxRenewalAndObservedCRLLoad -count=1 -v
+      - name: Rust session client through real Go HTTPS authentication
+        env:
+          MTLS_TEST_RUST_AUTH: '1'
+        run: go test ./internal/routerauth -run TestRustNativeSessionInterop -count=1 -v
 
   rust:
     name: Rust (${{ matrix.os }})

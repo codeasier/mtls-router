@@ -16,6 +16,7 @@ const HEALTH_PROBE_FAILED: &str = "upstream probe failed";
 /// by an [`InfoProvider`], matching Go `internal/version.ManagementProtocolVersion`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BuildInfo {
+    session_auth: bool,
     version: String,
     commit: String,
     build_date: String,
@@ -26,6 +27,7 @@ pub struct BuildInfo {
 impl Default for BuildInfo {
     fn default() -> Self {
         Self {
+            session_auth: false,
             version: "dev".to_owned(),
             commit: "unknown".to_owned(),
             build_date: "unknown".to_owned(),
@@ -43,6 +45,7 @@ impl BuildInfo {
         deployment_id: impl Into<String>,
     ) -> Self {
         Self {
+            session_auth: false,
             version: version.into(),
             commit: commit.into(),
             build_date: build_date.into(),
@@ -56,7 +59,14 @@ impl BuildInfo {
     }
 
     pub fn with_personal_auth(mut self) -> Self {
+        self.session_auth = false;
         self.personal_auth = true;
+        self
+    }
+
+    pub fn with_session_auth(mut self) -> Self {
+        self.personal_auth = false;
+        self.session_auth = true;
         self
     }
 
@@ -132,6 +142,13 @@ pub fn handle_version<B>(
         payload.insert(
             "upstream_auth".into(),
             Value::String("per_user_mtls".into()),
+        );
+        payload.insert("auth_protocol_version".into(), Value::String("1".into()));
+    }
+    if identity.session_auth {
+        payload.insert(
+            "upstream_auth".into(),
+            Value::String("gitcode_oauth".into()),
         );
         payload.insert("auth_protocol_version".into(), Value::String("1".into()));
     }

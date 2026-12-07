@@ -185,6 +185,40 @@ where
     H: Fn(Request<Incoming>) -> F + Send + Sync + 'static,
     F: Future<Output = Option<Response<BoxBody<Bytes, Infallible>>>> + Send + 'static,
 {
+    start_tls_optional_handler_with_certs(certs, true, handler).await
+}
+
+#[cfg(test)]
+pub async fn start_https_handler<H, F>(handler: H) -> TestMtlsServer
+where
+    H: Fn(Request<Incoming>) -> F + Send + Sync + 'static,
+    F: Future<Output = Response<BoxBody<Bytes, Infallible>>> + Send + 'static,
+{
+    start_tls_optional_handler_with_certs(TestCerts::generate(), false, move |request| {
+        let future = handler(request);
+        async move { Some(future.await) }
+    })
+    .await
+}
+
+#[cfg(test)]
+pub async fn start_https_optional_handler<H, F>(handler: H) -> TestMtlsServer
+where
+    H: Fn(Request<Incoming>) -> F + Send + Sync + 'static,
+    F: Future<Output = Option<Response<BoxBody<Bytes, Infallible>>>> + Send + 'static,
+{
+    start_tls_optional_handler_with_certs(TestCerts::generate(), false, handler).await
+}
+
+async fn start_tls_optional_handler_with_certs<H, F>(
+    certs: TestCerts,
+    require_client: bool,
+    handler: H,
+) -> TestMtlsServer
+where
+    H: Fn(Request<Incoming>) -> F + Send + Sync + 'static,
+    F: Future<Output = Option<Response<BoxBody<Bytes, Infallible>>>> + Send + 'static,
+{
     let server_certs = parse_pem_certificates(certs.server_cert.as_bytes()).expect("server certs");
     let server_key = parse_pem_private_key(certs.server_key.as_bytes()).expect("server key");
     let mut client_cas = RootCertStore::empty();
@@ -194,13 +228,18 @@ where
     let verifier = WebPkiClientVerifier::builder(Arc::new(client_cas))
         .build()
         .expect("client verifier");
-    let server_config =
+    let builder =
         ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions()
-            .expect("server versions")
-            .with_client_cert_verifier(verifier)
-            .with_single_cert(server_certs, server_key)
-            .expect("server config");
+            .expect("server versions");
+    let builder = if require_client {
+        builder.with_client_cert_verifier(verifier)
+    } else {
+        builder.with_no_client_auth()
+    };
+    let server_config = builder
+        .with_single_cert(server_certs, server_key)
+        .expect("server config");
     let acceptor = TlsAcceptor::from(Arc::new(server_config));
     let listener = TcpListener::bind("127.0.0.1:0")
         .await

@@ -14,6 +14,7 @@
 | `server.go` | loopback HTTP + 保护的 Unix socket 同时绑定、有限超时与退出 |
 | `*_test.go` | 生命周期、竞态、恢复拒绝、浏览器交接、权限与共享合成 fixture |
 | `nginx_test.go` | 真实 HTTPS nginx/Unix verifier，双凭据、业务错误、请求上传/SSE 流式与备用精确路径拒绝；缺 nginx 显式 skip |
+| `rust_interop_test.go` | 显式驱动 [router-auth](../../crates/router-auth/INDEX.md) 的真实 HTTPS 登录/刷新/退出，合成成员在测试适配器内批准，不代表真实 OAuth 验收 |
 
 ## 不变量与依赖
 

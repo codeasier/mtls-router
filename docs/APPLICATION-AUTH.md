@@ -4,6 +4,8 @@ The new authentication service targets `https://gateway.codeasier.top`. A Router
 
 This service implementation does not switch existing desktop or CLI clients, provision DNS/TLS, register an OAuth callback, or change a production gateway. Existing releases continue to use their current authentication. The planned callback is `https://gateway.codeasier.top/auth/gitcode/callback`.
 
+The shared Rust `router-auth` library now implements native login, private session storage, cross-process refresh, and resumable logout. `router-core` exposes a no-client-certificate HTTPS session mode, injects the session separately from model credentials, and rejects model requests targeting the authentication control plane. Desktop/CLI production assembly, discovery compatibility, and release migration remain separate work.
+
 ## Service Setup
 
 The new server executable is `cmd/codeasier-router-auth`. It runs in the foreground on a Unix service host; it does not load an issuing key, device certificate, or model API key. The `init` subcommand explicitly creates a new instance, and `serve` requires existing valid state. Neither silently resets existing data.

@@ -185,7 +185,14 @@ fn skip_packaged_log_name(relative_unix: &str) -> bool {
     if relative_unix.split('/').any(|part| {
         matches!(
             part.to_ascii_lowercase().as_str(),
-            "identity" | "router-identity" | "enroll-state" | "journal"
+            "identity"
+                | "router-identity"
+                | "enroll-state"
+                | "journal"
+                | "auth"
+                | "router-auth"
+                | "auth-state"
+                | "auth-checkpoint"
         )
     }) {
         return true;
@@ -295,6 +302,18 @@ mod tests {
         let logs = root.join("logs");
         fs::create_dir_all(logs.join("identity")).unwrap();
         fs::write(logs.join("identity/state.json"), b"private-state-canary").unwrap();
+        fs::create_dir_all(logs.join("auth")).unwrap();
+        fs::write(
+            logs.join("auth/state.json"),
+            b"access-token-canary refresh-token-canary native-verifier-canary",
+        )
+        .unwrap();
+        fs::create_dir_all(logs.join("Router-Auth")).unwrap();
+        fs::write(
+            logs.join("Router-Auth/state.json"),
+            b"alternate-auth-canary",
+        )
+        .unwrap();
         fs::write(logs.join("accidental.key"), b"private-key-canary").unwrap();
         fs::write(
             logs.join(".identity-stage-interrupted"),
@@ -308,6 +327,7 @@ mod tests {
         for i in 0..archive.len() {
             let mut file = archive.by_index(i).unwrap();
             assert!(!file.name().contains("identity"));
+            assert!(!file.name().to_ascii_lowercase().contains("auth/"));
             assert!(!file.name().ends_with(".key"));
             let mut body = String::new();
             file.read_to_string(&mut body).unwrap();

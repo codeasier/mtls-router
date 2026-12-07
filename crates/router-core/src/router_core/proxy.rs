@@ -34,6 +34,8 @@ const HOP_BY_HOP: &[&str] = &[
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProxyErrorKind {
+    InvalidRequest,
+    Session(router_auth::AuthError),
     ClientBodyRead,
     Timeout,
     Upstream,
@@ -43,6 +45,12 @@ pub enum ProxyErrorKind {
 impl ProxyErrorKind {
     pub fn status(self) -> StatusCode {
         match self {
+            Self::InvalidRequest => StatusCode::BAD_REQUEST,
+            Self::Session(
+                router_auth::AuthError::LoginRequired | router_auth::AuthError::SessionExpired,
+            ) => StatusCode::UNAUTHORIZED,
+            Self::Session(router_auth::AuthError::MembershipRequired) => StatusCode::FORBIDDEN,
+            Self::Session(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::ClientBodyRead => StatusCode::BAD_REQUEST,
             Self::Timeout => StatusCode::GATEWAY_TIMEOUT,
             Self::Upstream => StatusCode::BAD_GATEWAY,
@@ -58,6 +66,8 @@ impl ProxyErrorKind {
 
     pub fn reason(self) -> &'static str {
         match self {
+            Self::InvalidRequest => "invalid_request",
+            Self::Session(error) => error.code(),
             Self::ClientBodyRead => "client_body_read_failure",
             Self::Timeout => "upstream_timeout",
             Self::Upstream => "upstream_failure",
@@ -157,7 +167,44 @@ impl ReverseProxy {
         let outgoing_uri = rewrite_upstream_uri(&parts.uri, &self.upstream)?;
         let host = upstream_host_header(&self.upstream).map_err(|_| ProxyErrorKind::Upstream)?;
         let mut headers = parts.headers;
+        let session = if let Some(client) = self.transport.session_client() {
+            if !self.transport.session_origin_allowed(&self.upstream) {
+                return Err(ProxyErrorKind::Upstream);
+            }
+            if is_auth_control_path(parts.uri.path()) {
+                return Err(ProxyErrorKind::InvalidRequest);
+            }
+            if headers.get_all(header::AUTHORIZATION).iter().count() > 1
+                || headers.get_all("x-api-key").iter().count() > 1
+            {
+                return Err(ProxyErrorKind::InvalidRequest);
+            }
+            for field in headers.get_all(header::CONNECTION) {
+                let value = field.to_str().map_err(|_| ProxyErrorKind::InvalidRequest)?;
+                if value.split(',').any(|v| {
+                    v.trim().eq_ignore_ascii_case("authorization")
+                        || v.trim().eq_ignore_ascii_case("x-api-key")
+                }) {
+                    return Err(ProxyErrorKind::InvalidRequest);
+                }
+            }
+            Some(
+                client
+                    .access_token()
+                    .await
+                    .map_err(ProxyErrorKind::Session)?,
+            )
+        } else {
+            None
+        };
         strip_hop_by_hop(&mut headers);
+        if let Some(grant) = &session {
+            headers.insert(
+                "x-codeasier-session",
+                HeaderValue::from_str(grant.token())
+                    .map_err(|_| ProxyErrorKind::Session(router_auth::AuthError::Unavailable))?,
+            );
+        }
         headers.insert(
             header::HOST,
             HeaderValue::from_str(&host).map_err(|_| ProxyErrorKind::Upstream)?,
@@ -191,6 +238,13 @@ impl ReverseProxy {
             }
         };
         let (mut parts, body) = response.into_parts();
+        if let (Some(client), Some(grant)) = (self.transport.session_client(), session.as_ref()) {
+            if let Some(error) = session_error_signal(parts.status, &parts.headers) {
+                let _ = client.feedback(grant, error).await;
+            } else if parts.status.as_u16() < 500 {
+                let _ = client.confirmed(grant).await;
+            }
+        }
         let rejected = parts
             .headers
             .get("x-codeasier-certificate-status")
@@ -306,6 +360,8 @@ fn strip_hop_by_hop(headers: &mut http::HeaderMap) {
         "x-codeasier-session",
         "x-codeasier-client-verify",
         "x-codeasier-client-cert",
+        "x-codeasier-auth-status",
+        "x-codeasier-certificate-status",
     ] {
         headers.remove(name);
     }
@@ -335,11 +391,71 @@ fn error_body_len(kind: ProxyErrorKind) -> u64 {
 }
 
 fn error_json(kind: ProxyErrorKind) -> serde_json::Value {
+    if let ProxyErrorKind::Session(error) = kind {
+        let error = match error {
+            router_auth::AuthError::LoginRequired
+            | router_auth::AuthError::SessionExpired
+            | router_auth::AuthError::MembershipRequired => error,
+            _ => router_auth::AuthError::Unavailable,
+        };
+        return serde_json::json!({"code":error.code(),"error":error.code()});
+    }
+    if kind == ProxyErrorKind::InvalidRequest {
+        return serde_json::json!({"code":"ROUTER_INVALID_REQUEST","error":"invalid request"});
+    }
     if let ProxyErrorKind::Certificate(state) = kind {
         serde_json::json!({"code":state.code(),"error":state.message()})
     } else {
         proxy_error_json(kind.status().as_u16())
     }
+}
+
+pub(super) fn session_error_signal(
+    status: StatusCode,
+    headers: &http::HeaderMap,
+) -> Option<router_auth::AuthError> {
+    let mut values = headers.get_all("x-codeasier-auth-status").iter();
+    let value = values.next()?.to_str().ok()?;
+    if values.next().is_some() {
+        return None;
+    }
+    match (status.as_u16(), value) {
+        (401, "login_required") => Some(router_auth::AuthError::LoginRequired),
+        (401, "session_expired") => Some(router_auth::AuthError::SessionExpired),
+        (403, "membership_required") => Some(router_auth::AuthError::MembershipRequired),
+        (503, "unavailable") => Some(router_auth::AuthError::Unavailable),
+        _ => None,
+    }
+}
+
+fn is_auth_control_path(path: &str) -> bool {
+    // Match the gateway's decoded, slash/dot-normalized path before forwarding
+    // model credentials. Native control calls use a separate HTTPS client.
+    let mut decoded = Vec::with_capacity(path.len());
+    let mut bytes = path.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let a = bytes.next().and_then(|v| (v as char).to_digit(16));
+            let b = bytes.next().and_then(|v| (v as char).to_digit(16));
+            let (Some(a), Some(b)) = (a, b) else {
+                return true;
+            };
+            decoded.push((a * 16 + b) as u8);
+        } else {
+            decoded.push(byte);
+        }
+    }
+    let mut segments = Vec::new();
+    for segment in decoded.split(|c| *c == b'/') {
+        match segment {
+            b"" | b"." => {}
+            b".." => {
+                segments.pop();
+            }
+            v => segments.push(v),
+        }
+    }
+    segments.first().is_some_and(|segment| *segment == b"auth")
 }
 
 fn classify_send_error(error: &hyper::Error, client_body_failed: bool) -> ProxyErrorKind {

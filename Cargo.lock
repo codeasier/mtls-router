@@ -3271,6 +3271,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "router-auth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "reqwest",
+ "ring",
+ "router-identity",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "router-contract"
 version = "0.1.0"
 dependencies = [
@@ -3295,10 +3312,12 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rcgen",
+ "router-auth",
  "router-contract",
  "router-identity",
  "rustls",
  "rustls-pki-types",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "tokio",

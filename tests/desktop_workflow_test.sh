@@ -25,7 +25,7 @@ contains "$ROOT/desktop/src-tauri/src/lib.rs" 'CodeasierRouter: removing malform
 contains "$ROOT/desktop/src-tauri/src/lib.rs" 'error while building CodeasierRouter desktop'
 contains "$ROOT/crates/router-contract/src/manager_diagnostics.rs" 'CodeasierRouter manager: {}'
 contains "$ROOT/desktop/src-tauri/src/manager_diagnostics.rs" 'pub use router_contract::manager_diagnostics::*;'
-contains "$ROOT/Cargo.toml" 'default-members = ["crates/router-contract", "crates/router-identity", "crates/router-core"]'
+contains "$ROOT/Cargo.toml" 'default-members = ["crates/router-contract", "crates/router-identity", "crates/router-auth", "crates/router-core"]'
 contains "$ROOT/.github/workflows/ci.yml" "- 'crates/**'"
 contains "$ROOT/desktop/scripts/prepare-version.sh" '"../Cargo.lock"'
 contains "$ROOT/desktop/src-tauri/src/tray.rs" 'CodeasierRouter: cannot deliver draft quit confirmation request'
@@ -605,7 +605,7 @@ assert_filter_paths frontend "$ci_scope_block" \
   'desktop/tsconfig.json' 'desktop/vite.config.ts'
 assert_filter_paths rust "$ci_scope_block" \
   'Cargo.toml' 'Cargo.lock' 'crates/**' 'cli/**' 'testdata/**' 'scripts/public-trust.rs' \
-  'desktop/src-tauri/**' 'internal/manager/**' 'internal/routerenroll/**' 'cmd/codeasier-router-enroll/**' 'deploy/nginx/**' 'go.mod' 'go.sum'
+  'desktop/src-tauri/**' 'internal/manager/**' 'internal/routerenroll/**' 'internal/routerauth/**' 'cmd/codeasier-router-enroll/**' 'cmd/codeasier-router-auth/**' 'deploy/nginx/**' 'go.mod' 'go.sum'
 assert_filter_paths package "$ci_scope_block" \
   'scripts/public-trust.rs' \
   'Cargo.toml' 'Cargo.lock' 'crates/**' 'cli/**' \

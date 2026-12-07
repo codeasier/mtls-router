@@ -28,6 +28,9 @@ func TestRealNginxDoubleCredentialsAndErrorIsolation(t *testing.T) {
 	}
 	store, _, _, _ := testStore(t)
 	service := NewService(store, &fakeProvider{})
+	var clock atomic.Int64
+	clock.Store(time.Now().Unix())
+	service.sessions.now = func() time.Time { return time.Unix(clock.Load(), 0) }
 	if err := service.Activate(context.Background(), "msinsight-org", "org-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +101,7 @@ func TestRealNginxDoubleCredentialsAndErrorIsolation(t *testing.T) {
 		if r.URL.Path == "/v1/stream" {
 			select {
 			case <-finishStream:
+				_, _ = io.WriteString(w, "data: done\n\n")
 			case <-r.Context().Done():
 			}
 			return
@@ -225,8 +229,24 @@ func TestRealNginxDoubleCredentialsAndErrorIsolation(t *testing.T) {
 	if _, err = io.ReadFull(stream.Body, chunk); err != nil || string(chunk) != "data: first\n\n" {
 		t.Fatal("SSE first chunk buffered")
 	}
+	clock.Add(601)
+	expiredStatus, expiredSignal, _ := call("/v1/models", v.AccessToken, "Bearer synthetic-model-key")
+	if expiredStatus != 401 || expiredSignal != "session_expired" {
+		t.Fatal("expired session admitted new request")
+	}
+	if err = service.sessions.Logout(context.Background(), v.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
 	close(finishStream)
+	tail, err := io.ReadAll(stream.Body)
 	_ = stream.Body.Close()
+	if err != nil || string(tail) != "data: done\n\n" {
+		t.Fatal("existing stream interrupted by expiry/logout")
+	}
+	v, err = service.sessions.issue(context.Background(), v.Member)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reader, writer := io.Pipe()
 	r, _ = http.NewRequest("POST", base+"/v1/upload", reader)
 	r.Header.Set("Authorization", "Bearer synthetic-model-key")
