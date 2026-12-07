@@ -2,9 +2,9 @@
 
 新认证服务目标为 `https://gateway.codeasier.top`。Router 会话负责 GitCode 组织成员准入，原有模型 API key 继续负责模型权限、额度与计费，两类凭据必须同时有效。现有 `relay.codeasier.top` 与 `enroll.codeasier.top` 证书服务仍是迁移源。
 
-本开发分支的桌面装配已切换为原生会话与固定 gateway origin。CLI 和现有发布版本仍使用原有证书认证；DNS/TLS、OAuth 回调登记与生产网关部署尚待完成。新回调计划为 `https://gateway.codeasier.top/auth/gitcode/callback`。
+本开发分支的桌面与 Rust Linux CLI 装配已切换为原生会话与固定 gateway origin。现有发布版本仍使用原有证书认证；DNS/TLS、OAuth 回调登记与生产网关部署尚待完成。新回调计划为 `https://gateway.codeasier.top/auth/gitcode/callback`。
 
-共享 Rust `router-auth` 库实现原生登录、私有会话存储、跨进程刷新与可恢复退出。`router-core` 使用无客户端证书的 HTTPS，将会话与模型凭据分开注入，并拒绝模型请求进入认证控制面。discovery、模型/用量查询及工作台在发送模型 API key 前，联合检查原生宿主选择的认证代际、deployment、管理协议与记录的 OS 进程身份；`per_user_mtls/1` 与 `gitcode_oauth/1` 不兼容。会话模式 `/health` 保持 HTTP 200，仅报告无秘密生命周期状态和远端撤销待办。CLI 装配与发布构建迁移仍为后续工作。
+共享 Rust `router-auth` 库实现原生登录、私有会话存储、跨进程刷新与可恢复退出。`router-core` 使用无客户端证书的 HTTPS，将会话与模型凭据分开注入，并拒绝模型请求进入认证控制面。discovery、模型/用量查询及工作台在发送模型 API key 前，联合检查原生宿主选择的认证代际、deployment、管理协议与记录的 OS 进程身份；`per_user_mtls/1` 与 `gitcode_oauth/1` 不兼容。会话模式 `/health` 保持 HTTP 200，仅报告无秘密生命周期状态和远端撤销待办。桌面/CLI 构建不再读取证书/CA 输入或生成占位身份，保留 updater/平台签名与 CLI provenance 保护，真实安装包验收仍待完成，见[构建说明](BUILD.md)。[Linux CLI](LINUX-CLI.md) 提供 `login [--no-browser]`、只读 `auth status`、`logout` 与前台 `serve`，旧证书命令仅输出迁移提示。
 
 ## 桌面登录
 

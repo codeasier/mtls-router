@@ -112,7 +112,7 @@ go build -trimpath \
   -o mtls-router .
 ```
 
-上述 Go linker 示例仅供历史参考，其共享私钥及旧共享凭据桌面包中的 key 可被提取，须随旧入口退役处理。当前客户端在运行时生成个人 key，构建使用下方公有信任，不再使用共享 linker/PEM 输入。
+上述 Go linker 示例仅供历史参考，其共享私钥及旧共享凭据桌面包中的 key 可被提取，须随旧入口退役处理。本开发分支桌面/CLI 构建不接收证书或私钥，使用下方元数据输入；既有发布及受保护旧入口仍为迁移源。
 
 ## 桌面检查
 
@@ -123,7 +123,7 @@ npm ci
 npm run verify
 ```
 
-无需 sidecar 准备或个人秘密。全新开发 checkout 使用公有占位 CA 构建，默认没有活动客户端身份；真实领证需配置已核验公有信任。
+无需 sidecar 准备、证书或个人秘密。全新开发 checkout 不生成占位信任或身份；运行时 HTTPS 保留正常平台根与主机名验证，登录使用固定 gateway。真实 OAuth 与原生安装包验收独立于本地检查。
 
 各项精确命令为：
 
@@ -140,26 +140,26 @@ npm run rust:test
 
 ## 内嵌 router 与 manager
 
-桌面可执行文件内含 mTLS router（`desktop/src-tauri/src/router_core`）与管理控制面（`desktop/src-tauri/src/manager_core`）。Tauri `bundle.externalBin` 为空，也不依赖 shell 插件：正常路径绝不拉起 Go 子进程，`desktop/scripts/verify-package.sh` 在包内发现 `mtls-router` 或 `mtls-router-manager` 时会直接失败。
+桌面可执行文件内含会话 router（`crates/router-core`）与管理控制面（`desktop/src-tauri/src/manager_core`）。Tauri `bundle.externalBin` 为空，也不依赖 shell 插件：正常路径绝不拉起 Go 子进程，`desktop/scripts/verify-package.sh` 在包内发现 `mtls-router` 或 `mtls-router-manager` 时会直接失败。
 
 `desktop/src-tauri/build.rs` 提供过去由 Go 链接器注入的全部输入：
 
 | 输入 | 来源 | 编译为 |
 |---|---|---|
-| 公有 client-auth root 与模型服务器信任 | `trust/client-auth-ca.pem` / `trust/upstream-ca.pem`，或 `CLIENT_AUTH_CA_PEM` / `UPSTREAM_CA_PEM`；每项一个来源，两项同时提供 | `$OUT_DIR/router-trust/` 规范公有证书，不含客户端 key |
-| 模型 origin | 固定 `https://relay.codeasier.top`，显式 `UPSTREAM_URL` 必须相同 | `MTLS_UPSTREAM_URL` |
+| 模型/控制 origin | 固定 `https://gateway.codeasier.top`，显式 `UPSTREAM_URL` 必须相同 | `MTLS_UPSTREAM_URL`；运行时装配同时固定 `router_auth::ORIGIN` |
 | 版本、deployment ID、协议 | `VERSION`（默认 crate 版本）、`DEPLOYMENT_ID`（默认 `dev`）、`MANAGEMENT_PROTOCOL_VERSION`（必须为 `4`） | `MTLS_MANAGER_VERSION`、`MTLS_DEPLOYMENT_ID`、`MTLS_MANAGEMENT_PROTOCOL_VERSION` |
 | commit 与构建时间 | `COMMIT` / `BUILD_DATE`，否则取 `git rev-parse --short HEAD` 与当前 UTC 时间 | `MTLS_ROUTER_COMMIT`、`MTLS_ROUTER_BUILD_DATE` |
 | Agent model preset、目录策略 | `AGENT_MODEL_PRESET_BASE64`、`SIMPLIFY` | `MTLS_AGENT_MODEL_PRESET_BASE64`、`MTLS_SIMPLIFY` |
 
-`scripts/public-trust.rs` 与 CLI 共用，解析 CA、去除非证书文本、拒绝 private-key block；release 拒绝缺失/过期/占位公有信任和默认 deployment，不读取 client cert/key 或 `secrets/`。公有输入不完整、同项来源重叠、origin override 或桌面 `SIMPLIFY` 非法均闭合失败；运行时 `identity/` 私有且排除于支持包。
+`scripts/client-build.rs` 与 CLI 共用，校验协议 4、固定 gateway 与非默认 release 版本/deployment。构建不读取 `trust/`、`secrets/`、旧 CA 变量或用户身份，不生成占位 CA/身份；非法 origin/协议/release 身份与桌面 `SIMPLIFY` 闭合失败。运行时 `auth/` 与旧 `identity/` 私有且排除于支持包。`tests/setup_client_build_test.sh` 用无旧输入及无效旧输入实际执行两端构建脚本，并检查 release 身份/origin 拒绝；桌面 driver 仅 stub Tauri codegen，真实构建脚本另由 workspace 检查编译。
 
-manager 以由 Rust target triple 派生的操作系统/架构标签报告其目标。`desktop/scripts/verify-package.sh` 仍接受 Windows arm64 triple 供本地交叉构建使用；该目标不会发布。
+`scripts/verify-client-artifact.py` 检查解包后的桌面内容和 CLI 唯一可执行文件，拒绝旧信任/凭据文件名、私钥 PEM 载荷与已序列化原生 token/证明，仅输出固定错误。该内容检查不替代受控构建输入、签名或原生验收。
+
+manager 以由 Rust target triple 派生的操作系统/架构标签报告其目标。包验证精确接受五个发布桌面目标，Windows arm64 不作为打包目标。
 
 | 目标 | Rust/Tauri target triple | manager 目标标签 |
 |---|---|---|
 | Windows x86_64 | `x86_64-pc-windows-msvc` | `windows/amd64` |
-| Windows arm64（仅本地交叉构建，非发布目标） | `aarch64-pc-windows-msvc` | `windows/arm64` |
 | macOS Intel | `x86_64-apple-darwin` | `darwin/amd64` |
 | macOS Apple Silicon | `aarch64-apple-darwin` | `darwin/arm64` |
 | Linux x86_64 | `x86_64-unknown-linux-gnu` | `linux/amd64` |
@@ -177,7 +177,7 @@ manager 以由 Rust target triple 派生的操作系统/架构标签报告其目
 | React UI + 本机 19099 | `cd desktop && npm run dev:mock:live` | 同一套 mock 壳，但对话生图经 Vite 代理打到已在监听的 `127.0.0.1:19099`。需先自行启动 router。打开 `http://localhost:1420/`（不要用 `127.0.0.1:1420`，Vite 默认只绑 localhost）。密钥由 Vite 从桌面 `credentials.json` 或 `WORKBENCH_API_KEY` 注入，也可在密钥页再贴。不走 Tauri 可信通道，生产构建不含这条路径。 |
 | Rust/Tauri | `cd desktop && npm run dev:tauri:reuse` | 以内嵌 router 与 manager 启动 `tauri dev`，并固定 `VITE_MOCK=false` 与开发身份。无需任何前置准备。 |
 | 真实 Agent 链路（隔离路径） | `cd desktop && npm run dev:agent` | 显式覆盖 `MTLS_ROUTER_DESKTOP_DATA_DIR`、`CLAUDE_CONFIG_DIR`、`OPENCODE_CONFIG`、`CODEX_HOME` 到可丢弃根目录（或 `MTLS_ROUTER_DEV_AGENT_ROOT`），再包装 reuse。**不**隔离固定 router 端口 `127.0.0.1:19099`；请避免与日常 router 实例并行。 |
-| 公有信任、preset 或策略 | 设置上表公有输入，然后 `npm run tauri -- dev` | `trust/`、`scripts/public-trust.rs` 或声明环境输入变化会重建；设备身份仅在运行时保存。 |
+| 构建身份、preset 或策略 | 设置上表元数据输入，然后 `npm run tauri -- dev` | `scripts/client-build.rs` 或声明环境输入变化会重建；会话仅在运行时保存。 |
 | 安装器 / 发布布局 | `make desktop-package-current` | 完整打包路径。 |
 
 带显式开发身份的完整本地启动：
@@ -300,15 +300,13 @@ CI 和 release target runner 会在 Windows、macOS、Linux 上原生执行 `go 
 
 `.github/workflows/release.yml` 配置五个原生桌面和两个原生 headless Linux CLI producer。Dispatch 可选桌面目标，并独立产生 CLI 归档；origin 固定，验证构建不推进更新频道。Stable 等待所有 producer，验证桌面 updater pair 和 CLI provenance，分别组装完整镜像与 GitHub 子集。GitHub 保留五个桌面安装包（macOS 仅 DMG）、两 CLI 归档/provenance、状态/feed 及适用 updater 签名；macOS `.app.tar.gz` updater 归档与签名只进入镜像。producer `.sha256` 仅作预检，公开校验用 `SHA256SUMS`，GitHub 的清单只列已挂文件。`latest.json` 继续仅列五个桌面平台；旧 Go/setup/服务资产与 Windows arm64 桌面包仍禁止，不覆盖历史 release。
 
-生产客户端需要公有 variables `CLIENT_AUTH_CA_PEM`、`UPSTREAM_CA_PEM`、非默认 `DEPLOYMENT_ID` 及 `RELEASE_BUILD=1`，不接收个人/共享 client key 或 issuing key。Stable 桌面保留 updater private key/password/public key 及固定指纹检查，平台签名独立；桌面专属 preset/SIMPLIFY 的无 key 校验与规范化不变。CLI 用 `actions/attest-build-provenance`，发布时校验归档内容/摘要，以及绑定 repo、Release workflow、source ref/SHA、hosted runner 的 Sigstore bundle；恢复发布使用已核验原 tag SHA/ref，而不是当前 main SHA。
+生产会话客户端构建需要非默认 `VERSION`/`DEPLOYMENT_ID`、`RELEASE_BUILD=1`、协议 4 与固定 gateway；不消费旧 `CLIENT_AUTH_CA_PEM`/`UPSTREAM_CA_PEM` 变量，不将 client/issuing key、OAuth secret、证书或占位身份作为客户端构建输入。Stable 桌面保留 updater private key/password/public key 及固定指纹检查，平台签名独立；桌面专属 preset/SIMPLIFY 的无 key 校验与规范化不变。CLI 用 `actions/attest-build-provenance`，发布时校验归档内容/摘要，以及绑定 repo、Release workflow、source ref/SHA、hosted runner 的 Sigstore bundle；恢复发布使用已核验原 tag SHA/ref，而不是当前 main SHA。本次代码变更不删除仓库现有变量，旧发布/服务仍独立管理。
 
 所有 producer 都生成 schema `1`、protocol `4` metadata；正常/恢复发布必须恰好五个桌面和两个精确枚举的 CLI producer，无重复/混代。桌面与 CLI 分别核对资产数量/来源，CLI 归档内只有可执行文件。
 
 使用 `gh` 设置 release 输入：
 
 ```bash
-gh variable set CLIENT_AUTH_CA_PEM --repo codeasier/mtls-router < trust/client-auth-ca.pem
-gh variable set UPSTREAM_CA_PEM --repo codeasier/mtls-router < trust/upstream-ca.pem
 gh variable set DEPLOYMENT_ID --repo codeasier/mtls-router --body "production-service"
 gh variable set SIMPLIFY --repo codeasier/mtls-router --body "False"
 ```

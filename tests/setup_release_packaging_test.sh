@@ -39,8 +39,7 @@ package_contains 'CLI lifecycle artifact must not be published'
 package_contains 'artifact is not on the release allowlist'
 package_contains 'unexpected release file'
 package_contains 'test "$(find release -maxdepth 1 -type f -name '\''mtls-router*'\'' | wc -l)" -eq 0'
-contains 'test -n "$CLIENT_AUTH_CA_PEM" && test -n "$UPSTREAM_CA_PEM"'
-contains 'test "$UPSTREAM_URL" = https://relay.codeasier.top'
+contains 'test "$UPSTREAM_URL" = https://gateway.codeasier.top'
 contains "RELEASE_BUILD: '1'"
 contains 'files: github-release/*'
 contains 'SOURCE: release/'
@@ -144,7 +143,7 @@ printf '{"schema_version":1,"producer":"cli-linux-amd64","management_protocol_ve
 
 package_tmp="$protocol_tmp/package-fixture"
 mkdir -p "$package_tmp/scripts" "$package_tmp/desktop-packages" "$package_tmp/cli-packages" "$package_tmp/protocol-metadata"
-cp "$PACKAGE_SCRIPT" "$PROTOCOL_CHECK" "$ROOT/scripts/extract-release-notes.py" "$package_tmp/scripts/"
+cp "$PACKAGE_SCRIPT" "$PROTOCOL_CHECK" "$ROOT/scripts/extract-release-notes.py" "$ROOT/scripts/verify-client-artifact.py" "$package_tmp/scripts/"
 mkdir -p "$package_tmp/docs/zh-CN"
 cat >"$package_tmp/docs/CHANGELOG.md" <<'EOF'
 ## v1.2.3 - 2026-01-02
@@ -264,6 +263,28 @@ if (cd "$extra_tmp" && RELEASE_TAG=v1.2.3 DESKTOP_DOWNLOAD_BASE_URL=https://rele
   fail 'CLI archive with extra identity-like content was accepted'
 fi
 
+private_tmp="$protocol_tmp/embedded-cli-key"
+mkdir -p "$private_tmp"
+cp -R "$package_tmp/scripts" "$package_tmp/desktop-packages" "$package_tmp/cli-packages" "$package_tmp/protocol-metadata" "$package_tmp/docs" "$private_tmp/"
+python3 - "$private_tmp/cli-packages" <<'PY'
+import hashlib, io, json, sys, tarfile
+from pathlib import Path
+root = Path(sys.argv[1])
+name = 'CodeasierRouter-cli-linux-amd64.tar.gz'
+payload = b'-----BEGIN PRIVATE KEY-----\n' + b'A' * 64 + b'\n-----END PRIVATE KEY-----\n'
+with tarfile.open(root / name, 'w:gz') as archive:
+    item = tarfile.TarInfo('codeasier-router')
+    item.size, item.mode = len(payload), 0o755
+    archive.addfile(item, io.BytesIO(payload))
+digest = hashlib.sha256((root / name).read_bytes()).hexdigest()
+(root / 'CodeasierRouter-cli-linux-amd64.sha256').write_text(f'{digest}  {name}\n')
+(root / f'{name}.sigstore.json').write_text(json.dumps({'synthetic':True,'sha256':digest}))
+PY
+if (cd "$private_tmp" && RELEASE_TAG=v1.2.3 DESKTOP_DOWNLOAD_BASE_URL=https://release.codeasier.top/mtls-router/v1.2.3 ./scripts/package-release.sh >rejection.log 2>&1); then
+  fail 'single-executable CLI archive with an embedded key was accepted'
+fi
+grep -Fq 'client artifact contains a private key' "$private_tmp/rejection.log" || fail 'embedded-key fixture failed for an unrelated reason'
+
 # A stray CLI binary or setup script among the desktop artifacts must fail
 # packaging instead of being published alongside the desktop.
 for stray in mtls-router-linux-amd64 setup.sh mtls-router-windows-amd64.zip; do
@@ -357,8 +378,8 @@ grep -Fq 'pattern: CodeasierRouter-desktop-*' "$RECOVERY" || \
   fail 'the desktop producer job must consume the prepared dynamic matrix'
 grep -Fq 'SELECTED_TARGET: ${{ github.event_name == '\''workflow_dispatch'\'' && inputs.target || '\''all'\'' }}' "$WORKFLOW" || \
   fail 'tag releases must select all build targets'
-[[ "$(grep -Fc 'UPSTREAM_URL: https://relay.codeasier.top' "$WORKFLOW")" -eq 1 ]] || \
-  fail 'validation upstream override must be isolated to the desktop producer job'
+[[ "$(grep -Fc 'UPSTREAM_URL: https://gateway.codeasier.top' "$WORKFLOW")" -eq 2 ]] || \
+  fail 'desktop and CLI builds must use the same fixed session gateway'
 
 if grep -Fq 'http://' "$WORKFLOW"; then
   fail "workflow contains a plaintext HTTP URL"

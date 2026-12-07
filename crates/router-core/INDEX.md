@@ -17,6 +17,6 @@
 
 个人请求在 blocking pool 读取本地快照，不访问 GitCode/控制面数据库。新请求捕获一代配置，已发流保持原连接；过期/停用不能借缓存复用。精确管理端点绕过业务饱和/超时，保持独立 health 处理。
 
-静态合成材料模式仅用于历史对照/底层装配；生产桌面/CLI 使用 `TlsMaterials::from_identity`。`test-support` 仅服务跨 crate 合成 TLS 测试。验证 `cargo test -p router-core --locked`，实际网关撤销/连接语义另由 Go 真实 nginx 测试覆盖。
+静态合成材料模式仅用于历史对照/底层装配；本分支桌面/CLI 使用 `TlsMaterials::from_session`，`from_identity` 保留为旧 mTLS 对照。`test-support` 仅服务跨 crate 合成 TLS 测试。验证 `cargo test -p router-core --locked`，实际网关撤销/连接语义另由 Go 真实 nginx 测试覆盖。
 
-`TlsMaterials::from_session` 已提供新装配接口，生产桌面/CLI 尚未切换。该模式管理端点无登录仍启动，探活以只读 access 查询精确 `/auth/session`，仅 HTTP 200 算认证探活成功；不因探针超时启动/遗弃 refresh。`BuildInfo::with_session_auth` 产生代码拥有的 `gitcode_oauth` 标记，`upstream_auth()` 向宿主提供封闭的预期代际；旧 `per_user_mtls` 保持独立。`/health.auth` 仅含 `status` 和可读取时的 `remote_revocation_pending`，私有状态不可读时 status 为 `unavailable`；不返回账号、token 或登录证明，认证故障与代理饱和下仍 HTTP 200。
+`TlsMaterials::from_session` 已接入本分支桌面/CLI，但构建发布与生产迁移仍需独立完成。该模式管理端点无登录仍启动，探活以只读 access 查询精确 `/auth/session`，仅 HTTP 200 算认证探活成功；不因探针超时启动/遗弃 refresh。`BuildInfo::with_session_auth` 产生代码拥有的 `gitcode_oauth` 标记，`upstream_auth()` 向宿主提供封闭的预期代际；旧 `per_user_mtls` 保持独立。`/health.auth` 仅含 `status` 和可读取时的 `remote_revocation_pending`，私有状态不可读时 status 为 `unavailable`；不返回账号、token 或登录证明，认证故障与代理饱和下仍 HTTP 200。

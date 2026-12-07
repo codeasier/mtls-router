@@ -1,5 +1,5 @@
 [Unit]
-Description=CodeasierRouter personal mTLS user router
+Description=CodeasierRouter session-authenticated user router
 After=network-online.target
 Wants=network-online.target
 

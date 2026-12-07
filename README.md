@@ -6,7 +6,7 @@ CodeasierRouter is a local reverse proxy for AI coding agents. It accepts plain 
 
 The proxy streams request bodies and Server-Sent Events responses transparently. It does not perform protocol conversion: local traffic is HTTP, and upstream traffic is HTTPS with mTLS.
 
-**Development branch:** the desktop now uses native GitCode organization sessions with the model API key at `https://gateway.codeasier.top`, without a client certificate. The CLI and existing releases retain certificate-based authentication while migration continues. See [Application-Layer Authentication](docs/APPLICATION-AUTH.md) for sign-in, logout and recovery; production gateway and platform acceptance are still pending.
+**Development branch:** the desktop and Rust Linux CLI now use native GitCode organization sessions with the model API key at `https://gateway.codeasier.top`, without a client certificate. Their builds require no certificate/CA or placeholder identity inputs. Existing releases retain certificate-based authentication while migration continues. See [Application-Layer Authentication](docs/APPLICATION-AUTH.md) and [Linux CLI](docs/LINUX-CLI.md) for sign-in, logout and recovery; signed-package, production gateway and native-platform acceptance are still pending.
 
 ## Distribution notice: historical Go CLI
 

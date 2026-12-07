@@ -69,7 +69,7 @@ jobs:
               - 'crates/**'
               - 'cli/**'
               - 'testdata/**'
-              - 'scripts/public-trust.rs'
+              - 'scripts/client-build.rs'
               - 'desktop/src-tauri/**'
               - 'internal/manager/**'
               - 'internal/routerenroll/**'
@@ -80,12 +80,14 @@ jobs:
               - 'go.mod'
               - 'go.sum'
             package:
-              - 'scripts/public-trust.rs'
+              - 'scripts/client-build.rs'
+              - 'scripts/verify-client-artifact.py'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'crates/**'
               - 'cli/**'
               - 'desktop/**'
+      - uses: dtolnay/rust-toolchain@stable
       - run: make test-workflows
 
   go-shell:
@@ -101,6 +103,7 @@ jobs:
           cache: true
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
+      - uses: dtolnay/rust-toolchain@stable
       - name: Shell tests
         run: make test-shell
       - name: Install real nginx for authentication, enrollment TLS and CRL integration

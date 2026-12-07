@@ -1,6 +1,6 @@
 # router-auth
 
-桌面与 Linux CLI 共用的应用层会话客户端，不依赖 GUI、密钥环或模型 API key。固定 origin 为 `https://gateway.codeasier.top`；桌面已接入原生会话与 HTTPS 装配，CLI 仍待迁移，尚未代表生产发布或网关部署。
+桌面与 Linux CLI 共用的应用层会话客户端，不依赖 GUI、密钥环或模型 API key。固定 origin 为 `https://gateway.codeasier.top`；桌面与 CLI 已接入原生会话与 HTTPS 装配，尚未代表生产发布或网关部署。
 
 | 文件 | 职责与关键导出 |
 |---|---|

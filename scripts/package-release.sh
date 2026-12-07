@@ -95,7 +95,7 @@ for arch in amd64 arm64; do
   test "$(wc -l <"cli-packages/$sidecar")" -eq 1
   (cd cli-packages && sha256sum -c "$sidecar")
   python3 - "cli-packages/$archive" <<'PY'
-import sys, tarfile
+import runpy, sys, tarfile, tempfile
 from pathlib import Path
 path = Path(sys.argv[1])
 assert path.stat().st_size < 64 * 1024 * 1024
@@ -105,6 +105,11 @@ with tarfile.open(path, "r:gz") as archive:
     item = items[0]
     assert item.name == "codeasier-router" and item.isfile()
     assert 0 < item.size < 128 * 1024 * 1024 and item.mode & 0o111
+    verify = runpy.run_path("scripts/verify-client-artifact.py")["verify"]
+    with tempfile.TemporaryDirectory(prefix="cli-inspect-") as temporary:
+        binary = Path(temporary) / "codeasier-router"
+        binary.write_bytes(archive.extractfile(item).read())
+        verify(binary)
 PY
   gh attestation verify "cli-packages/$archive" --repo "$GITHUB_REPOSITORY" \
     --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \

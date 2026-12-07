@@ -1,12 +1,22 @@
-# Personal-device Linux CLI
+# Linux CLI
 
-[中文](zh-CN/LINUX-CLI.md) · [Enrollment operations](ENROLLMENT-OPERATIONS.md)
+[中文](zh-CN/LINUX-CLI.md) · [Application authentication](APPLICATION-AUTH.md)
 
 `codeasier-router` is the new headless Rust client for Linux amd64/arm64. It
-shares device identity and streaming transport with the desktop, needs no
+shares native sessions and streaming transport with the desktop, needs no
 Tauri/WebKit, display or keyring, and has no API-key/token/private-key argument.
 The historical Go `mtls-router`, manager and setup scripts remain frozen; their
 archives are not replacements for this client.
+
+This development branch uses GitCode organization sessions plus the original
+model API key at the fixed `https://gateway.codeasier.top`, with normal server
+certificate verification and no client certificate. Existing published versions
+still use personal mTLS; signed-package, real OAuth and native Linux acceptance
+remain pending. Download examples do not imply that a session-based release exists.
+
+The new build requires no certificate/CA input or placeholder identity. Release
+version/deployment and fixed gateway/protocol checks remain enforced; CLI archives
+still contain only the executable, with independent provenance verification.
 
 ## Download and verify
 
@@ -39,14 +49,15 @@ values supplied by a mirror. Install the verified binary at `~/.local/bin/codeas
 
 ```sh
 codeasier-router login --no-browser
-codeasier-router identity status
+codeasier-router auth status
 codeasier-router serve
 ```
 
 Open the printed **public HTTPS link** on a phone or another device. Sign into
 GitCode, verify the account, organization, device and short code, then approve.
-The original Linux process generates its private key/CSR and installs the bound
-certificate automatically. No private key is copied through the browser.
+The original Linux process privately generates the transaction verifier and
+exchanges approval for its session. No verifier or session token is copied through
+the browser, printed, or accepted as an argument. No callback listener is needed.
 Without `--no-browser`, a GUI session may launch `xdg-open`; headless sessions
 still print the link. Model API keys and Agent configuration stay independent.
 `MTLS_ROUTER_NO_BROWSER=true` is the environment twin; an explicit boolean flag
@@ -60,27 +71,34 @@ user and directory**. The desktop discovers CLI processes only at its expected
 XDG state location, with matching OS identity, deployment and authentication
 generation; an arbitrary HTTP-advertised state path is not trusted.
 
-The private `identity/` directory and atomic state contain keys and pending
-proofs. Do not copy them into logs/support bundles. The separate `router-state.json`
+The private `auth/state.json` contains sessions and pending proofs. Do not copy it
+into logs/support bundles. Old `identity/` is neither used, converted nor removed.
+The separate `router-state.json`
 contains only process/public protocol metadata and is removed only by its owner.
 
-## Renewal, recovery and logout
+## Session status, recovery and logout
 
-`identity renew` checks the 7-day renewal window. The foreground service renews
-automatically with backoff, swaps complete generations and preserves in-flight
-SSE. A lost committed renewal response is recoverable for 24 hours through the
-fixed public enrollment origin using the original device key, even if the old
-certificate expires; that endpoint cannot issue a replacement operation.
-Keep the private pending state until completion. Expired/unrecoverable
-authorization requires a fresh browser login.
+`auth status` is local and read-only: it prints lifecycle/account metadata,
+expiry times, a safe error code and `remote_revocation_pending`, never session
+tokens or private proofs. The retired `identity status` and `identity renew`
+commands only print `CLI_AUTH_MIGRATION_REQUIRED` with the new command names;
+they do not open old storage or contact the certificate service.
 
-`logout` first disables the local identity, then attempts remote revocation.
-Offline or not-yet-published revocation remains `revocation_pending`, stored
+Access lasts 10 minutes; refresh rotates within a fixed 30-day family lifetime.
+`serve` maintains the shared session with bounded backoff and reads the same
+private directory on each operation. Re-login and logout from another process
+take effect without restarting the service; already admitted SSE can finish.
+A lost exchange/refresh response or interrupted rotation requires a new login,
+not a replay of the old proof or token. Unreadable or unknown state fails closed
+without resetting it; management stays available for diagnosis.
+
+`logout` first disables the local session, then attempts remote revocation.
+Offline revocation remains `remote_revocation_pending: true`, stored
 privately for retry by `serve` or another logout. It does not remove an API key or
-rewrite Agent files. Only actual gateway evidence is reported as confirmed.
+rewrite Agent files. Local sign-out is not confirmation of remote revocation.
 
-Without a usable certificate, `/version` and `/health` remain available on
-loopback (`/health` HTTP 200); model calls return a closed certificate error.
+Without a usable session, `/version` and `/health` remain available on
+loopback (`/health` HTTP 200); model calls return a closed authentication error.
 Port conflicts fail without selecting another port or terminating its owner.
 `serve` stays in the foreground and handles SIGTERM with bounded shutdown.
 
@@ -99,7 +117,7 @@ systemctl --user enable --now codeasier-router.service
 Place the unit at `~/.config/systemd/user/codeasier-router.service` before these
 commands. Do not pass a background flag. For an update, stop this owned user
 service, verify the new archive/signature, replace its binary, then restart the
-same unit; preserve `identity/` and all existing Agent/API-key files. Review any
+same unit; preserve `auth/`, old `identity/` and all existing Agent/API-key files. Review any
 old Go service explicitly before stopping it. The new CLI never kills an unknown
 port occupant or reuses a shared embedded credential.
 

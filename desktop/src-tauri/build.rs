@@ -1,5 +1,5 @@
-//! Desktop build identity and public CA trust. Device keys are runtime-only.
-//! Release builds require verified public trust and non-default deployment IDs.
+//! Desktop build identity. Sessions and normal HTTPS roots are runtime-only.
+//! Release builds require non-default version/deployment and retain updater signing.
 
 use std::{
     env,
@@ -8,10 +8,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-mod public_trust {
-    include!("../../scripts/public-trust.rs");
+mod client_build {
+    include!("../../scripts/client-build.rs");
 }
-const RELAY_ORIGIN: &str = "https://relay.codeasier.top";
 
 fn main() {
     for key in [
@@ -19,8 +18,6 @@ fn main() {
         "VERSION",
         "MANAGEMENT_PROTOCOL_VERSION",
         "UPSTREAM_URL",
-        "CLIENT_AUTH_CA_PEM",
-        "UPSTREAM_CA_PEM",
         "RELEASE_BUILD",
         "AGENT_MODEL_PRESET_BASE64",
         "SIMPLIFY",
@@ -40,38 +37,26 @@ fn main() {
         .and_then(Path::parent)
         .expect("desktop/src-tauri lives two levels below the repository root")
         .to_path_buf();
-    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    println!("cargo:rerun-if-changed=../../scripts/client-build.rs");
 
     let release = env::var("RELEASE_BUILD").is_ok_and(|value| value == "1");
     let version = nonempty_env("VERSION").unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
     let deployment_id = nonempty_env("DEPLOYMENT_ID").unwrap_or_else(|| "dev".to_owned());
     let protocol = nonempty_env("MANAGEMENT_PROTOCOL_VERSION").unwrap_or_else(|| "4".to_owned());
-    assert_eq!(
-        protocol, "4",
-        "unsupported MANAGEMENT_PROTOCOL_VERSION: {protocol}"
+    client_build::validate(
+        release,
+        &version,
+        &deployment_id,
+        &protocol,
+        nonempty_env("UPSTREAM_URL").as_deref(),
     );
-    let upstream_url = RELAY_ORIGIN;
-    if let Some(requested) = nonempty_env("UPSTREAM_URL") {
-        assert_eq!(
-            requested, RELAY_ORIGIN,
-            "fixed personal mTLS origin is required"
-        );
-    }
+    let upstream_url = client_build::ORIGIN;
     let simplify = normalize_simplify(env::var("SIMPLIFY").ok().as_deref());
     let preset = env::var("AGENT_MODEL_PRESET_BASE64").unwrap_or_default();
     assert!(
         !preset.chars().any(char::is_whitespace),
         "AGENT_MODEL_PRESET_BASE64 must not contain whitespace"
     );
-
-    let trust_directory = public_trust::embed(&repo, &out_dir, release);
-    if release {
-        assert!(!is_default(&version), "release VERSION must be non-default");
-        assert!(
-            !is_default(&deployment_id),
-            "release DEPLOYMENT_ID must be non-default"
-        );
-    }
 
     println!("cargo:rustc-env=MTLS_TARGET_TRIPLE={target}");
     println!("cargo:rustc-env=MTLS_MANAGER_TARGET={manager_target}");
@@ -86,23 +71,12 @@ fn main() {
         "cargo:rustc-env=MTLS_SIMPLIFY={}",
         if simplify { "true" } else { "false" }
     );
-    println!(
-        "cargo:rustc-env=MTLS_ROUTER_TRUST_DIR={}",
-        trust_directory.display()
-    );
 
     tauri_build::build()
 }
 
 fn nonempty_env(key: &str) -> Option<String> {
     env::var(key).ok().filter(|value| !value.trim().is_empty())
-}
-
-fn is_default(value: &str) -> bool {
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "" | "dev" | "unknown"
-    )
 }
 
 /// `scripts/normalize-simplify.sh`: empty or `true` (any case) enables

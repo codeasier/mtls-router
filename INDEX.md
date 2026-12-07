@@ -1,6 +1,6 @@
 # mtls-router
 
-面向 AI 编程 Agent 的本地反向代理。本分支 Tauri 桌面已以 GitCode 组织原生会话 + 原 API key 经平台公信 HTTPS 访问固定 `gateway.codeasier.top`；无 GUI Linux Rust CLI 和既有发布仍以个人 mTLS 访问 `relay.codeasier.top`、经 `enroll.codeasier.top` 领证。共享合同/会话/身份/流式核心；CLI、构建发布和生产迁移仍在进行。
+面向 AI 编程 Agent 的本地反向代理。本分支 Tauri 桌面与无 GUI Linux Rust CLI 已以 GitCode 组织原生会话 + 原 API key 经平台公信 HTTPS 访问固定 `gateway.codeasier.top`；既有发布仍以个人 mTLS 访问 `relay.codeasier.top`、经 `enroll.codeasier.top` 领证。共享合同/会话/身份/流式核心；构建发布和生产迁移仍在进行。
 
 1. **mtls-router**（Go，冻结）— 单二进制反向代理，支持 SSE 流式、健康探测、后台模式
 2. **mtls-router-manager**（Go，冻结）— 基于 stdin/stdout JSON 协议的控制面，负责路由生命周期与 Agent 配置
@@ -151,11 +151,13 @@ Rust 侧绝不向 webview 暴露 shell/fs/http 权限（由 `lib.rs` 中的测�
 | `internal/manager`    | [INDEX.md](internal/manager/INDEX.md)    | 控制面：19 个协议方法、生命周期、发现、Agent 配置与清理、API key 用量。其 15 个子包各有专属 INDEX，导航见 [子包表](internal/manager/INDEX.md#子包) |
 | `desktop`             | [INDEX.md](desktop/INDEX.md)             | Tauri 2 应用：React 前端 + Rust 后端，内嵌 router 与 manager                                                                          |
 | `crates` | [INDEX.md](crates/INDEX.md) | 无 GUI Rust 合同/身份/代理共享核心；根 workspace、锁文件与 target |
-| `cli/codeasier-router` | [INDEX.md](cli/codeasier-router/INDEX.md) | 新 Linux 前台客户端、个人领证、无秘密状态与生命周期 |
+| `cli/codeasier-router` | [INDEX.md](cli/codeasier-router/INDEX.md) | 新 Linux 前台客户端、原生会话登录、无秘密状态与生命周期 |
 
 ## 发布与公有构建
 
-根 `Cargo.toml` / `Cargo.lock` / `target/` 统一共享 crates、CLI、桌面。`scripts/public-trust.rs` 只读取 `trust/client-auth-ca.pem` / `trust/upstream-ca.pem` 或对应公有 vars；规范解析 CA 并去除非证书文本，release 拒绝缺失/过期/占位值。设备 key/CSR/证明在私有 `identity/`，与 API key 和 Agent 文件分开。
+根 `Cargo.toml` / `Cargo.lock` / `target/` 统一共享 crates、CLI、桌面。`scripts/client-build.rs` 共用协议 4、固定 gateway、release 版本/deployment 检查；两端构建不读旧 `trust/`、CA 变量、客户端/签发者材料或用户身份，不生成占位 CA。HTTPS 使用正常平台信任；运行时会话/证明在私有 `auth/`，旧 `identity/` 不读、不转换、不自动删除，与 API key 和 Agent 文件分开。
+
+`tests/setup_client_build_test.sh` 实际执行两端构建策略，覆盖无证书、无效旧输入、release 身份/origin 拒绝；`scripts/verify-client-artifact.py` 在解包桌面与 CLI 唯一 executable 上拒绝旧信任/私有状态文件、私钥 PEM 和序列化 token/证明。合成产物/本地检查不代替原生多平台、签名及 Actions 包验收。
 
 桌面沿用五平台包、独立平台签名状态、stable Tauri `.sig` 与五平台 `latest.json`，不再发布 Windows arm64。另有两个精确 `CodeasierRouter-cli-linux-{amd64,arm64}.tar.gz` 及 `.tar.gz.sigstore.json`；CLI 通过固定 repo/workflow/source ref/SHA 验证 GitHub OIDC provenance，不进入 updater feed。正常/恢复组装核验五桌面加两 CLI 的 v4 metadata；producer sidecar `.sha256` 仅作预检，公开校验使用 `SHA256SUMS`，旧 Go/setup/未知资产拒绝。
 

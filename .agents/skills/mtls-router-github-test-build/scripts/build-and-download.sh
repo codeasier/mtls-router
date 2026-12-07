@@ -164,7 +164,7 @@ remote_workflow=$(gh api --method GET \
   -H 'Accept: application/vnd.github.raw+json' \
   "repos/$repo/contents/.github/workflows/release.yml" \
   -f ref="$target_sha") || die "target ref has no release workflow: $ref_input"
-for reference in 'workflow_dispatch' 'target:' 'vars.CLIENT_AUTH_CA_PEM' 'vars.UPSTREAM_CA_PEM' 'https://relay.codeasier.top' 'vars.DEPLOYMENT_ID' 'actions/attest-build-provenance'; do
+for reference in 'workflow_dispatch' 'target:' 'https://gateway.codeasier.top' 'vars.DEPLOYMENT_ID' 'actions/attest-build-provenance'; do
   grep -Fq "$reference" <<<"$remote_workflow" || die "target release workflow is missing GitHub reference: $reference"
 done
 

@@ -1,8 +1,12 @@
-# Linux 个人设备命令行客户端
+# Linux 命令行客户端
 
-[English](../LINUX-CLI.md) · [领证运维](ENROLLMENT-OPERATIONS.md)
+[English](../LINUX-CLI.md) · [应用层认证](APPLICATION-AUTH.md)
 
-`codeasier-router` 是新的 Linux amd64/arm64 无 GUI Rust 客户端，与桌面共享身份和流式传输核心，不需要 Tauri/WebKit、DISPLAY 或密钥环，也没有 API key/token/private key 参数入口。历史 Go `mtls-router`、manager、setup 继续冻结，旧归档不能替代此客户端。
+`codeasier-router` 是新的 Linux amd64/arm64 无 GUI Rust 客户端，与桌面共享原生会话和流式传输核心，不需要 Tauri/WebKit、DISPLAY 或密钥环，也没有 API key/token/private key 参数入口。历史 Go `mtls-router`、manager、setup 继续冻结，旧归档不能替代此客户端。
+
+本开发分支使用 GitCode 组织会话与原模型 API key 访问固定 `https://gateway.codeasier.top`，保留正常服务端证书校验，不使用客户端证书。现有发布版本仍使用个人 mTLS；签名安装包、真实 OAuth 和原生 Linux 验收仍待完成。下载示例不代表会话版已经发布。
+
+新构建无需证书/CA 或占位身份输入，仍校验 release 版本/deployment、固定 gateway 与协议；CLI 归档继续只有可执行文件，provenance 独立验证。
 
 ## 下载与验签
 
@@ -28,25 +32,27 @@ tar -xzf "CodeasierRouter-cli-linux-$arch.tar.gz"
 
 ```sh
 codeasier-router login --no-browser
-codeasier-router identity status
+codeasier-router auth status
 codeasier-router serve
 ```
 
-在手机/另一设备打开输出的**公信 HTTPS 链接**，登录 GitCode，核对账号、组织、设备和短码后批准。原 Linux 进程自动生成私钥/CSR 并安装绑定证书，浏览器不传递私钥。不带 `--no-browser` 且存在图形会话时可调用 `xdg-open`；无 GUI 仍输出链接。业务 API key 与 Agent 配置保持独立。
+在手机/另一设备打开输出的**公信 HTTPS 链接**，登录 GitCode，核对账号、组织、设备和短码后批准。原 Linux 进程私有生成事务 verifier，将批准兑换为会话；浏览器不接触 verifier 或会话 token，CLI 不输出这些秘密，也不接受其参数输入，无需回调监听端口。不带 `--no-browser` 且存在图形会话时可调用 `xdg-open`；无 GUI 仍输出链接。业务 API key 与 Agent 配置保持独立。
 
 默认状态目录为 `${XDG_STATE_HOME:-$HOME/.local/state}/codeasier-router/`；`--data-dir` / `MTLS_ROUTER_DATA_DIR` 显式改为其他私有目录，`--listen` / `MTLS_ROUTER_LISTEN` 指定 `127.0.0.1:<port>`（默认 19099），flag 优先。登录、状态、退出与服务必须使用**同一用户、同一目录**。桌面只在预期 XDG 状态位置关联 CLI，并校验 OS 身份、deployment 和认证代际，不信任 HTTP 自报任意状态路径。
 
 `--no-browser` 的 env 孪生为 `MTLS_ROUTER_NO_BROWSER=true`，显式 `--no-browser=false` 等 flag 优先，且只作用于 login。
 
-私有 `identity/` 中的原子状态含 key/待办证明，不复制到日志或支持包；独立 `router-state.json` 只含进程/公有协议元数据，仅由本进程清理。
+私有 `auth/state.json` 含会话与待办证明，不复制到日志或支持包；旧 `identity/` 不读取、不转换、不自动删除。独立 `router-state.json` 只含进程/公有协议元数据，仅由本进程清理。
 
-## 续期、恢复与退出
+## 会话状态、恢复与退出
 
-`identity renew` 检查提前 7 天窗口；前台服务自动退避续期、分代切换，在途 SSE 保留。已提交但丢失的续期响应可在完整 24 小时内经固定公信 origin、使用原设备 key 取回，即使原证已过期；恢复端点不能创建新签发操作。保留私有待办到完成，证书到期/授权不可恢复时重新浏览器登录。
+`auth status` 是本地只读操作，仅输出生命周期、账号元数据、过期时间、安全错误码与 `remote_revocation_pending`，不输出会话 token 或私有证明。旧 `identity status`、`identity renew` 仅输出 `CLI_AUTH_MIGRATION_REQUIRED` 及新命令提示，不打开旧存储、不访问证书服务。
 
-`logout` 先停用本地身份，再尝试远端撤销。离线或尚未发布时保留 `revocation_pending` 私有待办，由 `serve` 或再次 logout 重试，不删除 API key、不改 Agent 文件。只有实际网关证据才报确认。
+access 有效 10 分钟，refresh 在固定 30 天家族期限内轮换。`serve` 以有界退避维护共享会话，每次操作读取同一私有目录；另一进程重新登录或退出无需重启服务，已准入 SSE 可完成。兑换/刷新响应丢失或轮换中断后需重新登录，不重放旧证明/token。不可读或未知状态闭合拒绝，不自动重置，管理端点仍可诊断。
 
-无可用证书仍提供 loopback `/version`、`/health`（health HTTP 200），业务返回封闭证书错误。端口冲突明确失败，不换端口、不终止占用者；`serve` 前台运行并有界处理 SIGTERM。
+`logout` 先停用本地会话，再尝试远端撤销。离线时输出 `remote_revocation_pending: true` 并保留私有待办，由 `serve` 或再次 logout 重试，不删除 API key、不改 Agent 文件。本地退出不等于远端撤销已确认。
+
+无可用会话仍提供 loopback `/version`、`/health`（health HTTP 200），业务返回封闭认证错误。端口冲突明确失败，不换端口、不终止占用者；`serve` 前台运行并有界处理 SIGTERM。
 
 ## 同用户 systemd 与替换
 
@@ -58,6 +64,6 @@ systemctl --user daemon-reload
 systemctl --user enable --now codeasier-router.service
 ```
 
-执行前将 unit 放在 `~/.config/systemd/user/codeasier-router.service`，不传后台参数。更新时停止本用户拥有的服务、验签新归档、替换二进制，再重启同一 unit；保留 `identity/` 和全部现有 Agent/API-key 文件。旧 Go 服务须先明确归属后单独处理，新 CLI 不会终止未知占用者或借用内嵌共享凭据。
+执行前将 unit 放在 `~/.config/systemd/user/codeasier-router.service`，不传后台参数。更新时停止本用户拥有的服务、验签新归档、替换二进制，再重启同一 unit；保留 `auth/`、旧 `identity/` 和全部现有 Agent/API-key 文件。旧 Go 服务须先明确归属后单独处理，新 CLI 不会终止未知占用者或借用内嵌共享凭据。
 
 工作流配置了无 GUI 软件包的原生 Linux amd64/arm64 检查，但配置不等于实际 runner 已完成；真实跨设备批准、运行中重新登录、升级与服务替换仍需目标节点验收。

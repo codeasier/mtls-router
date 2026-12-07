@@ -5,8 +5,8 @@ description: Use when building mtls-router validation packages from a GitHub com
 
 # mtls-router GitHub Test Build
 
-Build unified personal-device test packages through GitHub `Release`. Client
-builds consume public CA trust only; updater/platform signing secrets stay on
+Build unified session-client test packages through GitHub `Release`. Client
+builds need no certificate/CA input; updater/platform signing secrets stay on
 GitHub. Never request, copy, print or pass secret values locally.
 
 ## When To Use
@@ -14,7 +14,7 @@ GitHub. Never request, copy, print or pass secret values locally.
 Use this Skill when the user asks to:
 
 - build mtls-router packages from a branch, tag, or commit;
-- use mTLS or signing credentials that exist only in GitHub Secrets;
+- use package-signing credentials that exist only in GitHub Secrets;
 - run a validation-only release build;
 - download a platform artifact such as macOS arm64 after the build.
 
@@ -27,7 +27,7 @@ credential-injected binary locally.
 2. Choose an explicit test SemVer such as `0.1.0-feature-name.1`.
 3. Choose the exact branch, tag, or commit and desired artifact patterns.
 4. Choose `all` or one desktop OS-architecture target. Both Linux CLI producers
-   are independent; public enrollment/model origins are fixed.
+   are independent; the session/model gateway origin is fixed.
 5. Run `scripts/build-and-download.sh` from this Skill directory.
 6. Report the run URL, exact head SHA, downloaded paths, SHA-256 values, and
    signing status.
@@ -54,7 +54,7 @@ Defaults:
 
 - repository: the current GitHub repository;
 - target: `all`; selecting one target limits desktop artifacts, not the two Linux CLI producers;
-- origins: fixed `enroll.codeasier.top` / `relay.codeasier.top`, no override;
+- origin: fixed `gateway.codeasier.top`, no override;
 - artifacts: all artifacts from the run;
 - output: `desktop/release-artifacts/run-<run-id>` in the repository root.
 
@@ -120,7 +120,7 @@ Build desktop artifacts from a commit into a custom directory:
 - Never overwrite an existing output directory.
 - Verify CLI Sigstore bundles against the exact repo/workflow/source ref/SHA;
   do not confuse desktop updater/platform signing with CLI provenance.
-- Treat personal identity enrollment and package signing as separate results.
+- Treat organization login and package signing as separate results.
   Report `unsigned` or `ad-hoc signed` status even when the build succeeds.
 - Do not commit downloaded artifacts. The default output is under the
   repository's ignored `desktop/release-artifacts/` path.

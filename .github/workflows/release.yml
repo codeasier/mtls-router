@@ -94,10 +94,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.desktop-matrix) }}
     env:
-      # Public trust only. Personal keys are generated on each runtime device.
-      CLIENT_AUTH_CA_PEM: ${{ vars.CLIENT_AUTH_CA_PEM }}
-      UPSTREAM_CA_PEM: ${{ vars.UPSTREAM_CA_PEM }}
-      UPSTREAM_URL: https://relay.codeasier.top
+      # Session credentials stay on runtime devices; HTTPS uses platform roots.
+      UPSTREAM_URL: https://gateway.codeasier.top
       DEPLOYMENT_ID: ${{ vars.DEPLOYMENT_ID }}
       AGENT_MODEL_PRESET_BASE64: ${{ vars.AGENT_MODEL_PRESET_BASE64 }}
       SIMPLIFY: ${{ needs.prepare.outputs.simplify }}
@@ -171,8 +169,7 @@ jobs:
         shell: bash
         run: |
           case "${DEPLOYMENT_ID:-}" in ""|dev|unknown) echo "DEPLOYMENT_ID must be a non-default production identifier" >&2; exit 1;; esac
-          test -n "$CLIENT_AUTH_CA_PEM" && test -n "$UPSTREAM_CA_PEM"
-          test "$UPSTREAM_URL" = https://relay.codeasier.top
+          test "$UPSTREAM_URL" = https://gateway.codeasier.top
           test "$MANAGEMENT_PROTOCOL_VERSION" = 4
       - name: Import Windows signing certificate
         if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE != '' && env.WINDOWS_CERTIFICATE_PASSWORD != ''
@@ -375,8 +372,8 @@ jobs:
             target: aarch64-unknown-linux-gnu
             arch: arm64
     env:
-      CLIENT_AUTH_CA_PEM: ${{ vars.CLIENT_AUTH_CA_PEM }}
-      UPSTREAM_CA_PEM: ${{ vars.UPSTREAM_CA_PEM }}
+      UPSTREAM_URL: https://gateway.codeasier.top
+      MANAGEMENT_PROTOCOL_VERSION: '4'
       DEPLOYMENT_ID: ${{ vars.DEPLOYMENT_ID }}
       RELEASE_BUILD: '1'
     steps:
@@ -393,9 +390,11 @@ jobs:
           printf 'VERSION=%s\n' "$selected" >>"$GITHUB_ENV"
       - name: Test and build native headless CLI
         run: |
-          cargo test --locked -p router-contract -p router-identity -p router-core -p codeasier-router
+          cargo test --locked -p router-contract -p router-identity -p router-auth -p router-core -p codeasier-router
           cargo build --locked --release -p codeasier-router
           test "$(target/release/codeasier-router --version | jq -r .version)" = "$VERSION"
+          target/release/codeasier-router --version | jq -e '.upstream_auth == "gitcode_oauth" and .auth_protocol_version == "1" and .management_protocol_version == "4"' >/dev/null
+          python3 scripts/verify-client-artifact.py target/release/codeasier-router
           if ldd target/release/codeasier-router | grep -Ei 'webkit|gtk|gdk|tauri'; then exit 1; fi
           mkdir -p "$RUNNER_TEMP/cli-stage" cli-artifacts
           cp target/release/codeasier-router "$RUNNER_TEMP/cli-stage/"

@@ -2,6 +2,8 @@
 
 本文是新个人设备证书服务的部署模板，不代表生产 OAuth、CA、域名、CRL 分发或浏览器领证已经上线。原生授权已有隔离验证，实际 OAuth 应用及后续网关发布仍待验收。见[英文版](../ENROLLMENT-OPERATIONS.md)。
 
+本文描述证书认证迁移源；开发分支会话客户端不消费其中的 CA 构建输入，见[应用层认证](APPLICATION-AUTH.md)与[构建说明](BUILD.md)。
+
 ## 存储与单主运行
 
 - 用独立 Unix 服务账户以前台方式运行 `codeasier-router-enroll`。[服务单元](../../deploy/enroll/codeasier-router-enroll.service)及[配置](../../deploy/enroll/enroll.env.example)仅为示例，应用/组织 ID 必须替换为已核验值。

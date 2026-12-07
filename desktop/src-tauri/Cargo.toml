@@ -11,9 +11,6 @@ name = "mtls_router_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-pem = "=3.0.6"
-x509-parser = "=0.18.1"
-rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "pem", "ring"] }
 tauri-build = { version = "=2.6.3", features = [] }
 
 [dependencies]

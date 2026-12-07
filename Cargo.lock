@@ -579,14 +579,12 @@ name = "codeasier-router"
 version = "0.1.0"
 dependencies = [
  "libc",
- "pem",
- "rcgen",
+ "router-auth",
  "router-contract",
  "router-core",
  "router-identity",
  "serde_json",
  "tokio",
- "x509-parser",
 ]
 
 [[package]]
@@ -2305,7 +2303,6 @@ dependencies = [
  "hyper-util",
  "libc",
  "minisign-verify",
- "pem",
  "rcgen",
  "regex",
  "rfd",
@@ -2332,7 +2329,6 @@ dependencies = [
  "unicode-segmentation",
  "uuid",
  "windows-sys 0.61.2",
- "x509-parser",
  "zeroize",
  "zip 0.6.6",
 ]

@@ -6,6 +6,10 @@ has been deployed. Native authorization has isolated coverage; real OAuth
 application validation and production gateway publication still need acceptance.
 See [Chinese](zh-CN/ENROLLMENT-OPERATIONS.md).
 
+This document describes the certificate-based migration source. The session
+clients in the development branch do not consume its CA build inputs; see
+[Application Authentication](APPLICATION-AUTH.md) and [Build](BUILD.md).
+
 ## Storage and single-master operation
 
 - Run the foreground `codeasier-router-enroll` under a dedicated Unix account.

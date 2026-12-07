@@ -27,6 +27,13 @@ pub struct ProcessRecord {
     pub auth_protocol_version: String,
 }
 impl ProcessRecord {
+    pub fn with_session_auth(mut self) -> Self {
+        let mode = crate::upstream_auth::UpstreamAuth::GitcodeOauth;
+        self.upstream_auth = mode.kind().into();
+        self.auth_protocol_version = mode.protocol_version().into();
+        self
+    }
+
     pub fn new(
         identity: process::Identity,
         listen_addr: String,

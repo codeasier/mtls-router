@@ -198,14 +198,13 @@ contains "$ROOT/desktop/src-tauri/src/main.rs" 'verify_manager_handshake()'
 contains "$ROOT/desktop/scripts/verify-package.sh" '"$packaged_desktop" --verify-app-startup'
 contains "$ROOT/desktop/src-tauri/src/main.rs" '"--verify-app-startup"'
 contains "$ROOT/desktop/src-tauri/src/main.rs" 'verify_app_startup()'
-contains "$BUILD_RS" 'unsupported MANAGEMENT_PROTOCOL_VERSION'
+contains "$ROOT/scripts/client-build.rs" 'unsupported management protocol'
 contains "$BUILD_RS" 'RELEASE_BUILD'
-contains "$ROOT/scripts/public-trust.rs" 'release public trust is required'
-contains "$BUILD_RS" 'fixed personal mTLS origin is required'
-contains "$BUILD_RS" 'release DEPLOYMENT_ID must be non-default'
-contains "$ROOT/scripts/public-trust.rs" 'provide public trust files or environment values, not both'
-contains "$ROOT/scripts/public-trust.rs" 'codeasier-public-placeholder'
-contains "$BUILD_RS" 'MTLS_ROUTER_TRUST_DIR'
+contains "$ROOT/scripts/client-build.rs" 'fixed session gateway origin is required'
+contains "$ROOT/scripts/client-build.rs" 'release DEPLOYMENT_ID must be non-default'
+contains "$ROOT/scripts/client-build.rs" 'release VERSION must be non-default'
+contains "$BUILD_RS" 'client_build::validate'
+contains "$ROOT/desktop/scripts/verify-package.sh" 'scripts/verify-client-artifact.py'
 contains "$ROOT/desktop/src-tauri/src/runtime.rs" 'router_auth::ORIGIN'
 contains "$ROOT/desktop/src-tauri/src/runtime.rs" 'TlsMaterials::from_session'
 contains "$ROOT/desktop/src-tauri/src/runtime.rs" '.with_session_auth()'
@@ -258,10 +257,8 @@ for (const file of process.argv.slice(2)) {
 }
 NODE
 
-[[ "$(grep -Fc 'fn placeholder_root' "$ROOT/scripts/public-trust.rs")" -eq 1 ]] || \
-  fail 'public trust must use one CA-only development generator'
-if grep -Eq 'CLIENT_CERT_PEM|CLIENT_KEY_PEM|serialize_pem\(' "$BUILD_RS" "$ROOT/scripts/public-trust.rs"; then
-  fail 'client build inputs must not include a private/shared identity'
+if grep -Eq 'CLIENT_AUTH_CA_PEM|UPSTREAM_CA_PEM|CLIENT_CERT_PEM|CLIENT_KEY_PEM|ROUTER_TRUST_DIR|public.trust|placeholder_root' "$BUILD_RS" "$ROOT/cli/codeasier-router/build.rs" "$ROOT/scripts/client-build.rs" "$RELEASE"; then
+  fail 'session client builds must not read or generate certificate trust/identity material'
 fi
 if grep -Fq 'openssl' "$BUILD_RS"; then
   fail 'build.rs must not shell out to openssl for placeholder credentials'
@@ -491,10 +488,8 @@ if grep -Eq '(^|[[:space:]])go build|mtls-router-cli-|cli-matrix' "$RELEASE"; th
 fi
 [[ "$release_desktop_block" == *"RELEASE_BUILD: '1'"* ]] || \
   fail 'release desktop build must enforce release credential and identity guards in build.rs'
-[[ "$release_desktop_block" == *'test -n "$CLIENT_AUTH_CA_PEM" && test -n "$UPSTREAM_CA_PEM"'* ]] || \
-  fail 'release desktop build must validate public CA trust before compiling'
-[[ "$release_desktop_block" == *'test "$UPSTREAM_URL" = https://relay.codeasier.top'* ]] || \
-  fail 'release desktop build must require the fixed personal mTLS origin'
+[[ "$release_desktop_block" == *'test "$UPSTREAM_URL" = https://gateway.codeasier.top'* ]] || \
+  fail 'release desktop build must require the fixed session gateway'
 if [[ "$unsigned_macos_block" == *'--bundles dmg'* ]]; then
   fail 'unsigned macOS packaging must not ask Tauri to create a DMG'
 fi
@@ -605,10 +600,10 @@ assert_filter_paths frontend "$ci_scope_block" \
   'desktop/src-tauri/capabilities/default.json' 'desktop/eslint.config.js' \
   'desktop/tsconfig.json' 'desktop/vite.config.ts'
 assert_filter_paths rust "$ci_scope_block" \
-  'Cargo.toml' 'Cargo.lock' 'crates/**' 'cli/**' 'testdata/**' 'scripts/public-trust.rs' \
+  'Cargo.toml' 'Cargo.lock' 'crates/**' 'cli/**' 'testdata/**' 'scripts/client-build.rs' \
   'desktop/src-tauri/**' 'internal/manager/**' 'internal/routerenroll/**' 'internal/routerauth/**' 'cmd/codeasier-router-enroll/**' 'cmd/codeasier-router-auth/**' 'deploy/nginx/**' 'go.mod' 'go.sum'
 assert_filter_paths package "$ci_scope_block" \
-  'scripts/public-trust.rs' \
+  'scripts/client-build.rs' 'scripts/verify-client-artifact.py' \
   'Cargo.toml' 'Cargo.lock' 'crates/**' 'cli/**' \
   'desktop/**'
 
@@ -666,7 +661,7 @@ for input in \
   '        default: all'; do
   contains "$RELEASE" "$input"
 done
-if grep -Fq '      upstream_url:' "$RELEASE"; then fail 'personal mTLS release must not permit origin overrides'; fi
+if grep -Fq '      upstream_url:' "$RELEASE"; then fail 'session release must not permit origin overrides'; fi
 for target in all windows-amd64 darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
   [[ "$(grep -Fxc "          - $target" "$RELEASE")" -eq 1 ]] || \
     fail "release dispatch choices must contain $target exactly once"
@@ -716,8 +711,8 @@ preset_preflight_line="$(printf '%s\n' "$release_prepare_block" | awk '/name: Pr
   fail 'the desktop is the only release producer consuming prepared SIMPLIFY'
 [[ "$release_prepare_block" == *'SELECTED_TARGET: ${{ github.event_name == '\''workflow_dispatch'\'' && inputs.target || '\''all'\'' }}'* ]] || \
   fail 'tag builds must force the complete target matrix'
-[[ "$(grep -Fc 'UPSTREAM_URL: https://relay.codeasier.top' "$RELEASE")" -eq 1 ]] || \
-  fail 'the desktop producer must use the fixed personal mTLS origin'
+[[ "$(grep -Fc 'UPSTREAM_URL: https://gateway.codeasier.top' "$RELEASE")" -eq 2 ]] || \
+  fail 'desktop and CLI producers must use the fixed session gateway'
 
 [[ "$(awk '/^[[:space:]]+- run: npm ci$/{n++} END{print n+0}' "$CI")" -eq 2 ]] || \
   fail 'CI must contain exactly two npm ci commands'
