@@ -62,6 +62,17 @@ for relative in ['client-auth-ca.pem', 'upstream-ca.pem', 'auth/state.json', 'id
     if path.parent != root:
         path.parent.rmdir()
 check(True)
+# Bundled ELF shared objects may embed upstream test keys (GnuTLS does);
+# only their name-based rules apply. Client executables stay fully scanned.
+elf = b'\x7fELF' + b'\x00' * 12 + (3).to_bytes(2, 'little') + b'\x00' * 64
+key_block = b'-----BEGIN PRIVATE KEY-----\n' + b'A' * 64 + b'\n-----END PRIVATE KEY-----\n'
+shared = root / 'libgnutls.so.30'
+shared.write_bytes(elf + key_block)
+check(True)
+shared.unlink()
+binary.write_bytes(elf + key_block)
+check(False)
+binary.write_bytes(b'normal program')
 # Diagnostic report mode lists relative paths only and still fails.
 (root / 'secrets').mkdir()
 (root / 'secrets' / 'CANARY').write_text('CANARY')

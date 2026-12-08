@@ -4,6 +4,11 @@
 `--report-paths` is diagnostic-only: it prints the rejecting rule and the
 entry path relative to the scanned root, never file contents, and still
 exits non-zero. Default mode keeps the original closed error message.
+
+Name-based rules apply to every entry. Content rules are skipped only for
+bundled ELF shared objects (`*.so`, `*.so.N`): upstream runtime libraries
+such as GnuTLS embed their own PEM test keys, which are not client
+credentials. Client executables and every other file stay fully scanned.
 """
 import re
 import sys
@@ -13,6 +18,19 @@ PRIVATE_KEY = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s+[A-Za-z
 SESSION_PROOF = re.compile(rb'"(?:access_token|refresh_token|verifier)"\s*:\s*"[A-Za-z0-9_-]{43}"')
 RETIRED_SUFFIXES = (".key", ".p12", ".pfx")
 RETIRED_NAMES = {"client-auth-ca.pem", "upstream-ca.pem", "client-key.pem", "client-cert.pem"}
+SHARED_OBJECT_NAME = re.compile(r"\.so(\.\d+)*$")
+ELF_MAGIC = b"\x7fELF"
+ELF_TYPE_OFFSET = 16
+ELF_SHARED_OBJECT = 3
+
+
+def is_shared_object(name, data):
+    return (
+        SHARED_OBJECT_NAME.search(name) is not None
+        and data[:4] == ELF_MAGIC
+        and len(data) >= ELF_TYPE_OFFSET + 2
+        and int.from_bytes(data[ELF_TYPE_OFFSET : ELF_TYPE_OFFSET + 2], "little") == ELF_SHARED_OBJECT
+    )
 
 
 def violations(root):
@@ -30,6 +48,8 @@ def violations(root):
         if path.is_symlink() or not path.is_file():
             continue
         data = path.read_bytes()
+        if is_shared_object(name, data):
+            continue
         if PRIVATE_KEY.search(data):
             yield "client artifact contains a private key", relative
         if SESSION_PROOF.search(data):
