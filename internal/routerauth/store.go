@@ -300,6 +300,7 @@ func (s *Store) update(ctx context.Context, f func(*state) error) error {
 		return ErrUnavailable
 	}
 	if s.writeHead(h) != nil {
+		eventWarn(EventStoreContinuity, "stage", "checkpoint")
 		return ErrContinuity
 	}
 	if s.afterCheckpoint != nil {
@@ -308,6 +309,7 @@ func (s *Store) update(ctx context.Context, f func(*state) error) error {
 		}
 	}
 	if tx.Commit() != nil {
+		eventWarn(EventStoreContinuity, "stage", "commit")
 		return ErrContinuity
 	}
 	return nil

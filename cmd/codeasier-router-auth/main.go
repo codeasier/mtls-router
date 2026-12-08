@@ -72,5 +72,6 @@ func run(ctx context.Context, args []string, env func(string) (string, bool)) er
 	if err = service.Activate(ctx, org, orgID); err != nil {
 		return err
 	}
+	slog.Info("auth_event", "event", "auth.service.started", "listen", address, "socket", socket, "membership_ttl", ttl.String(), "org_path", org, "org_id", orgID)
 	return service.Serve(ctx, address, socket)
 }

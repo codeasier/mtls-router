@@ -202,6 +202,7 @@ func (s *Sessions) Verify(ctx context.Context, token string) (Member, error) {
 		return Member{}, ErrLoginRequired
 	}
 	if !validToken(token) {
+		eventWarn(EventVerifyRejected, "code", codeOf(ErrSessionExpired))
 		return Member{}, ErrSessionExpired
 	}
 	var a access
@@ -215,10 +216,12 @@ func (s *Sessions) Verify(ctx context.Context, token string) (Member, error) {
 		return err
 	})
 	if err != nil {
+		eventWarn(EventVerifyRejected, "code", codeOf(err))
 		return Member{}, err
 	}
 	f, err := s.checked(ctx, a.Family, false)
 	if err != nil {
+		eventWarn(EventVerifyRejected, "code", codeOf(err))
 		return Member{}, err
 	}
 	// A logout/policy change during the network request must win.
@@ -229,6 +232,9 @@ func (s *Sessions) Verify(ctx context.Context, token string) (Member, error) {
 		}
 		return err
 	})
+	if err != nil {
+		eventWarn(EventVerifyRejected, "code", codeOf(err))
+	}
 	return f.Member, err
 }
 
@@ -253,6 +259,7 @@ func (s *Sessions) Status(ctx context.Context, token string) (SessionStatus, err
 }
 func (s *Sessions) Refresh(ctx context.Context, token string) (Session, error) {
 	if !validToken(token) {
+		eventWarn(EventSessionRefreshRejected, "code", codeOf(ErrSessionExpired))
 		return Session{}, ErrSessionExpired
 	}
 	var old refresh
@@ -268,16 +275,21 @@ func (s *Sessions) Refresh(ctx context.Context, token string) (Session, error) {
 		return err
 	})
 	if err != nil {
+		eventWarn(EventSessionRefreshRejected, "code", codeOf(err))
 		return Session{}, err
 	}
 	if replay {
-		return Session{}, s.rejectReplay(ctx, old.Family)
+		err := s.rejectReplay(ctx, old.Family)
+		eventWarn(EventSessionReplayRejected, "code", codeOf(err))
+		return Session{}, err
 	}
 	if _, err = s.checked(ctx, old.Family, true); err != nil {
+		eventWarn(EventSessionRefreshRejected, "code", codeOf(err))
 		return Session{}, err
 	}
 	v, err := s.tokens()
 	if err != nil {
+		eventWarn(EventSessionRefreshRejected, "code", codeOf(err))
 		return Session{}, err
 	}
 	replay = false
@@ -302,8 +314,14 @@ func (s *Sessions) Refresh(ctx context.Context, token string) (Session, error) {
 		s.attach(d, &v, f, s.now().Unix())
 		return nil
 	})
-	if err == nil && replay {
+	switch {
+	case err == nil && replay:
+		eventWarn(EventSessionReplayRejected, "code", codeOf(ErrSessionExpired))
 		err = ErrSessionExpired
+	case err != nil:
+		eventWarn(EventSessionRefreshRejected, "code", codeOf(err))
+	default:
+		eventInfo(EventSessionRefreshed)
 	}
 	return v, err
 }
@@ -322,9 +340,10 @@ func (s *Sessions) rejectReplay(ctx context.Context, id string) error {
 }
 func (s *Sessions) Logout(ctx context.Context, token string) error {
 	if !validToken(token) {
+		eventWarn(EventSessionLogoutRejected, "code", codeOf(ErrRequest))
 		return ErrRequest
 	}
-	return s.store.update(ctx, func(d *state) error {
+	err := s.store.update(ctx, func(d *state) error {
 		if r, ok := d.Refresh[digest(token)]; ok {
 			if f, ok := d.Families[r.Family]; ok {
 				f.Revoked = true
@@ -333,4 +352,10 @@ func (s *Sessions) Logout(ctx context.Context, token string) error {
 		}
 		return nil
 	})
+	if err != nil {
+		eventWarn(EventSessionLogoutRejected, "code", codeOf(err))
+		return err
+	}
+	eventInfo(EventSessionRevoked, "reason", "logout")
+	return nil
 }

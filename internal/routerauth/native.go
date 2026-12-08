@@ -72,6 +72,7 @@ func proven(d *state, p NativeProof, now int64) (login, error) {
 }
 func (s *Service) Start(ctx context.Context, r NativeStart) (NativeStarted, error) {
 	if r.Version != Version || (r.DeviceKind != "desktop" && r.DeviceKind != "cli") || r.DeviceLabel == "" || len(r.DeviceLabel) > 128 || strings.IndexFunc(r.DeviceLabel, unicode.IsControl) >= 0 || r.ChallengeMethod != "S256" || !validToken(r.Challenge) {
+		eventWarn(EventLoginRejected, "stage", "start", "code", codeOf(ErrRequest))
 		return NativeStarted{}, ErrRequest
 	}
 	s.startMu.Lock()
@@ -84,14 +85,17 @@ func (s *Service) Start(ctx context.Context, r NativeStart) (NativeStarted, erro
 	}
 	s.startMu.Unlock()
 	if !allowed {
+		eventWarn(EventLoginRejected, "stage", "start", "code", codeOf(ErrSlowDown))
 		return NativeStarted{}, ErrSlowDown
 	}
 	id, err := randomToken()
 	if err != nil {
+		eventWarn(EventLoginRejected, "stage", "start", "code", codeOf(err))
 		return NativeStarted{}, err
 	}
 	short, err := randomToken()
 	if err != nil {
+		eventWarn(EventLoginRejected, "stage", "start", "code", codeOf(err))
 		return NativeStarted{}, err
 	}
 	short = strings.ToUpper(short[:4] + "-" + short[4:8])
@@ -107,10 +111,16 @@ func (s *Service) Start(ctx context.Context, r NativeStart) (NativeStarted, erro
 		d.Logins[id] = login{ID: id, Challenge: r.Challenge, Kind: r.DeviceKind, Label: r.DeviceLabel, Short: short, Status: "pending", Epoch: d.Epoch, Expires: now.Add(LoginTTL).Unix(), Revision: 1}
 		return nil
 	})
+	if err != nil {
+		eventWarn(EventLoginRejected, "stage", "start", "code", codeOf(err))
+	} else {
+		eventInfo(EventLoginStarted, "device_kind", r.DeviceKind)
+	}
 	return NativeStarted{Version, id, Origin + "/auth/native/verify?transaction=" + id, short, int64(LoginTTL.Seconds()), int64(PollInterval.Seconds())}, err
 }
 func (s *Service) Cancel(ctx context.Context, p NativeProof) error {
-	return s.store.update(ctx, func(d *state) error {
+	var revoked bool
+	err := s.store.update(ctx, func(d *state) error {
 		previous, ok := d.Logins[p.Transaction]
 		if ok && validToken(p.Transaction) && validToken(p.Verifier) && challenge(p.Verifier) == previous.Challenge && previous.Status == "consumed" && s.now().Unix() < previous.Expires {
 			if f, ok := d.Families[previous.FamilyID]; ok {
@@ -120,6 +130,7 @@ func (s *Service) Cancel(ctx context.Context, p NativeProof) error {
 			previous.Status = "cancelled"
 			previous.Revision++
 			d.Logins[previous.ID] = previous
+			revoked = true
 			return nil
 		}
 		v, err := proven(d, p, s.now().Unix())
@@ -135,6 +146,16 @@ func (s *Service) Cancel(ctx context.Context, p NativeProof) error {
 		d.Logins[v.ID] = v
 		return nil
 	})
+	if err != nil {
+		eventWarn(EventLoginRejected, "stage", "cancel", "code", codeOf(err))
+		return err
+	}
+	if revoked {
+		eventWarn(EventSessionRevoked, "reason", "cancel_after_consume")
+		return nil
+	}
+	eventInfo(EventLoginCancelled)
+	return nil
 }
 func (s *Service) Poll(ctx context.Context, p NativeProof) (NativeResult, error) {
 	var claimed login
@@ -152,6 +173,7 @@ func (s *Service) Poll(ctx context.Context, p NativeProof) (NativeResult, error)
 		return nil
 	})
 	if err != nil {
+		eventWarn(EventLoginRejected, "stage", "poll", "code", codeOf(err))
 		return NativeResult{}, err
 	}
 	if claimed.Status != "approved" {
@@ -173,14 +195,17 @@ func (s *Service) Poll(ctx context.Context, p NativeProof) (NativeResult, error)
 		policy = policyOf(d)
 		return nil
 	}); err != nil {
+		eventWarn(EventLoginRejected, "stage", "poll_state", "code", codeOf(err))
 		return NativeResult{}, err
 	}
 	if policy.Epoch != claimed.Epoch || s.provider == nil {
+		eventWarn(EventLoginRejected, "stage", "policy", "code", codeOf(ErrExpired))
 		return NativeResult{}, ErrExpired
 	}
 	c, err := s.provider.check(ctx, claimed.Credential, policy)
 	if err != nil {
-		if errors.Is(err, ErrMembership) {
+		membership := errors.Is(err, ErrMembership)
+		if membership {
 			if e := s.rejectLoginMember(ctx, claimed, claimed.Credential.Member.UserID); e != nil {
 				return NativeResult{}, e
 			}
@@ -200,8 +225,12 @@ func (s *Service) Poll(ctx context.Context, p NativeProof) (NativeResult, error)
 				d.Logins[current.ID] = current
 				return nil
 			}); e != nil {
+				eventWarn(EventLoginRejected, "stage", "provider_state", "code", codeOf(e))
 				return NativeResult{}, e
 			}
+		}
+		if !membership {
+			eventWarn(EventLoginRejected, "stage", "provider", "code", codeOf(err))
 		}
 		return NativeResult{}, err
 	}
@@ -223,13 +252,15 @@ func (s *Service) Poll(ctx context.Context, p NativeProof) (NativeResult, error)
 		return nil
 	})
 	if err != nil {
+		eventWarn(EventLoginRejected, "stage", "issue", "code", codeOf(err))
 		return NativeResult{}, err
 	}
+	eventInfo(EventLoginCompleted, "device_kind", claimed.Kind)
 	return NativeResult{Status: "authenticated", Session: &v}, nil
 }
 
 func (s *Service) rejectLoginMember(ctx context.Context, claimed login, user string) error {
-	return s.store.update(ctx, func(d *state) error {
+	err := s.store.update(ctx, func(d *state) error {
 		v, err := pending(d, claimed.ID, s.now().Unix())
 		if err != nil {
 			return err
@@ -246,4 +277,10 @@ func (s *Service) rejectLoginMember(ctx context.Context, claimed login, user str
 		d.Logins[v.ID] = v
 		return nil
 	})
+	if err != nil {
+		eventWarn(EventLoginRejected, "stage", "member", "code", codeOf(err))
+		return err
+	}
+	eventWarn(EventLoginMemberRejected)
+	return nil
 }

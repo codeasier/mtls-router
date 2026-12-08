@@ -12,6 +12,7 @@
 | `native.go` / `browser.go` | 原生 S256 交接、浏览器 state/cookie/CSRF、设备批准、一次性交换、取消与迟到保护 |
 | `http.go` | 精确公共 Handler 与独立 InternalHandler；严格有界 JSON/form、限流、无秘密错误与 ready 豁免 |
 | `server.go` | loopback HTTP + 保护的 Unix socket 同时绑定、有限超时与退出 |
+| `events.go` | 闭集运行事件名、`eventInfo`/`eventWarn` 与 `codeOf` 封闭错误码映射 |
 | `*_test.go` | 生命周期、竞态、恢复拒绝、浏览器交接、权限与共享合成 fixture |
 | `nginx_test.go` | 真实 HTTPS nginx/Unix verifier，双凭据、业务错误、请求上传/SSE 流式与备用精确路径拒绝；缺 nginx 显式 skip |
 | `rust_interop_test.go` | 显式驱动 [router-auth](../../crates/router-auth/INDEX.md) 的真实 HTTPS 登录/刷新/退出，合成成员在测试适配器内批准，不代表真实 OAuth 验收 |
@@ -27,5 +28,8 @@
 - `Handler` 不挂内部鉴权路径，`InternalHandler` 只能装配到受保护 Unix listener。控制面 32 槽、ready 豁免、start burst 10/每秒 1、poll 每 5 秒。
 - 浏览器授权页与领证页共用同一套品牌化模板与内联样式；CSP 以 `style-src 'sha256-<authCSS 摘要>'` 放行内联样式，其余仍为 `default-src 'none'`、`form-action 'self' https://gitcode.com`、`frame-ancestors 'none'`、`base-uri 'none'`，响应恒 `Cache-Control: no-store`。表单仍只提交 `transaction`、`csrf` 与 `decision=approve|deny`。
 - 依赖现有标准库、`modernc.org/sqlite`、`golang.org/x/sys/unix` 和 `routerenroll` 的无证书 GitCode 适配；不改旧领证回调默认行为。
+- 运行事件是闭集 `auth.*`：`auth.service.started`、`auth.login.started|completed|rejected|cancelled|member_rejected`、`auth.session.refreshed|refresh_rejected|replay_rejected|revoked|logout_rejected`、`auth.verify.rejected`、`auth.store.continuity_error`。统一 `slog` 消息 `auth_event` 并带 `event=` 字段；`code` 只取封闭协议错误码，未知错误记 `AUTH_INTERNAL`，不把任意上游文本写入日志。
+- 事件属性只含 `event`、`stage`、`code`、`status`、`reason`、`device_kind` 与启动期的 `listen`/`socket`/`membership_ttl`/`org_path`/`org_id`；不含会话、access/refresh token、登录事务、verifier、短码、OAuth code/state、Cookie、CSRF 或成员身份。`events_test.go` 对完整浏览器登录 + 刷新 + 退出流程断言上述秘密与身份均不出现在任何事件属性中。
+- 未携带会话的鉴权（`token == ""`）不记事件，避免未认证流量淹没认证日志；该类 401 由网关有界访问日志分类。
 
 验证：`go test -race ./internal/routerauth ./internal/routerenroll`；共享合同见 [protocol.json](../../testdata/router-auth-v1/protocol.json)，隔离网关模板见 [nginx](../../deploy/nginx/codeasier-app-auth.conf.example)。独立命令入口为 `cmd/codeasier-router-auth`，用户说明见[中文](../../docs/zh-CN/APPLICATION-AUTH.md) / [English](../../docs/APPLICATION-AUTH.md)。

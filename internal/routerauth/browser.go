@@ -262,6 +262,12 @@ func (s *Service) callbackBrowser(w http.ResponseWriter, r *http.Request) {
 	renderPage(w, pageData{Device: claimed.Label, Short: claimed.Short, Transaction: claimed.ID, CSRF: csrf, Action: "/auth/native/approve", Account: &c.Member, Message: "核对账号、设备和确认码 / Check your account, device and code."})
 }
 func (s *Service) failLogin(ctx context.Context, claimed login, status string) {
+	switch status {
+	case "denied", "failed":
+		eventWarn(EventLoginRejected, "stage", "browser", "status", status)
+	default:
+		eventWarn(EventLoginRejected, "stage", "browser", "status", "unknown")
+	}
 	_ = s.store.update(ctx, func(d *state) error {
 		v := d.Logins[claimed.ID]
 		if v.Revision == claimed.Revision && v.Status == "verifying" {
