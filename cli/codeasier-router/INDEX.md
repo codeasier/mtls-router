@@ -13,4 +13,4 @@
 
 `auth status` 仅本地读取安全摘要；原生 `serve` 独立维护登录/提前刷新/退出待办，同目录重新登录或退出无需重启。CLI 登录等待最多 10 分钟，只接受自己 generation 的终态；另一原生进程完成同一事务时也能返回，无会话秘密参数或输出。
 
-产物仅为精确命名的两个 Linux `.tar.gz` 与 SHA-256/Sigstore 材料，不加入桌面 bundle/feed；历史 Go/manager/setup 继续冻结。使用与验签见[中文说明](../../docs/zh-CN/LINUX-CLI.md)，用户 systemd 模板见[服务](../../deploy/cli/codeasier-router.service)。配置了原生双架构 CI 不等于验收已经执行。
+产物仅为精确命名的两个 Linux `.tar.gz` 与 SHA-256/Sigstore 材料，不加入桌面 bundle/feed；历史 Go/manager/setup 继续冻结。使用/验签/同用户服务替换与回滚见[中文说明](../../docs/zh-CN/LINUX-CLI.md)，错误/登录/恢复见[应用层认证](../../docs/zh-CN/APPLICATION-AUTH.md)，用户 systemd 模板见[服务](../../deploy/cli/codeasier-router.service)。配置了原生双架构 CI 不等于验收已经执行。

@@ -121,6 +121,37 @@ same unit; preserve `auth/`, old `identity/` and all existing Agent/API-key file
 old Go service explicitly before stopping it. The new CLI never kills an unknown
 port occupant or reuses a shared embedded credential.
 
+### Replacement and rollback checklist
+
+1. Record the installed binary's `--version` metadata, verified archive digest,
+   owning user/unit, effective data directory and loopback listener. Preserve the
+   previous verified executable outside the new archive; do not archive private
+   session/Agent files as a support attachment.
+2. Stop only the verified owned service before replacing its executable. For the
+   sample unit, use `systemctl --user stop codeasier-router.service` as that user;
+   check that its process/listener ended. Do not delete a writer lock or kill an
+   unknown listener. Verify/install the replacement using the download procedure.
+3. Run `--version` and same-directory `auth status`, then `login --no-browser`
+   if required. Start the same unit with `systemctl --user start codeasier-router.service`.
+   Confirm local management, safe session status and an explicit model call from
+   the existing Agent. Do not put a model key in shell arguments for a smoke test.
+4. Keep a long-lived service running while testing same-directory re-login and
+   logout; it must observe the new state without replacement. Offline logout is
+   pending until remote confirmation, not proof of global sign-out. See the
+   [authentication failure matrix](APPLICATION-AUTH.md).
+5. Roll back only with a verified compatible binary and coordinated service-side
+   state. To return to an old personal-mTLS client, its protected relay/enroll lane
+   and original `identity/` must still be usable. Never overwrite new `auth/` with
+   a backup, convert it to identity files, bypass authentication or rebuild frozen
+   Go assets. Retire old storage only after a separate explicit decision.
+
+The sample unit is a **user** unit: `%h` is the user manager's home, not a way to
+select another account. It pins a directory instead of inheriting an interactive
+shell's XDG override. Provision user-manager availability/startup policy separately
+on a headless host; this guide does not enable lingering or a privileged service.
+The unit template is kept in the repository, not added to the single-executable
+release archive.
+
 Native Linux amd64/arm64 workflows run without GUI packages. Configured workflows
 are not evidence of a completed target run; real no-browser approval, live
 re-login, upgrade and service replacement still require target-runner acceptance.

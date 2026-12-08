@@ -4,6 +4,16 @@
 
 删除状态前，先使用 Router、日志和设置页面。诊断摘要和界面日志会经过安全过滤，但原始本地文件仍应按内部诊断数据处理。未经 API key 检查，不要附上 Agent 配置或备份内容。
 
+## 会话登录与迁移
+
+本分支使用固定 gateway 的 `gitcode_oauth/1`，已发布个人 mTLS 版本仍使用受保护旧通道。错误/操作矩阵、升级及回滚见[应用层认证](APPLICATION-AUTH.md)；不能把旧 CA/CRL/网络迁移指令用于新服务。
+
+- 未登录、家族过期、浏览器拒绝与确认非成员是不同状态；核对账号/组织/设备/短码，必要时发起新事务，不把 token 粘贴到 Agent 或靠换 API key 修复成员资格。
+- `AUTH_UNAVAILABLE` 是可用性故障，不是确认退组；保留账号并检查网络/时钟/服务。模型 key/额度错误不会使 GitCode 登出。
+- `remote_revocation_pending` 表示本地退出但远端撤销未确认；保留私有待办，联网后由原生维护完成。已有准入流可完成，确认退出后新请求被拒绝。
+- `AUTH_STATE_INVALID` / `AUTH_STORAGE_UNAVAILABLE` 时保留私有状态，核对用户/目录/权限/磁盘，不重置 `auth/`、不恢复旧快照、不改安装元数据。只导出受支持诊断包，不附整目录或回调 URL。
+- 门控仍可进入「更新与诊断」。无准入时 `/health` 仍 HTTP 200，须读安全降级/会话字段；认证或网络失败不会自动重放已发送模型正文。
+
 ## 包被阻止或 release 状态不明确
 
 Release workflow 会构建五个原生桌面包，并在匹配的目标 runner 上检查每个包，包括只覆盖初始化的启动 smoke test，但签名是有条件的，而且包检查不会安装或正常启动应用。
@@ -30,7 +40,7 @@ Release workflow 会构建五个原生桌面包，并在匹配的目标 runner �
 
 桌面应用使用本安装配置的唯一回环监听（出厂默认 `127.0.0.1:19099`），绝不会自动选择其他端口或自动终止占用者。常规停止、退出、登录时启动和托盘操作都不会终止未知占用者。
 
-1. 使用可信安装包中的 `./setup.sh router status` 或 `.\setup.ps1 router status` 检查是否有 CLI 管理的 router。
+1. 核实 listener 所有者/supervisor 与记录的 OS 身份。Rust 用户 CLI 检查所属用户 unit 和同目录 `codeasier-router auth status`（会话状态不证明进程所有权）；仅已核实历史 Go 安装才使用 `./setup.sh router status` 或 `.\setup.ps1 router status`。
 2. 如果桌面应用报告兼容外部 router，复用属于预期行为；桌面应用不会拥有或停止它。
 3. 阅读结构化诊断。`force_terminate` 表示目标可在显式确认后终止；`manual_stop_required` 表示 service、权限不足或其他用户必须在应用外处理。`insufficient_privilege` 包括 Windows PPL 等操作系统保护拒绝终止访问的情况；访问被拒绝并不能可靠识别 PPL。`unavailable` 表示生命周期已知的目标为 `protected_process`，或无法安全建立身份。阻断诊断不包含确认 token。
 4. 所有平台默认只有在完整 listener 身份和当前用户进程所有权通过验证后，Router 页面才会提供**强制终止占用进程**。请核对进程名称和 PID，再在确认对话框中核对完整可执行文件路径。macOS 和 Linux 没有仅 PID 例外。
@@ -42,7 +52,7 @@ Release workflow 会构建五个原生桌面包，并在匹配的目标 runner �
 10. `OCCUPANT_PERMISSION_DENIED` 表示确认阶段失去或无法取得终止权限；`OCCUPANT_TERMINATION_FAILED` 表示已尝试终止，但原进程没有按要求退出；`PORT_RELEASE_TIMEOUT` 表示 manager 未能在短同步窗口内证明端口释放。出现任一错误后都应重新检查；系统不会终止替代进程。
 11. 如果检查或恢复不可用、你不接受警告或引导，或终止失败，请用操作系统工具独立识别并停止或重新配置 listener，再从 Router 页面重试。
 
-手工启动的 router 会被有意视为未知，除非完整 CLI setup 状态能够证明其进程身份以及 deployment/protocol 兼容性。
+手工 router 会被有意视为未知，除非有效 CLI 进程记录证明其 OS 身份、deployment/protocol 和认证代际。v4 `per_user_mtls/1` 不兼容 `gitcode_oauth/1`，不能弱化授信或停止未知占用者绕过。
 
 ## Windows 本地端口被系统保留（WSL / Hyper-V）
 
@@ -67,13 +77,13 @@ Stale 表示记录的 PID、进程启动标识或可执行文件标识不再匹�
 
 ## 运行中但上游不可用
 
-该状态表示本地 router 进程可用，但最新上游 mTLS 检查失败。超过 30 秒的健康结果会显示为 stale，而不是健康。
+该状态表示本地 router 进程可用，但上游或会话准入降级。已发布个人 mTLS 版本可报告证书/relay 健康，本分支还报告会话状态。超过 30 秒的健康结果会显示为 stale，而不是健康。
 
 1. 在 Router 页，若标题为状态不可用，应视为控制面未读到，而不是当前上游结论。
 2. 选择重试健康检查。
 3. 检查本地网络、DNS、proxy/VPN 策略、时钟和上游可用性。
 4. 在 Router（或日志）页复制诊断快照或导出日志包，并发送给维护者。该 zip 包含 `mtls-router-logs/` 下的全部会话日志以及快照，不含凭据、Agent 配置或备份。
-5. 仍需要时再重启。不要手工替换内嵌证书。凭据或 deployment 轮换需要完整替代 release。
+5. 仍需要时再重启，按会话错误/操作矩阵处理登录或撤销待办；不要导入证书、关闭 HTTPS 校验或修改固定 gateway，deployment 变化要求兼容完整 release。
 
 Router 进程状态和上游健康彼此独立。仅因短暂上游检查降级，不需要停止健康的本地进程。
 

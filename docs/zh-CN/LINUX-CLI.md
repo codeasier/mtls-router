@@ -66,4 +66,14 @@ systemctl --user enable --now codeasier-router.service
 
 执行前将 unit 放在 `~/.config/systemd/user/codeasier-router.service`，不传后台参数。更新时停止本用户拥有的服务、验签新归档、替换二进制，再重启同一 unit；保留 `auth/`、旧 `identity/` 和全部现有 Agent/API-key 文件。旧 Go 服务须先明确归属后单独处理，新 CLI 不会终止未知占用者或借用内嵌共享凭据。
 
+### 替换与回滚清单
+
+1. 记录已安装二进制 `--version` 元数据、已验证归档 digest、所属用户/unit、有效数据目录与 loopback listener。将已验签旧可执行文件保存在新归档之外，不把私有会话/Agent 文件打包为支持附件。
+2. 替换可执行文件前只停止已核实自有服务。样例 unit 由该用户执行 `systemctl --user stop codeasier-router.service`，确认进程/listener 已结束；不删除 writer lock、不杀未知 listener。按下载流程验签并安装替代版本。
+3. 执行 `--version` 和同目录 `auth status`，需要时 `login --no-browser`；用 `systemctl --user start codeasier-router.service` 启动同一 unit，确认本地管理、安全会话状态与现有 Agent 的显式模型调用，不在 shell 参数放模型 key 做 smoke test。
+4. 保持长期服务运行，测试同目录重新登录/退出能被感知，无需替换服务。离线退出仍为 pending，远端确认前不等于全网登出；见[认证故障矩阵](APPLICATION-AUTH.md)。
+5. 回滚只使用已验证兼容二进制并协调服务端状态；回到旧个人 mTLS 时，受保护 relay/enroll 通道及原 `identity/` 须仍可用。不要用备份覆盖新 `auth/`、转换为身份文件、绕过鉴权或重建冻结 Go 资产。旧存储在另行明确决策后才退役。
+
+样例是**用户** unit：`%h` 是用户 manager 的 home，不是选择另一账户的方法；unit 固定目录，不继承交互 shell 的 XDG 覆盖。无 GUI 宿主的用户 manager 可用性/启动策略须另行配置，本指南不会启用 lingering 或特权服务。unit 模板保留在仓库，不加入单 executable 发布归档。
+
 工作流配置了无 GUI 软件包的原生 Linux amd64/arm64 检查，但配置不等于实际 runner 已完成；真实跨设备批准、运行中重新登录、升级与服务替换仍需目标节点验收。

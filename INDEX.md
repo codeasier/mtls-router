@@ -5,8 +5,9 @@
 1. **mtls-router**（Go，冻结）— 单二进制反向代理，支持 SSE 流式、健康探测、后台模式
 2. **mtls-router-manager**（Go，冻结）— 基于 stdin/stdout JSON 协议的控制面，负责路由生命周期与 Agent 配置
 3. **Tauri 桌面应用** — 进程内 manager 与共享 Rust router；无 Go sidecar
-4. **codeasier-router**（Rust CLI）— Linux amd64/arm64，无 GUI/密钥环；个人身份与代理核心同桌面
-5. **codeasier-router-enroll**（服务端 Go）— 单主领证/续期/CRL 控制面，不是客户端 sidecar
+4. **codeasier-router**（Rust CLI）— Linux amd64/arm64，无 GUI/密钥环；原生会话与代理核心同桌面
+5. **codeasier-router-enroll**（服务端 Go，旧代）— 单主领证/续期/CRL 控制面，不是客户端 sidecar
+6. **codeasier-router-auth**（服务端 Go，新代）— 单主会话准入、独立 checkpoint 与私有 Unix 验证端点，不接收模型正文/key
 
 > 工作流偏好（本地开发 / 测试 / 提交 / 发布 / 文档规范）见 [AGENTS.md](AGENTS.md)。本 INDEX.md 仅描述项目理解与架构。
 
@@ -17,7 +18,7 @@ Tauri UI (React) ──invoke──▶ Rust commands ──protocol v4 JSON 行�
                  ──invoke/event──▶ image_workbench（独立 loopback HTTP/1.1）──▶ 同一 router_core ──会话 HTTPS──▶ 上游聊天/生图
 ```
 
-桌面**路由生命周期控制面**只通过 `ManagerClient`/进程内 manager v4 管理独立 supervisor 线程。证书命令是窄原生控制面，调用 `router-identity`，不接受 WebView 提供 key/CSR/origin。工作台是本地数据面：Rust 在同一不可重拨连接上验证认证代际、OS 进程与 health 后发模型调用；WebView 不持 key。正常无 Go 子进程。历史同安装旧代只有完整身份证明后才能显式迁移，外部/未知进程不自动终止。
+桌面**路由生命周期控制面**只通过 `ManagerClient`/进程内 manager v4 管理独立 supervisor 线程。保留 `identity_*` 窄 IPC 名称但当前调用 `router-auth` 会话，不接受 WebView 提供 token/verifier/CSR/origin。原生维护独立于 WebView，登录 generation、刷新与退出待办只在私有 `auth/`。工作台是本地数据面：Rust 在同一不可重拨连接上验证认证代际、OS 进程与 health 后发模型调用；WebView 不持 key。正常无 Go 子进程。历史同安装旧代只有完整身份证明后才能显式迁移，外部/未知进程不自动终止。
 
 ## 历史 Go CLI 冻结
 
@@ -161,7 +162,7 @@ Rust 侧绝不向 webview 暴露 shell/fs/http 权限（由 `lib.rs` 中的测�
 
 桌面沿用五平台包、独立平台签名状态、stable Tauri `.sig` 与五平台 `latest.json`，不再发布 Windows arm64。另有两个精确 `CodeasierRouter-cli-linux-{amd64,arm64}.tar.gz` 及 `.tar.gz.sigstore.json`；CLI 通过固定 repo/workflow/source ref/SHA 验证 GitHub OIDC provenance，不进入 updater feed。正常/恢复组装核验五桌面加两 CLI 的 v4 metadata；producer sidecar `.sha256` 仅作预检，公开校验使用 `SHA256SUMS`，旧 Go/setup/未知资产拒绝。
 
-用户安装/连接见 [Linux CLI](docs/zh-CN/LINUX-CLI.md)；签发单主/日志/CRL 见[运维](docs/zh-CN/ENROLLMENT-OPERATIONS.md)；双节点 SAN/CRL/DNS、桥接与 WG 回程顺序见[迁移 runbook](docs/zh-CN/MTLS-MIGRATION.md)。模板/隔离验证不代表生产或原生验收已完成。
+用户登录/升级/错误与回滚见[应用层认证](docs/zh-CN/APPLICATION-AUTH.md)、[桌面](docs/zh-CN/DESKTOP.md)、[Linux CLI](docs/zh-CN/LINUX-CLI.md)及[故障排查](docs/zh-CN/TROUBLESHOOTING.md)。新运维合同位于独立 `codeasier-router-deploy-ops/monitoring` 仓的 `services/codeasier-router-auth/README.md` / `docs/operations/application-auth-runbook.md`，包含双域备份、fencing、监控、回滚与退役清单；模板/清单不代表演练或上线。旧签发单主/日志/CRL 见[领证运维](docs/zh-CN/ENROLLMENT-OPERATIONS.md)，旧双节点 SAN/CRL/DNS/WG 见[历史迁移](docs/zh-CN/MTLS-MIGRATION.md)，不能直接照搬为本次网络操作。
 
 ## 辅助参考
 

@@ -14,6 +14,34 @@ The gate distinguishes an expired/denied login, required sign-in, confirmed non-
 
 Session state is private under `auth/state.json`, separate from the old `identity/` directory, which is not automatically removed or exchanged for a session. An unreadable or unknown state is not reset. A corrupt state still permits local management with degraded health, while model requests remain denied. Export diagnostics and follow controlled recovery guidance rather than overwriting private state. Offline sign-out reports local deactivation with remote revocation pending until the native cleanup succeeds. These local automated and browser-mock checks do not replace real OAuth, native-platform or production rollout acceptance.
 
+## Upgrade and Coexistence
+
+1. Check the version and authentication generation of the installed client. Current published personal-mTLS releases and this session-based branch are different lanes; a development build is not a released migration offer. Wait for a verified package and a gateway accepted by the operator.
+2. Desktop: save or explicitly discard Agent drafts, review the whole-package update and its signature/status, and install the matching platform package. Keep application data, API keys, Agent files and `identity/`; the new native runtime uses separate `auth/`. Never edit installation metadata to force compatibility.
+3. Sign in again through GitCode. A device certificate is not a Router session and is never exchanged for one. Recheck models, usage and the workbench after login. Existing Agent URLs remain unchanged if the loopback listener is unchanged; a deliberate listener change requires a fresh preview/write, not a silent rewrite.
+4. Linux CLI: follow the same-user service replacement in [Linux CLI](LINUX-CLI.md). A desktop can reuse only a CLI with matching recorded OS identity, deployment, protocol and authentication generation. A v4 mTLS router is still incompatible; stop only an independently verified owned process through its supervisor.
+5. Keep old downloads, the updater and the protected relay/enroll lane during the observation window. New clients use only the fixed gateway, never a user-selected origin, old certificate fallback or key-only access. The historical [mTLS migration](MTLS-MIGRATION.md) is not a network command recipe for this change.
+
+A rollback is operator-coordinated: retain compatible new authentication state/key/checkpoint and service, or replace the complete client with a verified old release while its protected mTLS lane still exists. Do not copy `auth/` into `identity/`, restore an old session snapshot, weaken gateway checks or delete old identity material to force startup. Old identity cleanup is a separate, explicit action after migration and rollback evidence are accepted.
+
+## Authentication Failures
+
+| Signal | Meaning and action |
+|---|---|
+| `ROUTER_LOGIN_REQUIRED` | Sign in on this device; a valid model key alone is insufficient. |
+| `ROUTER_SESSION_EXPIRED` | Let native maintenance refresh if possible; otherwise sign in again. The 30-day family deadline is not extended by refresh. Never replay a consumed refresh or exchange proof. |
+| `ORG_MEMBERSHIP_REQUIRED` | The service confirmed a membership denial. Check the browser account and ask the organization administrator; changing the model key does not grant admission. |
+| `AUTH_UNAVAILABLE` | Check network, DNS, system clock and service/provider availability. Retain the account and retry later; do not interpret an outage as confirmed non-membership. |
+| `AUTH_LOGIN_EXPIRED` / `AUTH_LOGIN_CANCELLED` / `AUTH_LOGIN_DENIED` | This login attempt ended. Start a new attempt if intended; approval on an old browser page cannot reactivate it. |
+| `AUTH_BUSY` / `AUTH_OPERATION_CONFLICT` / `AUTH_SLOW_DOWN` | Allow the active native operation/poll interval to finish; refresh status before trying again. Do not start competing login/refresh loops. |
+| `AUTH_STATE_INVALID` / `AUTH_STORAGE_UNAVAILABLE` | Check the owning user, selected data directory, permissions and available disk. Preserve state; do not delete, edit or restore `auth/state.json` from an older backup. Contact the maintainer for controlled recovery. |
+| `remote_revocation_pending: true` | Locally signed out, but remote revocation is not confirmed. Keep private pending state and allow native maintenance (CLI `serve` or another `logout`) to retry when online. |
+| Model API-key/quota HTTP errors | Preserve the upstream business error and check the key, model permission or quota. A bare 401/403/503 is not evidence that the GitCode account was logged out. |
+
+The gateway's closed `X-Codeasier-Auth-Status` signal is trusted only with its matching HTTP status; model responses cannot forge it through the gateway. Once a model body has started sending, there is no automatic authentication/network replay. A stream already admitted can finish after expiry or logout; make an explicit new request only after reviewing possible partial work or charges.
+
+`/health` HTTP 200 proves local management responded, not model admission or provider readiness; inspect its safe degraded/authentication fields. Keep `/health` and `/version` loopback-only. Settings **Updates and diagnostics** stays reachable at the sign-in gate. Export the supported diagnostic bundle, not the application directory: do not attach `auth/`, `identity/`, credentials, Agent backups or browser callback URLs. If local state is irrecoverable, stop every owned writer and preserve the restricted originals; a maintainer must arrange remote invalidation and an explicit new private state location rather than silently resetting the file. See [Desktop Troubleshooting](TROUBLESHOOTING.md).
+
 ## Service Setup
 
 The new server executable is `cmd/codeasier-router-auth`. It runs in the foreground on a Unix service host; it does not load an issuing key, device certificate, or model API key. The `init` subcommand explicitly creates a new instance, and `serve` requires existing valid state. Neither silently resets existing data.
@@ -40,5 +68,7 @@ Back up the checkpoint independently and never restore it together with an older
 The initial implementation serializes encrypted snapshots and limits them to 8 MiB, with at most 10,000 unexpired session families and 1,024 login transactions. These are implementation bounds, not measured production capacity. Native clients, a real gateway, OAuth organization checks, upgrade paths, and platform packages require separate acceptance before production rollout.
 
 Logs, diagnostics and backups must not expose access/refresh tokens, OAuth codes/state, native verifiers, model API keys, or server secrets. Database/key backups are sensitive and require private handling.
+
+Operational deployment, restore/fencing, monitoring, rollback and retirement are owned by the separate `codeasier-router-deploy-ops/monitoring` repository: `services/codeasier-router-auth/README.md` and `docs/operations/application-auth-runbook.md`. They are preparation/checklists, not evidence of deployment or a completed recovery drill. There is no public metrics or administrative revoke/reset CLI in this service; do not invent one from a readiness response.
 
 For the existing production certificate service, see [Enrollment Operations](ENROLLMENT-OPERATIONS.md). [中文](zh-CN/APPLICATION-AUTH.md).

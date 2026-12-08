@@ -2,9 +2,9 @@
 
 [中文](docs/zh-CN/README.md)
 
-CodeasierRouter is a local reverse proxy for AI coding agents. It accepts plain HTTP on `127.0.0.1:19099` and forwards to `https://relay.codeasier.top` with a personal device mTLS certificate and the original model API key. One-click GitCode authorization obtains the certificate automatically; each device generates and privately stores its own key. The Tauri desktop and headless Linux `codeasier-router` share the Rust identity/streaming core. Unified packages contain public trust, not a shared client private key.
+CodeasierRouter is a local reverse proxy for AI coding agents. It accepts plain HTTP on `127.0.0.1:19099` and streams to a fixed HTTPS service with the original model API key. The Tauri desktop and headless Linux `codeasier-router` share the Rust authentication/streaming core. Published personal-mTLS versions use `https://relay.codeasier.top`; this development branch uses GitCode organization sessions at `https://gateway.codeasier.top`.
 
-The proxy streams request bodies and Server-Sent Events responses transparently. It does not perform protocol conversion: local traffic is HTTP, and upstream traffic is HTTPS with mTLS.
+The proxy streams request bodies and Server-Sent Events responses transparently. It does not convert model protocols. Session-based clients verify the HTTPS server without presenting a client certificate; they never fall back to mTLS or API-key-only access.
 
 **Development branch:** the desktop and Rust Linux CLI now use native GitCode organization sessions with the model API key at `https://gateway.codeasier.top`, without a client certificate. Their builds require no certificate/CA or placeholder identity inputs. Existing releases retain certificate-based authentication while migration continues. See [Application-Layer Authentication](docs/APPLICATION-AUTH.md) and [Linux CLI](docs/LINUX-CLI.md) for sign-in, logout and recovery; signed-package, production gateway and native-platform acceptance are still pending.
 
@@ -28,16 +28,20 @@ Initial release of the single-binary local reverse proxy for forwarding local HT
 
 ## Desktop application
 
-Connect your GitCode account from the device-certificate panel and approve the
-account, organization, device and short code in the browser. CSR/key handling is
-automatic. Certificates normally last 30 days and renew 7 days before expiry;
-the fixed public `enroll.codeasier.top` handles authorization/recovery only.
-Models retain the original API key with no online GitCode/auth subrequest.
-Without a usable certificate, local management and whole-package updates remain
-available. Logout disables locally first and reports remote revocation separately.
-See [enrollment operations](docs/ENROLLMENT-OPERATIONS.md), [Linux CLI](docs/LINUX-CLI.md)
-and the [staged migration runbook](docs/MTLS-MIGRATION.md). Production/domain/CA and
-native-platform acceptance remain separate from repository implementation.
+On this branch, choose **Connect GitCode account**, compare the account,
+organization, device and short code in the browser, then approve. Native code
+keeps the session private; the gateway checks admission separately from the
+model API key. Access lasts 10 minutes, the rotating refresh family lasts at
+most 30 days, and membership leases last at most 300 seconds. Updates and
+diagnostics remain accessible without sign-in. Logout disables locally first
+and reports remote revocation separately; API keys and Agent files are preserved.
+See [sign-in, upgrade and recovery](docs/APPLICATION-AUTH.md),
+[desktop operation](docs/DESKTOP.md) and [Linux CLI](docs/LINUX-CLI.md).
+Existing releases retain personal mTLS during coexistence; the
+[enrollment operations](docs/ENROLLMENT-OPERATIONS.md) and
+[old mTLS migration runbook](docs/MTLS-MIGRATION.md) describe that lane, not
+instructions to deploy the new gateway. Real platform and production acceptance
+remain separate from repository implementation.
 
 The Tauri desktop application provides current-user router control, tray operation, default launch-at-login, health/log views, supervised port-conflict recovery, whole-package online updates, explicit preview/write flows for Claude Code, opencode, and Codex, and a local **Chat images** workbench. The workbench chats first, then generates or edits images through Rust on a non-redialable loopback connection; the webview never receives the API key, upstream URL, or raw image bytes except as a bounded import. Sessions and images are stored unencrypted under the app data `image-workbench` folder. Chat models come from `GET /v1/models` without slash IDs; image models come from `GET /v1/models/image` and are presented verbatim with no aliasing, filtering, or hidden allowlist. Missing catalog defaults disable send instead of inventing fallback IDs. This is an explicit product surface, not a router-lifecycle extra. Port recovery reports structured reasons and supervisor guidance, never elevates or executes stop commands, and periodically samples the port for about 10 seconds to report whether reoccupation was detected. The manager control plane and the mTLS router are embedded in the desktop process: the router runs on a dedicated supervised runtime thread with request timeouts, bounded concurrency, and panic containment, and no `mtls-router` or `mtls-router-manager` child process is spawned. The desktop never changes Agent files on first launch.
 
