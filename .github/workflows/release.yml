@@ -22,6 +22,14 @@ on:
           - darwin-arm64
           - linux-amd64
           - linux-arm64
+      online_update:
+        description: Produce updater-signed validation artifacts (never publishes)
+        required: true
+        type: choice
+        default: 'false'
+        options:
+          - 'false'
+          - 'true'
 
 permissions:
   contents: write
@@ -65,6 +73,7 @@ jobs:
         shell: bash
         env:
           SELECTED_TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'all' }}
+          DISPATCH_ONLINE_UPDATE: ${{ github.event_name == 'workflow_dispatch' && inputs.online_update || 'false' }}
         run: |
           set -euo pipefail
           desktop='[
@@ -84,6 +93,7 @@ jobs:
           printf 'desktop-matrix={"include":%s}\n' "$(jq -c . <<<"$desktop")" >>"$GITHUB_OUTPUT"
           online_update=false
           if [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then online_update=true; fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$DISPATCH_ONLINE_UPDATE" == true ]]; then online_update=true; fi
           printf 'online-update=%s\n' "$online_update" >>"$GITHUB_OUTPUT"
 
   desktop:

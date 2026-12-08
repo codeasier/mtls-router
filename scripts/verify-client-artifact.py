@@ -1,34 +1,60 @@
 #!/usr/bin/env python3
-"""Reject packaged native credentials; do not print their contents."""
+"""Reject packaged native credentials; do not print their contents.
+
+`--report-paths` is diagnostic-only: it prints the rejecting rule and the
+entry path relative to the scanned root, never file contents, and still
+exits non-zero. Default mode keeps the original closed error message.
+"""
 import re
 import sys
 from pathlib import Path
 
+PRIVATE_KEY = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s+[A-Za-z0-9+/=]{32,}")
+SESSION_PROOF = re.compile(rb'"(?:access_token|refresh_token|verifier)"\s*:\s*"[A-Za-z0-9_-]{43}"')
+RETIRED_SUFFIXES = (".key", ".p12", ".pfx")
+RETIRED_NAMES = {"client-auth-ca.pem", "upstream-ca.pem", "client-key.pem", "client-cert.pem"}
 
-def verify(root):
+
+def violations(root):
     if not root.exists():
         raise ValueError("client artifact is missing")
-    paths = root.rglob("*") if root.is_dir() else [root]
-    for path in paths:
+    for path in root.rglob("*") if root.is_dir() else [root]:
         name = path.name.lower()
-        if name.endswith((".key", ".p12", ".pfx")) or name in {"client-auth-ca.pem", "upstream-ca.pem", "client-key.pem", "client-cert.pem"}:
-            raise ValueError("client artifact contains retired certificate material")
+        relative = path.relative_to(root).as_posix() if root.is_dir() else path.name
+        if name.endswith(RETIRED_SUFFIXES) or name in RETIRED_NAMES:
+            yield "client artifact contains retired certificate material", relative
+            continue
         if name == "secrets" or name == "state.json" and path.parent.name.lower() in {"auth", "identity"}:
-            raise ValueError("client artifact contains private runtime state")
+            yield "client artifact contains private runtime state", relative
+            continue
         if path.is_symlink() or not path.is_file():
             continue
         data = path.read_bytes()
-        if re.search(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s+[A-Za-z0-9+/=]{32,}", data):
-            raise ValueError("client artifact contains a private key")
-        if re.search(rb'"(?:access_token|refresh_token|verifier)"\s*:\s*"[A-Za-z0-9_-]{43}"', data):
-            raise ValueError("client artifact contains a private session proof")
+        if PRIVATE_KEY.search(data):
+            yield "client artifact contains a private key", relative
+        if SESSION_PROOF.search(data):
+            yield "client artifact contains a private session proof", relative
+
+
+def verify(root):
+    for message, _relative in violations(root):
+        raise ValueError(message)
 
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 2:
+        arguments = sys.argv[1:]
+        report = "--report-paths" in arguments
+        targets = [value for value in arguments if value != "--report-paths"]
+        if len(targets) != 1:
             raise ValueError("expected one client artifact path")
-        verify(Path(sys.argv[1]))
+        found = list(violations(Path(targets[0])))
+        if report:
+            for message, relative in found:
+                print(f"{message}: {relative}")
+            sys.exit(1 if found else 0)
+        if found:
+            raise ValueError(found[0][0])
     except (OSError, ValueError) as error:
         # OSError paths can themselves contain sensitive user data.
         sys.exit(str(error) if isinstance(error, ValueError) else "client artifact could not be read")

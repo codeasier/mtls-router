@@ -45,6 +45,7 @@ scripts/build-and-download.sh \
   --ref <branch-or-tag-or-commit> \
   --version <test-semver> \
   [--target <all-or-os-arch>] \
+  [--online-update] \
   [--artifact <name-or-glob>]... \
   [--output <directory>] \
   [--repo <owner/name>]
@@ -54,6 +55,11 @@ Defaults:
 
 - repository: the current GitHub repository;
 - target: `all`; selecting one target limits desktop artifacts, not the two Linux CLI producers;
+- online update: off; `--online-update` asks the workflow for updater-signed
+  validation artifacts (`.sig` plus updater signature verification in package
+  inspection). The publish job still requires a `vX.Y.Z` tag ref, so a
+  dispatch can never publish, and the wrapper refuses refs whose workflow has
+  no `online_update` input;
 - origin: fixed `gateway.codeasier.top`, no override;
 - artifacts: all artifacts from the run;
 - output: `desktop/release-artifacts/run-<run-id>` in the repository root.

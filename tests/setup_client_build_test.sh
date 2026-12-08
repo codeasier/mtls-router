@@ -62,5 +62,16 @@ for relative in ['client-auth-ca.pem', 'upstream-ca.pem', 'auth/state.json', 'id
     if path.parent != root:
         path.parent.rmdir()
 check(True)
+# Diagnostic report mode lists relative paths only and still fails.
+(root / 'secrets').mkdir()
+(root / 'secrets' / 'CANARY').write_text('CANARY')
+report = subprocess.run([sys.executable, str(scanner), '--report-paths', str(root)], capture_output=True)
+assert report.returncode != 0, report.stderr
+assert b'client artifact contains private runtime state: secrets' in report.stdout, report.stdout
+assert str(root).encode() not in report.stdout, report.stdout
+(root / 'secrets' / 'CANARY').unlink()
+(root / 'secrets').rmdir()
+clean = subprocess.run([sys.executable, str(scanner), '--report-paths', str(root)], capture_output=True)
+assert clean.returncode == 0 and clean.stdout == b'', clean
 PY
 printf 'PASS: certificate-free client build policy and artifact rejection\n'

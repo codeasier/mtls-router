@@ -90,7 +90,12 @@ case "$os" in
   linux) inspected_root="$work/squashfs-root" ;;
   windows) inspected_root="$packaged_dir" ;;
 esac
-python3 "$desktop_dir/../scripts/verify-client-artifact.py" "$inspected_root"
+if ! python3 "$desktop_dir/../scripts/verify-client-artifact.py" "$inspected_root"; then
+  # Diagnostics only: relative paths of rejected entries, never contents.
+  printf 'artifact scan rejected the package; rejected entries (relative paths only):\n' >&2
+  python3 "$desktop_dir/../scripts/verify-client-artifact.py" --report-paths "$inspected_root" >&2 || true
+  exit 1
+fi
 
 if [[ "$os" != windows ]]; then
   [[ -x "$packaged_desktop" ]] || { printf 'packaged executable has invalid permissions\n' >&2; exit 1; }

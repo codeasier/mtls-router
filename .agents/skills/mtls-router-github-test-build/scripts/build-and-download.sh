@@ -14,6 +14,8 @@ Required:
 
 Options:
   --target TARGET        all or one OS-architecture target (default: all)
+  --online-update        Produce updater-signed validation artifacts; the
+                         publish job still requires a vX.Y.Z tag ref
   --artifact GLOB        Artifact name or shell glob; repeatable (default: all)
   --output DIRECTORY     Download destination (default: repository artifacts dir)
   --repo OWNER/NAME      GitHub repository (default: current repository)
@@ -36,6 +38,7 @@ need_value() {
 ref_input=""
 version=""
 target="all"
+online_update=false
 repo=""
 output=""
 artifact_patterns_file="$(mktemp "${TMPDIR:-/tmp}/mtls-router-artifacts.XXXXXX")"
@@ -86,6 +89,10 @@ while [ "$#" -gt 0 ]; do
       need_value "$@"
       target=$2
       shift 2
+      ;;
+    --online-update)
+      online_update=true
+      shift
       ;;
     --artifact)
       need_value "$@"
@@ -167,6 +174,9 @@ remote_workflow=$(gh api --method GET \
 for reference in 'workflow_dispatch' 'target:' 'https://gateway.codeasier.top' 'vars.DEPLOYMENT_ID' 'actions/attest-build-provenance'; do
   grep -Fq "$reference" <<<"$remote_workflow" || die "target release workflow is missing GitHub reference: $reference"
 done
+if [ "$online_update" = true ]; then
+  grep -Fq 'online_update' <<<"$remote_workflow" || die "target release workflow has no online_update validation input"
+fi
 
 created_after=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 dispatch_args=(
@@ -176,6 +186,9 @@ dispatch_args=(
   -f "inputs[version]=$version"
   -f "inputs[target]=$target"
 )
+if [ "$online_update" = true ]; then
+  dispatch_args+=(-f "inputs[online_update]=true")
+fi
 gh api "${dispatch_args[@]}" >/dev/null
 
 printf 'Dispatched validation build for %s at %s\n' "$ref_input" "$target_sha"
