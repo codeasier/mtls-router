@@ -289,11 +289,15 @@ describe("SettingsPage", () => {
     expect(screen.queryByText(/个人设备身份/)).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "历史更新" }));
     const history = await screen.findByRole("dialog", { name: "历史更新" });
-    expect(within(history).getByText(/个人设备身份/)).toBeVisible();
+    expect(
+      within(history).getByText(/桌面更新在安装前后都可核对/),
+    ).toBeVisible();
     expect(
       within(history).getByRole("heading", { name: "新增" }),
     ).toBeVisible();
     expect(within(history).queryByText(/### 新增/)).not.toBeInTheDocument();
+    fireEvent.click(within(history).getByRole("button", { name: /v0\.6\.0/ }));
+    expect(within(history).getByText(/个人设备身份/)).toBeVisible();
     fireEvent.click(within(history).getByRole("button", { name: /v0\.5\.3/ }));
     expect(within(history).getByText(/回环端口/)).toBeVisible();
     expect(screen.queryByText(/个人设备身份/)).not.toBeInTheDocument();

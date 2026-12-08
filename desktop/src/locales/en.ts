@@ -31,6 +31,14 @@ export const en: Record<TranslationKey, string> = {
   "identity.error.loginDenied":
     "Sign-in was denied in the browser. You can start again.",
   "identity.error.loginCancelled": "This sign-in was cancelled.",
+  "identity.error.certServiceUnavailable":
+    "The authentication service is temporarily unavailable. This is a server problem; retry later (CERT_SERVICE_UNAVAILABLE).",
+  "identity.error.networkUnavailable":
+    "The authentication service could not be reached. Check your network and retry (IDENTITY_NETWORK_UNAVAILABLE).",
+  "identity.error.membershipRequired":
+    "This GitCode account is not a member of the required GitCode organization, so authentication cannot finish (ORG_MEMBERSHIP_REQUIRED).",
+  "identity.error.certReauthRequired":
+    "GitCode authorization is missing the required scope or has expired. Authorize again and allow all_user and read_groups (CERT_REAUTH_REQUIRED).",
   "identity.error.operationConflict":
     "Another authentication operation is still pending. Retry later (AUTH_OPERATION_CONFLICT).",
   "identity.error.storageUnavailable":
@@ -401,6 +409,26 @@ export const en: Record<TranslationKey, string> = {
   "logs.exportBundle": "Export log bundle",
   "logs.loading": "Reading bounded range...",
   "logs.empty": "No router logs",
+  "logs.emptyApp": "No application events",
+  "logs.source": "Source",
+  "logs.source.router": "Router",
+  "logs.source.app": "Application",
+  "logs.filter.level": "Level",
+  "logs.filter.component": "Component",
+  "logs.filter.all": "All",
+  "logs.level.error": "Error",
+  "logs.level.warn": "Warning",
+  "logs.level.info": "Info",
+  "logs.level.debug": "Debug",
+  "logs.component.lifecycle": "Lifecycle",
+  "logs.component.updater": "Updates",
+  "logs.component.router": "Router",
+  "logs.component.command": "Commands",
+  "logs.component.settings": "Settings",
+  "logs.component.credential": "Credential",
+  "logs.component.identity": "Identity",
+  "logs.component.agent": "Agent",
+  "logs.component.workbench": "Images",
   "logs.boundary":
     "Only the bounded log tail is shown; the full file is not read.",
   "settings.error.load": "Some settings could not be loaded. Try again later.",

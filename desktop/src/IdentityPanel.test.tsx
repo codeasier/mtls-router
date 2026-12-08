@@ -100,7 +100,55 @@ describe("IdentityPanel", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /认证服务不可用/,
     );
+    expect(screen.getByRole("alert")).toHaveTextContent(/AUTH_UNAVAILABLE/);
     expect(screen.queryByText(/等待浏览器授权/)).not.toBeInTheDocument();
+  });
+  it("distinguishes a missing organization membership from a network failure", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => ({
+        ...disconnected,
+        phase: "authorizing",
+        last_error: "ORG_MEMBERSHIP_REQUIRED",
+      })),
+    });
+    render(
+      <I18nProvider>
+        <IdentityPanel api={api} />
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /不是指定组织成员/,
+    );
+    expect(screen.queryByText(/检查网络/)).not.toBeInTheDocument();
+  });
+  it("asks for a network check only when the authentication service cannot be reached", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => ({
+        ...disconnected,
+        last_error: "IDENTITY_NETWORK_UNAVAILABLE",
+      })),
+    });
+    render(
+      <I18nProvider>
+        <IdentityPanel api={api} />
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(/请检查网络/);
+  });
+  it("tells the user which GitCode scopes a new authorization needs", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => ({
+        ...disconnected,
+        last_error: "CERT_REAUTH_REQUIRED",
+      })),
+    });
+    render(
+      <I18nProvider>
+        <IdentityPanel api={api} />
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(/all_user/);
+    expect(screen.getByRole("alert")).toHaveTextContent(/read_groups/);
   });
   it("hides the modal gate once authenticated and ignores late stale status responses", async () => {
     let resolveOld!: (value: IdentitySummary) => void;

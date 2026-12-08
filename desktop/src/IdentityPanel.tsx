@@ -28,6 +28,13 @@ const errorMessages: Record<string, TranslationKey> = {
   AUTH_BUSY: "identity.error.busy",
   AUTH_SLOW_DOWN: "identity.error.busy",
   AUTH_STATE_INVALID: "identity.error.invalidState",
+  CERT_SERVICE_UNAVAILABLE: "identity.error.certServiceUnavailable",
+  IDENTITY_NETWORK_UNAVAILABLE: "identity.error.networkUnavailable",
+  CERT_REAUTH_REQUIRED: "identity.error.certReauthRequired",
+  CERT_OPERATION_CONFLICT: "identity.error.operationConflict",
+  IDENTITY_STORAGE_UNAVAILABLE: "identity.error.storageUnavailable",
+  IDENTITY_BUSY: "identity.error.busy",
+  IDENTITY_STATE_INVALID: "identity.error.invalidState",
 };
 
 function errorCode(error: unknown): string | null {

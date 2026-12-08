@@ -24,6 +24,14 @@ export const zhCN = {
   "identity.error.loginExpired": "本次登录已过期，请重新发起登录。",
   "identity.error.loginDenied": "浏览器中已拒绝本次登录，可重新发起登录。",
   "identity.error.loginCancelled": "本次登录已取消。",
+  "identity.error.certServiceUnavailable":
+    "认证服务暂时不可用。这是服务端问题，请稍后重试（CERT_SERVICE_UNAVAILABLE）。",
+  "identity.error.networkUnavailable":
+    "无法连接认证服务，请检查网络后重试（IDENTITY_NETWORK_UNAVAILABLE）。",
+  "identity.error.membershipRequired":
+    "当前 GitCode 账号不是所需 GitCode 组织的成员，无法完成认证（ORG_MEMBERSHIP_REQUIRED）。",
+  "identity.error.certReauthRequired":
+    "GitCode 授权范围不足或已过期。请重新授权，并确认授予 all_user 与 read_groups（CERT_REAUTH_REQUIRED）。",
   "identity.error.operationConflict":
     "已有认证操作尚未完成，请稍后重试（AUTH_OPERATION_CONFLICT）。",
   "identity.error.storageUnavailable":
@@ -370,6 +378,26 @@ export const zhCN = {
   "logs.exportBundle": "导出日志包",
   "logs.loading": "正在读取受限范围...",
   "logs.empty": "暂无路由日志",
+  "logs.emptyApp": "暂无应用事件",
+  "logs.source": "来源",
+  "logs.source.router": "路由",
+  "logs.source.app": "应用",
+  "logs.filter.level": "级别",
+  "logs.filter.component": "组件",
+  "logs.filter.all": "全部",
+  "logs.level.error": "错误",
+  "logs.level.warn": "警告",
+  "logs.level.info": "信息",
+  "logs.level.debug": "调试",
+  "logs.component.lifecycle": "生命周期",
+  "logs.component.updater": "更新",
+  "logs.component.router": "路由",
+  "logs.component.command": "命令",
+  "logs.component.settings": "设置",
+  "logs.component.credential": "凭据",
+  "logs.component.identity": "身份",
+  "logs.component.agent": "Agent",
+  "logs.component.workbench": "生图",
   "logs.boundary": "仅显示有界尾部日志，不读取完整文件。",
   "settings.error.load": "部分设置无法读取，请稍后重试。",
   "settings.error.autostart": "无法更改当前用户的开机启动设置。",
