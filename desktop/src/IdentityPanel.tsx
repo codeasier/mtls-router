@@ -42,11 +42,13 @@ function errorCode(error: unknown): string | null {
 export function IdentityPanel({
   api,
   maintenance = false,
+  inline = false,
   onMaintenance,
   confirmationPending = false,
 }: {
   api: DesktopApi;
   maintenance?: boolean;
+  inline?: boolean;
   onMaintenance?: () => void;
   confirmationPending?: boolean;
 }) {
@@ -120,7 +122,8 @@ export function IdentityPanel({
   const phase =
     summary && phases.has(summary.phase) ? summary.phase : "logged_out";
   const active = phase === "authenticated" || phase === "refreshing";
-  if (active && !failed && !summary?.last_error && !maintenance) return null;
+  const quiet = maintenance || inline;
+  if (active && !failed && !summary?.last_error && !quiet) return null;
   const code = operationError ?? summary?.last_error;
   const errorText = (code && errorMessages[code]) || "identity.failed";
   const pending =
@@ -135,15 +138,19 @@ export function IdentityPanel({
   return (
     <div
       className={
-        maintenance
-          ? "identity-maintenance"
-          : "dialog-backdrop identity-backdrop"
+        inline
+          ? "identity-inline"
+          : maintenance
+            ? "identity-maintenance"
+            : "dialog-backdrop identity-backdrop"
       }
     >
       <section
-        className="identity-panel"
-        role={maintenance ? "region" : "dialog"}
-        aria-modal={maintenance ? undefined : true}
+        className={
+          inline ? "identity-panel identity-panel--inline" : "identity-panel"
+        }
+        role={quiet ? "region" : "dialog"}
+        aria-modal={quiet ? undefined : true}
         aria-label={t("identity.title")}
         aria-busy={busy}
       >
@@ -221,7 +228,7 @@ export function IdentityPanel({
           >
             {t("identity.renew")}
           </button>
-          {!maintenance && onMaintenance && (
+          {!quiet && onMaintenance && (
             <button
               type="button"
               className="text-button"

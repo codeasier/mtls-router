@@ -381,6 +381,7 @@ export const zhCN = {
   "settings.overline": "当前用户偏好",
   "settings.heading": "桌面控制面板",
   "settings.general": "常规",
+  "settings.account": "账号与认证",
   "settings.autostart": "开机时启动",
   "settings.autostartDescription":
     "登录后启动桌面应用。首次启动时默认启用，可随时关闭。",

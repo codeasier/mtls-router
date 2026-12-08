@@ -389,14 +389,6 @@ function AppContent({ api }: { api: DesktopApi }) {
         </header>
 
         <div className="main-scroll">
-          <IdentityPanel
-            api={api}
-            maintenance={
-              activeSection === "settings" || activeSection === "logs"
-            }
-            onMaintenance={() => navigate("settings")}
-            confirmationPending={pendingLeave !== null}
-          />
           {blockedLeaveAttempt > 0 && (
             <p
               key={blockedLeaveAttempt}
@@ -505,4 +497,3 @@ export function App({ api = desktopApi }: { api?: DesktopApi }) {
     </ThemeProvider>
   );
 }
-import { IdentityPanel } from "./IdentityPanel";

@@ -188,6 +188,44 @@ describe("IdentityPanel", () => {
     expect(api.connectIdentity).toBeUndefined();
   });
 
+  it("renders inline inside settings without a modal backdrop and keeps the account visible", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => connected),
+      disconnectIdentity: vi.fn(async () => disconnected),
+    });
+    const { container } = render(
+      <I18nProvider>
+        <IdentityPanel api={api} inline />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(/alice/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "GitCode 身份认证" }),
+    ).toBeInTheDocument();
+    expect(container.querySelector(".identity-inline")).not.toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "更新与诊断" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the inline panel while logged out without blocking the page", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => disconnected),
+    });
+    const { container } = render(
+      <I18nProvider>
+        <IdentityPanel api={api} inline />
+      </I18nProvider>,
+    );
+    await screen.findByRole("region", { name: "GitCode 身份认证" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(container.querySelector(".dialog-backdrop")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "连接 GitCode 账号" }),
+    ).toBeInTheDocument();
+  });
+
   it("keeps maintenance reachable and offers account logout outside the modal", async () => {
     const onMaintenance = vi.fn();
     const api = createMockApi({

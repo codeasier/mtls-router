@@ -75,7 +75,7 @@ describe("App navigation", () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
-  it("keeps updates and diagnostics accessible through a failed authentication gate", async () => {
+  it("keeps updates and diagnostics accessible while authentication lives in settings only", async () => {
     const api = createMockApi({
       getIdentityStatus: vi
         .fn()
@@ -83,20 +83,20 @@ describe("App navigation", () => {
     });
     render(<App api={api} />);
     expect(
-      await screen.findByRole("dialog", { name: "GitCode 身份认证" }),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "更新与诊断" }));
-    expect(
       screen.queryByRole("dialog", { name: "GitCode 身份认证" }),
     ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /系统设置/ }));
     expect(
-      screen.getByRole("heading", { name: "系统设置" }),
+      await screen.findByRole("heading", { name: "系统设置" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("region", { name: "GitCode 身份认证" }),
     ).toBeInTheDocument();
     await waitFor(() => expect(api.checkForUpdate).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "运行日志" }));
     expect(
-      screen.getByRole("region", { name: "GitCode 身份认证" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("region", { name: "GitCode 身份认证" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("dialog", { name: "GitCode 身份认证" }),
     ).not.toBeInTheDocument();

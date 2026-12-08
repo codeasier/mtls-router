@@ -415,6 +415,7 @@ export const en: Record<TranslationKey, string> = {
   "settings.overline": "CURRENT-USER PREFERENCES",
   "settings.heading": "Desktop control panel",
   "settings.general": "General",
+  "settings.account": "Account & authentication",
   "settings.autostart": "Launch at login",
   "settings.autostartDescription":
     "Launch the desktop application after login. Enabled by default on first launch and available to disable at any time.",

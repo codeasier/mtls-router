@@ -23,6 +23,31 @@ async function openSettings(api = createMockApi()) {
 beforeEach(() => localStorage.clear());
 
 describe("SettingsPage", () => {
+  it("keeps GitCode authentication inside settings only", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => ({
+        generation: 0,
+        phase: "logged_out",
+        account: null,
+        access_expires_at: null,
+        refresh_expires_at: null,
+        verification_uri: null,
+        short_code: null,
+        remote_revocation_pending: false,
+        last_error: null,
+      })),
+    });
+    await openSettings(api);
+
+    expect(screen.getByRole("heading", { name: "账号与认证" })).toBeVisible();
+    expect(
+      await screen.findByRole("region", { name: "GitCode 身份认证" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("dialog", { name: "GitCode 身份认证" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows one application version and application locations without sensitive controls", async () => {
     await openSettings();
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ConfirmDialog } from "./ConfirmDialog";
+import { IdentityPanel } from "./IdentityPanel";
 import { ReleaseHistoryDialog } from "./ReleaseHistoryDialog";
 import { useI18n } from "./i18n";
 import {
@@ -242,6 +243,10 @@ export function SettingsPage({
       </div>
 
       <div className="settings-grid">
+        <section className="settings-block settings-block--account">
+          <h3>{t("settings.account")}</h3>
+          <IdentityPanel api={api} inline />
+        </section>
         <section className="settings-block">
           <h3>{t("settings.general")}</h3>
           <div className="setting-row">
