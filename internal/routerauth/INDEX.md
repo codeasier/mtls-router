@@ -25,6 +25,7 @@
 - `Initialize` 仅新实例显式执行，startup 不自动创建/覆盖缺失数据库或 checkpoint。数据/authority 目录互不包含，二者均持 OS 写主锁；不能将二者同时回滚。此机制不防御服务账户恶意同时改写两个备份域。
 - 服务端仅 Unix；目录/文件为 0700/0600，socket 父目录须当前服务账户所有且不可组/其他用户写；socket 0660，网关组由运维配置。
 - `Handler` 不挂内部鉴权路径，`InternalHandler` 只能装配到受保护 Unix listener。控制面 32 槽、ready 豁免、start burst 10/每秒 1、poll 每 5 秒。
+- 浏览器授权页与领证页共用同一套品牌化模板与内联样式；CSP 以 `style-src 'sha256-<authCSS 摘要>'` 放行内联样式，其余仍为 `default-src 'none'`、`form-action 'self' https://gitcode.com`、`frame-ancestors 'none'`、`base-uri 'none'`，响应恒 `Cache-Control: no-store`。表单仍只提交 `transaction`、`csrf` 与 `decision=approve|deny`。
 - 依赖现有标准库、`modernc.org/sqlite`、`golang.org/x/sys/unix` 和 `routerenroll` 的无证书 GitCode 适配；不改旧领证回调默认行为。
 
 验证：`go test -race ./internal/routerauth ./internal/routerenroll`；共享合同见 [protocol.json](../../testdata/router-auth-v1/protocol.json)，隔离网关模板见 [nginx](../../deploy/nginx/codeasier-app-auth.conf.example)。独立命令入口为 `cmd/codeasier-router-auth`，用户说明见[中文](../../docs/zh-CN/APPLICATION-AUTH.md) / [English](../../docs/APPLICATION-AUTH.md)。
