@@ -800,6 +800,29 @@ if (config.bundle?.createUpdaterArtifacts !== true) process.exit(1);
 if (config.plugins?.updater?.pubkey !== process.argv[3]) process.exit(1);
 if (JSON.stringify(config.plugins?.updater?.endpoints) !== JSON.stringify(['https://updates.example.test/latest.json'])) process.exit(1);
 NODE
+validation_updater_config="$prepare_work/updater-validation.json"
+ONLINE_UPDATE=true GITHUB_REF=refs/heads/feat/app-auth VALIDATION_ONLINE_UPDATE=true \
+  TAURI_UPDATER_PUBKEY="$fixture_updater_key" \
+  TAURI_UPDATER_PUBKEY_SHA256="$fixture_updater_fingerprint" \
+  TAURI_SIGNING_PRIVATE_KEY=fixture TAURI_SIGNING_PRIVATE_KEY_PASSWORD=fixture \
+  UPDATER_ENDPOINT=https://updates.example.test/latest.json \
+  bash "$PREPARE_UPDATER" "$validation_updater_config"
+node - "$validation_updater_config" <<'NODE' || fail 'validation updater overlay must enable artifacts'
+const config = require(process.argv[2]);
+if (config.bundle?.createUpdaterArtifacts !== true) process.exit(1);
+NODE
+if ONLINE_UPDATE=true GITHUB_REF=refs/heads/feat/app-auth \
+  TAURI_UPDATER_PUBKEY="$fixture_updater_key" \
+  TAURI_UPDATER_PUBKEY_SHA256="$fixture_updater_fingerprint" \
+  TAURI_SIGNING_PRIVATE_KEY=fixture TAURI_SIGNING_PRIVATE_KEY_PASSWORD=fixture \
+  UPDATER_ENDPOINT=https://updates.example.test/latest.json \
+  bash "$PREPARE_UPDATER" "$prepare_work/updater-rejected.json" 2>"$prepare_work/updater-rejected.log"; then
+  fail 'non-tag online update must fail without the validation opt-in'
+fi
+grep -Fq 'online updates require a stable vX.Y.Z tag' "$prepare_work/updater-rejected.log" ||
+  fail 'non-tag rejection failed for an unrelated reason'
+contains "$RELEASE" 'VALIDATION_ONLINE_UPDATE'
+contains "$RELEASE" "if: startsWith(github.ref, 'refs/tags/')"
 contains "$PREPARE_UPDATER" 'createUpdaterArtifacts: process.env.ENABLED === "true"'
 contains "$PREPARE_UPDATER" 'TAURI_UPDATER_PUBKEY'
 contains "$PREPARE_UPDATER" 'TAURI_UPDATER_PUBKEY_SHA256'
