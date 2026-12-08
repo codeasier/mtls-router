@@ -1,3 +1,4 @@
+use router_auth::{AuthError, AuthStore, AuthSummary, NativeClient, ORIGIN};
 use router_contract::{
     cli_state::{self, ProcessRecord},
     process,
@@ -6,9 +7,7 @@ use router_core::{
     BuildInfo, RouterDefaults, RouterEnv, RouterFlags, RouterSupervisor, SupervisorConfig,
     SupervisorLimits, TlsMaterials,
 };
-use router_identity::{
-    private_files, IdentityError, IdentityStore, IdentityTrust, NativeClient, RELAY_ORIGIN,
-};
+use router_identity::private_files;
 use serde_json::json;
 use std::{
     io::{self, Write},
@@ -18,13 +17,13 @@ use std::{
     sync::Arc,
 };
 
-const CLIENT_CA: &str = include_str!(concat!(env!("ROUTER_TRUST_DIR"), "/client-auth-ca.pem"));
-const SERVER_CA: &str = include_str!(concat!(env!("ROUTER_TRUST_DIR"), "/upstream-ca.pem"));
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug)]
 enum Error {
     Arguments,
-    Identity(IdentityError),
+    Auth(AuthError),
     Listen,
     State,
     Shutdown,
@@ -33,16 +32,21 @@ impl Error {
     fn code(&self) -> &'static str {
         match self {
             Self::Arguments => "CLI_INVALID_ARGUMENTS",
-            Self::Identity(e) => e.code(),
+            Self::Auth(e) => e.code(),
             Self::Listen => "CLI_LISTEN_FAILED",
             Self::State => "CLI_STATE_UNAVAILABLE",
             Self::Shutdown => "CLI_SHUTDOWN_FAILED",
         }
     }
 }
-impl From<IdentityError> for Error {
-    fn from(value: IdentityError) -> Self {
-        Self::Identity(value)
+impl From<AuthError> for Error {
+    fn from(value: AuthError) -> Self {
+        Self::Auth(value)
+    }
+}
+impl From<router_identity::IdentityError> for Error {
+    fn from(value: router_identity::IdentityError) -> Self {
+        Self::Auth(value.into())
     }
 }
 type Result<T> = std::result::Result<T, Error>;
@@ -133,32 +137,37 @@ async fn run(options: Options) -> Result<()> {
         .collect::<Vec<_>>();
     if command == ["--version"] {
         return print(
-            json!({"version":env!("ROUTER_VERSION"),"commit":env!("ROUTER_COMMIT"),"deployment_id":env!("ROUTER_DEPLOYMENT_ID"),"target":env!("ROUTER_TARGET"),"management_protocol_version":"4","upstream_auth":"per_user_mtls","auth_protocol_version":"1"}),
+            json!({"version":env!("ROUTER_VERSION"),"commit":env!("ROUTER_COMMIT"),"deployment_id":env!("ROUTER_DEPLOYMENT_ID"),"target":env!("ROUTER_TARGET"),"management_protocol_version":"4","upstream_auth":"gitcode_oauth","auth_protocol_version":"1"}),
         );
+    }
+    if matches!(
+        command.as_slice(),
+        ["identity", "status"] | ["identity", "renew"]
+    ) {
+        print(
+            json!({"code":"CLI_AUTH_MIGRATION_REQUIRED","error":"Certificate commands are retired. Use auth status, login [--no-browser], logout or serve; certificate renewal is no longer used."}),
+        )?;
+        return Ok(());
     }
     if !matches!(
         command.as_slice(),
-        ["login"] | ["identity", "status"] | ["identity", "renew"] | ["logout"] | ["serve"]
+        ["login"] | ["auth", "status"] | ["logout"] | ["serve"]
     ) {
         return Err(Error::Arguments);
     }
     private_files::directory(&options.data)?;
-    let trust = IdentityTrust::new(CLIENT_CA.into())?;
-    let store = IdentityStore::for_runtime(&options.data, trust)?;
-    let client = NativeClient::new(store.clone(), SERVER_CA.into())?;
+    let store = AuthStore::for_runtime(&options.data)?;
+    let client = NativeClient::new(store)?;
     match command.as_slice() {
-        ["identity", "status"] => {
-            print(serde_json::to_value(client.status().await?).map_err(|_| Error::State)?)
-        }
-        ["identity", "renew"] => {
-            print(serde_json::to_value(client.renew().await?).map_err(|_| Error::State)?)
+        ["auth", "status"] => {
+            print(serde_json::to_value(client.summary().await?).map_err(|_| Error::State)?)
         }
         ["logout"] => {
             print(serde_json::to_value(client.logout().await?).map_err(|_| Error::State)?)
         }
         ["login"] => {
-            let authorization = client.connect("linux_cli", "CodeasierRouter Linux").await?;
-            let generation = client.status().await?.generation;
+            let authorization = client.begin("cli", "CodeasierRouter Linux").await?;
+            let generation = authorization.generation;
             print(
                 json!({"verification_uri":authorization.verification_uri,"short_code":authorization.short_code}),
             )?;
@@ -167,32 +176,74 @@ async fn run(options: Options) -> Result<()> {
                     || std::env::var_os("WAYLAND_DISPLAY").is_some())
             {
                 let _ = Command::new("xdg-open")
-                    .arg(&authorization.verification_uri)
+                    .arg(
+                        authorization
+                            .verification_uri
+                            .as_deref()
+                            .ok_or(AuthError::Unavailable)?,
+                    )
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .spawn();
             }
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                let summary = client.status().await?;
-                if summary.generation != generation {
-                    return Err(IdentityError::Conflict.into());
-                }
-                if summary.phase == "connected" {
-                    return print(serde_json::to_value(summary).map_err(|_| Error::State)?);
-                }
-                match client.poll().await {
-                    Ok(summary) if summary.phase == "connected" => {
-                        return print(serde_json::to_value(summary).map_err(|_| Error::State)?)
+            let summary = tokio::time::timeout(
+                std::time::Duration::from_secs(600),
+                wait_for_login(&client, generation),
+            )
+            .await
+            .map_err(|_| AuthError::LoginExpired)??;
+            print(serde_json::to_value(summary).map_err(|_| Error::State)?)
+        }
+        ["serve"] => serve(&options, client).await,
+        _ => Err(Error::Arguments),
+    }
+}
+
+fn login_complete(summary: &AuthSummary, generation: u64) -> Result<bool> {
+    if summary.generation != generation {
+        return Err(AuthError::Conflict.into());
+    }
+    match summary.phase.as_str() {
+        "authenticated" if summary.account.is_some() => Ok(true),
+        "login_pending" | "refreshing" => Ok(false),
+        "login_expired" => Err(AuthError::LoginExpired.into()),
+        "membership_required" => Err(AuthError::MembershipRequired.into()),
+        "unavailable" => Err(AuthError::Unavailable.into()),
+        _ => Err(match summary.last_error.as_deref() {
+            Some("AUTH_LOGIN_DENIED") => AuthError::LoginDenied,
+            Some("AUTH_LOGIN_EXPIRED") => AuthError::LoginExpired,
+            Some("AUTH_LOGIN_CANCELLED") => AuthError::LoginCancelled,
+            _ => AuthError::LoginRequired,
+        }
+        .into()),
+    }
+}
+
+async fn wait_for_login(client: &NativeClient, generation: u64) -> Result<AuthSummary> {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        let summary = client.summary().await?;
+        if login_complete(&summary, generation)? {
+            return Ok(summary);
+        }
+        // A service using this directory may have completed the same transaction.
+        if summary.verification_uri.is_some() {
+            match client.poll().await {
+                Ok(summary) => {
+                    if login_complete(&summary, generation)? {
+                        return Ok(summary);
                     }
-                    Ok(_) | Err(IdentityError::Busy) | Err(IdentityError::Conflict) => {}
-                    Err(error) => return Err(error.into()),
                 }
+                Err(
+                    AuthError::Busy
+                    | AuthError::Conflict
+                    | AuthError::SlowDown
+                    | AuthError::LoginRequired,
+                ) => {}
+                Err(error) => return Err(error.into()),
             }
         }
-        ["serve"] => serve(&options, store, client).await,
-        _ => Err(Error::Arguments),
     }
 }
 struct RecordGuard {
@@ -208,7 +259,7 @@ impl Drop for RecordGuard {
         }
     }
 }
-async fn serve(options: &Options, store: IdentityStore, client: NativeClient) -> Result<()> {
+async fn serve(options: &Options, client: NativeClient) -> Result<()> {
     #[cfg(unix)]
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|_| Error::Shutdown)?;
@@ -223,19 +274,19 @@ async fn serve(options: &Options, store: IdentityStore, client: NativeClient) ->
     let supervisor = RouterSupervisor::spawn(SupervisorConfig {
         defaults: RouterDefaults {
             listen_addr: options.listen.clone(),
-            upstream_url: RELAY_ORIGIN.into(),
+            upstream_url: ORIGIN.into(),
             ..RouterDefaults::default()
         },
         env: RouterEnv::default(),
         flags: RouterFlags::default(),
-        materials: TlsMaterials::from_identity(store, SERVER_CA),
+        materials: TlsMaterials::from_session(client.clone()),
         identity: BuildInfo::new(
             env!("ROUTER_VERSION"),
             env!("ROUTER_COMMIT"),
             "unknown",
             env!("ROUTER_DEPLOYMENT_ID"),
         )
-        .with_personal_auth(),
+        .with_session_auth(),
         limits: SupervisorLimits::default(),
         logger: Some(logger),
     });
@@ -246,7 +297,8 @@ async fn serve(options: &Options, store: IdentityStore, client: NativeClient) ->
         address.clone(),
         env!("ROUTER_VERSION").into(),
         env!("ROUTER_DEPLOYMENT_ID").into(),
-    );
+    )
+    .with_session_auth();
     let path = options.data.join(cli_state::STATE_FILE);
     private_files::atomic_write(
         &path,
@@ -254,7 +306,7 @@ async fn serve(options: &Options, store: IdentityStore, client: NativeClient) ->
     )?;
     let _record = RecordGuard { path, record };
     let (stop, receiver) = tokio::sync::watch::channel(false);
-    let identity_task = tokio::spawn(async move {
+    let auth_task = tokio::spawn(async move {
         client.run_maintenance(receiver).await;
     });
     print(json!({"state":"listening","listen_addr":address}))?;
@@ -267,7 +319,7 @@ async fn serve(options: &Options, store: IdentityStore, client: NativeClient) ->
         tokio::signal::ctrl_c().await.map_err(|_| Error::Shutdown)?;
     }
     let _ = stop.send(true);
-    let _ = identity_task.await;
+    let _ = auth_task.await;
     supervisor.shutdown().await.map_err(|_| Error::Shutdown)?;
     Ok(())
 }

@@ -11,14 +11,12 @@ name = "mtls_router_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-pem = "=3.0.6"
-x509-parser = "=0.18.1"
-rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "pem", "ring"] }
 tauri-build = { version = "=2.6.3", features = [] }
 
 [dependencies]
 router-contract = { path = "../../crates/router-contract" }
 router-core = { path = "../../crates/router-core" }
+router-auth = { path = "../../crates/router-auth" }
 router-identity = { path = "../../crates/router-identity" }
 base64 = "=0.22.1"
 bytes = "=1.12.1"

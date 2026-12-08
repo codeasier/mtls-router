@@ -50,6 +50,9 @@ impl Default for TlsMinVersion {
 }
 
 pub struct TlsMaterials {
+    session: Option<router_auth::NativeClient>,
+    #[cfg(test)]
+    session_fixture_origin: Option<http::Uri>,
     client_cert_pem: String,
     client_key_pem: Zeroizing<String>,
     upstream_ca_pem: String,
@@ -63,6 +66,9 @@ impl TlsMaterials {
         upstream_ca_pem: impl Into<String>,
     ) -> Self {
         Self {
+            session: None,
+            #[cfg(test)]
+            session_fixture_origin: None,
             client_cert_pem: client_cert_pem.into(),
             client_key_pem: Zeroizing::new(client_key_pem.into()),
             upstream_ca_pem: upstream_ca_pem.into(),
@@ -79,6 +85,9 @@ impl TlsMaterials {
         upstream_ca_pem: impl Into<String>,
     ) -> Self {
         Self {
+            session: None,
+            #[cfg(test)]
+            session_fixture_origin: None,
             client_cert_pem: String::new(),
             client_key_pem: Zeroizing::new(String::new()),
             upstream_ca_pem: upstream_ca_pem.into(),
@@ -88,6 +97,32 @@ impl TlsMaterials {
 
     pub fn is_personal(&self) -> bool {
         self.identity_store.is_some()
+    }
+
+    pub fn from_session(client: router_auth::NativeClient) -> Self {
+        Self {
+            session: Some(client),
+            #[cfg(test)]
+            session_fixture_origin: None,
+            client_cert_pem: String::new(),
+            client_key_pem: Zeroizing::new(String::new()),
+            upstream_ca_pem: String::new(),
+            identity_store: None,
+        }
+    }
+    pub fn allows_missing_identity(&self) -> bool {
+        self.is_personal() || self.session.is_some()
+    }
+    #[cfg(test)]
+    pub(super) fn session_fixture(
+        client: router_auth::NativeClient,
+        origin: http::Uri,
+        roots: String,
+    ) -> Self {
+        let mut materials = Self::from_session(client);
+        materials.session_fixture_origin = Some(origin);
+        materials.upstream_ca_pem = roots;
+        materials
     }
 
     pub fn client_key_pem(&self) -> &str {
@@ -107,6 +142,9 @@ impl fmt::Debug for TlsMaterials {
 
 #[derive(Clone)]
 pub struct MtlsTransport {
+    session: Option<router_auth::NativeClient>,
+    #[cfg(test)]
+    session_fixture_origin: Option<http::Uri>,
     client_config: Arc<ClientConfig>,
     connector: TlsConnector,
     dynamic: Option<Arc<DynamicIdentity>>,
@@ -147,6 +185,38 @@ impl CertificateState {
 
 impl MtlsTransport {
     pub fn new(materials: &TlsMaterials, tls_min: TlsMinVersion) -> Result<Self, StartupError> {
+        if let Some(client) = &materials.session {
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let builder = ClientConfig::builder_with_provider(provider.clone())
+                .with_protocol_versions(tls_min.protocol_versions())
+                .map_err(|_| StartupError::new(StartupReason::TlsMaterialInvalid))?;
+            #[cfg(test)]
+            let client_config = if materials.session_fixture_origin.is_some() {
+                let mut roots = RootCertStore::empty();
+                for cert in parse_pem_certificates(materials.upstream_ca_pem.as_bytes())
+                    .map_err(|_| StartupError::new(StartupReason::TlsMaterialInvalid))?
+                {
+                    roots
+                        .add(cert)
+                        .map_err(|_| StartupError::new(StartupReason::TlsMaterialInvalid))?;
+                }
+                builder.with_root_certificates(roots).with_no_client_auth()
+            } else {
+                session_tls_config(builder, provider)?
+            };
+            #[cfg(not(test))]
+            let client_config = session_tls_config(builder, provider)?;
+            let client_config = Arc::new(client_config);
+            let connector = TlsConnector::from(client_config.clone());
+            return Ok(Self {
+                client_config,
+                connector,
+                dynamic: None,
+                session: Some(client.clone()),
+                #[cfg(test)]
+                session_fixture_origin: materials.session_fixture_origin.clone(),
+            });
+        }
         if (materials.identity_store.is_none()
             && (materials.client_cert_pem.is_empty() || materials.client_key_pem.is_empty()))
             || materials.upstream_ca_pem.is_empty()
@@ -191,6 +261,9 @@ impl MtlsTransport {
         let client_config = Arc::new(client_config);
         let connector = TlsConnector::from(client_config.clone());
         Ok(Self {
+            session: None,
+            #[cfg(test)]
+            session_fixture_origin: None,
             client_config,
             connector,
             dynamic,
@@ -207,6 +280,22 @@ impl MtlsTransport {
 
     pub fn is_personal(&self) -> bool {
         self.dynamic.is_some()
+    }
+
+    pub fn session_client(&self) -> Option<&router_auth::NativeClient> {
+        self.session.as_ref()
+    }
+    pub(super) fn session_origin_allowed(&self, url: &http::Uri) -> bool {
+        #[cfg(test)]
+        if let Some(expected) = &self.session_fixture_origin {
+            return url == expected;
+        }
+        url.scheme_str() == Some("https")
+            && url
+                .authority()
+                .is_some_and(|a| a.as_str() == "gateway.codeasier.top")
+            && url.path() == "/"
+            && url.query().is_none()
     }
 
     // Only local private-state I/O happens here, before sending any upstream
@@ -272,6 +361,20 @@ impl MtlsTransport {
             .await;
         }
     }
+}
+
+fn session_tls_config(
+    builder: rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier>,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+) -> Result<ClientConfig, StartupError> {
+    // This delegates full certificate/hostname verification to the platform;
+    // rustls calls this API "dangerous" because the verifier is supplied here.
+    let verifier = rustls_platform_verifier::Verifier::new(provider)
+        .map_err(|_| StartupError::new(StartupReason::TlsMaterialInvalid))?;
+    Ok(builder
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth())
 }
 
 impl fmt::Debug for MtlsTransport {

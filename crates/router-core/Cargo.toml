@@ -8,6 +8,8 @@ rust-version = "1.77.2"
 test-support = ["dep:rcgen"]
 
 [dependencies]
+router-auth = { path = "../router-auth" }
+rustls-platform-verifier = "=0.7.0"
 router-contract = { path = "../router-contract" }
 router-identity = { path = "../router-identity" }
 bytes = "=1.12.1"

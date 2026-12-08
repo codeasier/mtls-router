@@ -9,7 +9,7 @@ mod channel;
 mod coordinator;
 mod listener;
 
-pub use channel::{Channel, VERSION_BUDGET};
+pub use channel::{trusted_state_matches, Channel, VERSION_BUDGET};
 pub use coordinator::{
     Coordinator, StartOutcome, TrustedLifecycle, UsageResult, USAGE_ESTABLISH_BUDGET,
 };

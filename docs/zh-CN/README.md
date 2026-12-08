@@ -2,9 +2,11 @@
 
 [English](../../README.md)
 
-CodeasierRouter 是面向 AI 编码 Agent 的本地反向代理，在 `127.0.0.1:19099` 接收 plain HTTP，以个人设备 mTLS 证书和原模型 API key 访问 `https://relay.codeasier.top`。一键 GitCode 授权自动领取证书，每设备本地生成、私有保存自己的 key。Tauri 桌面与无 GUI Linux `codeasier-router` 共用 Rust 身份/流式核心；统一包只含公有信任，不含共享客户端私钥。
+CodeasierRouter 是面向 AI 编码 Agent 的本地反向代理，在 `127.0.0.1:19099` 接收 plain HTTP，携原模型 API key 流式访问固定 HTTPS 服务。Tauri 桌面与无 GUI Linux `codeasier-router` 共用 Rust 认证/流式核心。已发布个人 mTLS 版本使用 `https://relay.codeasier.top`；本开发分支使用 GitCode 组织会话访问 `https://gateway.codeasier.top`。
 
-代理会透明转发请求体和 Server-Sent Events 响应。它不做协议转换：本地流量是 HTTP，上游流量是带 mTLS 的 HTTPS。
+代理会透明转发请求体和 Server-Sent Events 响应，不转换模型协议。会话版验证 HTTPS 服务端，不出示客户端证书，也不会回退 mTLS 或仅 API key 准入。
+
+**开发分支说明：**桌面与 Rust Linux CLI 现已使用 GitCode 组织原生会话和模型 API key 访问 `https://gateway.codeasier.top`，无需客户端证书，构建不接收证书/CA 或占位身份输入。迁移期间现有发布版本保留证书认证。登录、退出与恢复见[应用层认证](APPLICATION-AUTH.md)及 [Linux CLI](LINUX-CLI.md)；签名安装包、生产网关与原生平台验收仍待完成。
 
 ## 分发说明：历史 Go CLI
 
@@ -26,7 +28,7 @@ CodeasierRouter 是面向 AI 编码 Agent 的本地反向代理，在 `127.0.0.1
 
 ## 桌面应用
 
-在设备证书面板连接 GitCode 账号，浏览器核对账号、组织、设备和短码后批准，CSR/key 全程自动处理。证书通常 30 天，提前 7 天续期；固定公信 `enroll.codeasier.top` 只处理授权/恢复。模型保留原 API key，不增加在线 GitCode/鉴权子请求。没有可用证书时仍可本地管理和整包更新；退出先本地停用，远端撤销单独确认。见[领证运维](ENROLLMENT-OPERATIONS.md)、[Linux CLI](LINUX-CLI.md)与[分阶段迁移 runbook](MTLS-MIGRATION.md)。生产域名/CA 与原生平台验收独立于仓库实现。
+本分支选择「连接 GitCode 账号」，浏览器核对账号、组织、设备和短码后批准。原生侧私有保存会话，网关将准入与模型 API key 分开验证。access 有效 10 分钟，轮换 refresh 家族最多 30 天，成员租约最多 300 秒。未登录仍可更新与诊断；退出先本地停用，远端撤销单独确认，API key 与 Agent 文件保持不变。见[登录、升级与恢复](APPLICATION-AUTH.md)、[桌面操作](DESKTOP.md)和 [Linux CLI](LINUX-CLI.md)。共存期间现有发布仍使用个人 mTLS，[领证运维](ENROLLMENT-OPERATIONS.md)与[旧 mTLS 迁移 runbook](MTLS-MIGRATION.md)仅描述旧通道，不能作为新网关部署指令。真实平台与生产验收独立于仓库实现。
 
 Tauri 桌面应用提供当前用户 router 控制、托盘操作、默认登录时启动、健康/日志视图、受 supervisor 管理的端口冲突恢复、整包在线更新，Claude Code、opencode 和 Codex 的显式预览/写入流程，以及本地「对话生图」工作台。工作台先闲聊再出图/改图，由 Rust 在不可重拨的 loopback 连接上持 Key；WebView 拿不到 API key、上游 URL 或除有界导入外的原始图片字节。会话与图片未加密存放在应用数据目录的 `image-workbench` 文件夹。对话模型来自 `GET /v1/models`（丢掉含 `/` 的 ID）；生图模型来自 `GET /v1/models/image`，按上游返回原样呈现并可选，不做别名映射、过滤或白名单。默认 ID 不在目录中时禁用发送，不写死 fallback。这是显式的产品数据面，不是路由生命周期的附属功能。端口恢复会报告结构化原因和 supervisor 人工引导，绝不提权或执行停止命令，并在约 10 秒内定期采样端口，报告是否检测到重新占用。manager 控制面和 mTLS router 内嵌在桌面进程中：router 运行在独立、受监督的运行时线程上，具备请求超时、有界并发和 panic 隔离，不会拉起 `mtls-router` 或 `mtls-router-manager` 子进程。首次启动绝不会修改 Agent 文件。
 

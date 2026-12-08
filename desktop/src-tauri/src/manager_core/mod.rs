@@ -23,7 +23,7 @@ mod paths;
 pub(crate) mod process;
 mod session;
 mod state;
-mod trustedrouter;
+pub(crate) mod trustedrouter;
 mod types;
 
 pub use agent::{

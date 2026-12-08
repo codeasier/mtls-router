@@ -75,6 +75,33 @@ describe("App navigation", () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
+  it("keeps updates and diagnostics accessible while authentication lives in settings only", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi
+        .fn()
+        .mockRejectedValue({ code: "AUTH_STATE_INVALID" }),
+    });
+    render(<App api={api} />);
+    expect(
+      screen.queryByRole("dialog", { name: "GitCode 身份认证" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /系统设置/ }));
+    expect(
+      await screen.findByRole("heading", { name: "系统设置" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("region", { name: "GitCode 身份认证" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(api.checkForUpdate).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "运行日志" }));
+    expect(
+      screen.queryByRole("region", { name: "GitCode 身份认证" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("dialog", { name: "GitCode 身份认证" }),
+    ).not.toBeInTheDocument();
+    expect(api.deleteCredential).not.toHaveBeenCalled();
+  });
   it("opens the production Router page and navigates from its Agent action", async () => {
     render(<App api={createMockApi()} />);
 

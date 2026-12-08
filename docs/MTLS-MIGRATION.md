@@ -2,6 +2,8 @@
 
 [中文](zh-CN/MTLS-MIGRATION.md) · [Enrollment/CRL operations](ENROLLMENT-OPERATIONS.md) · [Linux CLI](LINUX-CLI.md)
 
+> **Historical personal-mTLS plan.** This is the migration-source lane, not the new session-gateway runbook or a statement of current network bindings. For this branch use [Application authentication](APPLICATION-AUTH.md) and the separate ops repository's application-auth runbook. Reverify live topology and obtain independent deployment/retirement approval; do not replay the old DNS/WireGuard/port commands below.
+
 This is a staged operational plan. Repository templates and isolated tests do not
 assert that production DNS, CA, OAuth or WireGuard has changed. The linked ops
 change must identify its actual hosts and preserve the current

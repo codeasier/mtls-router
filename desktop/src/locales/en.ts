@@ -2,15 +2,17 @@ import type { TranslationKey } from "./zh-CN";
 
 export const en: Record<TranslationKey, string> = {
   "identity.title": "GitCode authentication",
-  "identity.phase.disconnected": "Sign-in required",
-  "identity.phase.authorizing": "Waiting for browser authorization",
-  "identity.phase.connected": "Authenticated",
-  "identity.phase.renewing": "Refreshing automatically",
-  "identity.phase.expired": "Session expired; sign in again",
-  "identity.phase.reauth_required": "Sign-in required",
-  "identity.phase.rejected":
-    "Authorization is no longer accepted; retry or sign in again",
-  "identity.phase.revocation_pending": "Signed out locally",
+  "identity.phase.logged_out": "Sign-in required",
+  "identity.phase.login_pending": "Waiting for browser authorization",
+  "identity.phase.authenticated": "Authenticated",
+  "identity.phase.refreshing": "Refreshing automatically",
+  "identity.phase.login_expired": "Login expired; sign in again",
+  "identity.phase.needs_login": "Sign-in required",
+  "identity.phase.membership_required":
+    "This account is not a member of the required organization",
+  "identity.phase.unavailable":
+    "Authentication temporarily unavailable; retry later",
+  "identity.phase.logout_pending": "Signed out locally",
   "identity.keyIndependent":
     "Sign in with your GitCode account to continue using the console. Model calls keep your existing API key and Agent configuration.",
   "identity.account": "Account ID: {user}",
@@ -21,6 +23,14 @@ export const en: Record<TranslationKey, string> = {
     "Approve sign-in in your browser and check code {code}. The console will unlock automatically.",
   "identity.failed":
     "Authentication could not be completed. Retry or sign in again.",
+  "identity.error.serviceUnavailable":
+    "The authentication service is unavailable. Check your network or retry later (AUTH_UNAVAILABLE).",
+  "identity.error.loginRequired":
+    "The session is no longer valid. Sign in again.",
+  "identity.error.loginExpired": "This login expired. Start a new sign-in.",
+  "identity.error.loginDenied":
+    "Sign-in was denied in the browser. You can start again.",
+  "identity.error.loginCancelled": "This sign-in was cancelled.",
   "identity.error.certServiceUnavailable":
     "The authentication service is temporarily unavailable. This is a server problem; retry later (CERT_SERVICE_UNAVAILABLE).",
   "identity.error.networkUnavailable":
@@ -30,16 +40,20 @@ export const en: Record<TranslationKey, string> = {
   "identity.error.certReauthRequired":
     "GitCode authorization is missing the required scope or has expired. Authorize again and allow all_user and read_groups (CERT_REAUTH_REQUIRED).",
   "identity.error.operationConflict":
-    "Another authentication operation is still pending. Retry later (CERT_OPERATION_CONFLICT).",
+    "Another authentication operation is still pending. Retry later (AUTH_OPERATION_CONFLICT).",
   "identity.error.storageUnavailable":
-    "The local authentication store is unreadable (IDENTITY_STORAGE_UNAVAILABLE).",
+    "The local session store is unreadable (AUTH_STORAGE_UNAVAILABLE).",
   "identity.error.busy":
-    "The authentication service is busy. Retry later (IDENTITY_BUSY).",
+    "Authentication is busy or polling too quickly. Retry later.",
   "identity.error.invalidState":
-    "The local authentication state is invalid. Sign in again (IDENTITY_STATE_INVALID).",
+    "The local session state is invalid and is not being used. Export diagnostics and follow the recovery guide (AUTH_STATE_INVALID).",
   "identity.connect": "Connect GitCode account",
   "identity.renew": "Refresh session",
-  "identity.disconnect": "Cancel and reset",
+  "identity.disconnect": "Sign out of GitCode",
+  "identity.cancel": "Cancel sign-in",
+  "identity.maintenance": "Updates and diagnostics",
+  "identity.browserNotOpened":
+    "The browser could not be opened. Copy the link above into a browser to sign in.",
   "app.homeAria": "CodeasierRouter home",
   "app.navigationAria": "Main navigation",
   "app.localMode": "Local mode",
@@ -429,6 +443,7 @@ export const en: Record<TranslationKey, string> = {
   "settings.overline": "CURRENT-USER PREFERENCES",
   "settings.heading": "Desktop control panel",
   "settings.general": "General",
+  "settings.account": "Account & authentication",
   "settings.autostart": "Launch at login",
   "settings.autostartDescription":
     "Launch the desktop application after login. Enabled by default on first launch and available to disable at any time.",

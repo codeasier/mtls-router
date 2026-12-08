@@ -175,13 +175,14 @@ pub fn manager_with<B: Backend>(
 /// Fixtures keep `trusted: None` unless a test injects `StaticCatalog`.
 pub fn production_trusted(
     config: &SessionConfig,
+    expected_auth: Option<router_contract::upstream_auth::UpstreamAuth>,
     discover: impl Fn() -> super::trustedrouter::Discovery + Send + Sync + 'static,
     lifecycle: Arc<dyn TrustedLifecycle>,
     absent_start_ok: impl Fn() -> bool + Send + Sync + 'static,
     simplify: bool,
 ) -> Option<Arc<dyn TrustedCatalog>> {
     let listen = resolve_listen(&config.listen_addr).ok()?;
-    if !desktop_eligible(&config.desktop_session, &config.parent) {
+    if expected_auth.is_none() || !desktop_eligible(&config.desktop_session, &config.parent) {
         return None;
     }
     Some(Arc::new(Coordinator {
@@ -191,6 +192,7 @@ pub fn production_trusted(
         discover: Arc::new(discover),
         lifecycle,
         channel: Channel {
+            expected_auth,
             simplify,
             ..Channel::default()
         },
@@ -259,6 +261,7 @@ pub fn production_manager(runtime: &ProductionRuntime) -> Manager<Arc<EmbeddedBa
     let discover_backend = runtime.backend.clone();
     let trusted = production_trusted(
         &runtime.session,
+        runtime.backend.upstream_auth(),
         move || discover_backend.trusted_discovery(),
         Arc::new(EmbeddedLifecycle(runtime.backend.clone())),
         manager.absent_start_ok_probe(),
@@ -462,6 +465,7 @@ mod tests {
         let config = fixture_config();
         assert!(production_trusted(
             &config,
+            Some(router_contract::upstream_auth::UpstreamAuth::PersonalMtls),
             Discovery::absent,
             Arc::new(RejectLifecycle),
             || true,
@@ -471,12 +475,38 @@ mod tests {
     }
 
     #[test]
+    fn production_trusted_requires_a_code_owned_authentication_generation() {
+        let mut config = fixture_config();
+        config.desktop_session = "desktop-session".into();
+        config.parent = current_identity().unwrap();
+        assert!(production_trusted(
+            &config,
+            None,
+            Discovery::absent,
+            Arc::new(RejectLifecycle),
+            || true,
+            false
+        )
+        .is_none());
+        assert!(production_trusted(
+            &config,
+            Some(router_contract::upstream_auth::UpstreamAuth::GitcodeOauth),
+            Discovery::absent,
+            Arc::new(RejectLifecycle),
+            || true,
+            false
+        )
+        .is_some());
+    }
+
+    #[test]
     fn production_trusted_attaches_when_desktop_session_is_genuine() {
         let mut config = fixture_config();
         config.desktop_session = "desktop-session".into();
         config.parent = current_identity().expect("current process identity");
         assert!(production_trusted(
             &config,
+            Some(router_contract::upstream_auth::UpstreamAuth::PersonalMtls),
             Discovery::absent,
             Arc::new(RejectLifecycle),
             || true,

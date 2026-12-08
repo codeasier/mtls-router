@@ -7,30 +7,32 @@ import {
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { IdentityPanel } from "./IdentityPanel";
-import { I18nProvider } from "./i18n";
+import { I18nProvider, LANGUAGE_STORAGE_KEY } from "./i18n";
 import type { IdentitySummary } from "./ipc";
 import { createMockApi } from "./test/api";
 
 const disconnected: IdentitySummary = {
   generation: 0,
-  phase: "disconnected",
-  user_id: null,
-  device_id: null,
-  expires_at: null,
-  revocation_pending: false,
-  error_code: null,
+  phase: "logged_out",
+  account: null,
+  access_expires_at: null,
+  refresh_expires_at: null,
+  verification_uri: null,
+  short_code: null,
+  remote_revocation_pending: false,
+  last_error: null,
 };
 const connected: IdentitySummary = {
   ...disconnected,
   generation: 1,
-  phase: "connected",
-  user_id: "member",
-  device_id: "device",
-  expires_at: 1900000000,
+  phase: "authenticated",
+  account: { user_id: "member", username: "alice", organization_id: "org" },
+  access_expires_at: 1900000000,
+  refresh_expires_at: 1902592000,
 };
 const authorization = {
   verification_uri:
-    "https://enroll.codeasier.top/enroll/native/verify?transaction=public",
+    "https://gateway.codeasier.top/auth/native/verify?transaction=public",
   short_code: "ABCD-EFGH",
   browser_opened: true,
 };
@@ -41,15 +43,21 @@ describe("IdentityPanel", () => {
     const api = createMockApi({
       getIdentityStatus: vi.fn(async () => state),
       connectIdentity: vi.fn(async () => {
-        state = { ...disconnected, generation: 1, phase: "authorizing" };
+        state = {
+          ...disconnected,
+          generation: 1,
+          phase: "login_pending",
+          verification_uri: authorization.verification_uri,
+          short_code: authorization.short_code,
+        };
         return authorization;
       }),
       disconnectIdentity: vi.fn(async () => {
         state = {
           ...disconnected,
           generation: 2,
-          phase: "revocation_pending",
-          revocation_pending: true,
+          phase: "logout_pending",
+          remote_revocation_pending: true,
         };
         return state;
       }),
@@ -70,7 +78,7 @@ describe("IdentityPanel", () => {
     expect(
       screen.getByText(authorization.verification_uri),
     ).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "取消并重置" }));
+    fireEvent.click(await screen.findByRole("button", { name: "取消登录" }));
     expect(await screen.findByText(/远端退出待确认/)).toBeInTheDocument();
     expect(screen.queryByText("已撤销")).not.toBeInTheDocument();
     expect(api.getCredential).not.toHaveBeenCalled();
@@ -80,7 +88,7 @@ describe("IdentityPanel", () => {
     const api = createMockApi({
       getIdentityStatus: vi.fn(async () => ({
         ...disconnected,
-        error_code: "CERT_SERVICE_UNAVAILABLE",
+        last_error: "AUTH_UNAVAILABLE",
       })),
       connectIdentity: vi.fn(),
     });
@@ -90,9 +98,9 @@ describe("IdentityPanel", () => {
       </I18nProvider>,
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /认证服务暂时不可用/,
+      /认证服务不可用/,
     );
-    expect(screen.queryByText(/检查网络/)).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/AUTH_UNAVAILABLE/);
     expect(screen.queryByText(/等待浏览器授权/)).not.toBeInTheDocument();
   });
   it("distinguishes a missing organization membership from a network failure", async () => {
@@ -100,7 +108,7 @@ describe("IdentityPanel", () => {
       getIdentityStatus: vi.fn(async () => ({
         ...disconnected,
         phase: "authorizing",
-        error_code: "ORG_MEMBERSHIP_REQUIRED",
+        last_error: "ORG_MEMBERSHIP_REQUIRED",
       })),
     });
     render(
@@ -109,7 +117,7 @@ describe("IdentityPanel", () => {
       </I18nProvider>,
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /不是所需 GitCode 组织的成员/,
+      /不是指定组织成员/,
     );
     expect(screen.queryByText(/检查网络/)).not.toBeInTheDocument();
   });
@@ -117,7 +125,7 @@ describe("IdentityPanel", () => {
     const api = createMockApi({
       getIdentityStatus: vi.fn(async () => ({
         ...disconnected,
-        error_code: "IDENTITY_NETWORK_UNAVAILABLE",
+        last_error: "IDENTITY_NETWORK_UNAVAILABLE",
       })),
     });
     render(
@@ -131,7 +139,7 @@ describe("IdentityPanel", () => {
     const api = createMockApi({
       getIdentityStatus: vi.fn(async () => ({
         ...disconnected,
-        error_code: "CERT_REAUTH_REQUIRED",
+        last_error: "CERT_REAUTH_REQUIRED",
       })),
     });
     render(
@@ -171,5 +179,160 @@ describe("IdentityPanel", () => {
     expect(
       screen.queryByRole("dialog", { name: "GitCode 身份认证" }),
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "zh-CN",
+      "membership_required",
+      "ORG_MEMBERSHIP_REQUIRED",
+      "不是指定组织成员",
+    ],
+    ["en", "membership_required", "ORG_MEMBERSHIP_REQUIRED", "not a member"],
+    ["zh-CN", "needs_login", "AUTH_LOGIN_DENIED", "拒绝本次登录"],
+    ["en", "needs_login", "AUTH_LOGIN_DENIED", "denied in the browser"],
+    ["zh-CN", "needs_login", "ROUTER_SESSION_EXPIRED", "重新登录"],
+    ["en", "needs_login", "ROUTER_SESSION_EXPIRED", "Sign in again"],
+    ["zh-CN", "unavailable", "AUTH_UNAVAILABLE", "稍后重试"],
+    ["en", "unavailable", "AUTH_UNAVAILABLE", "retry later"],
+  ])(
+    "renders %s %s without changing model credentials",
+    async (language, phase, last_error, text) => {
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+      const api = createMockApi({
+        getIdentityStatus: vi.fn(async () => ({
+          ...disconnected,
+          phase,
+          last_error,
+        })),
+      });
+      render(
+        <I18nProvider>
+          <IdentityPanel api={api} />
+        </I18nProvider>,
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(text);
+      expect(api.deleteCredential).not.toHaveBeenCalled();
+    },
+  );
+
+  it("restores a pending browser confirmation after a WebView reload", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => ({
+        ...disconnected,
+        phase: "login_pending",
+        verification_uri: authorization.verification_uri,
+        short_code: authorization.short_code,
+      })),
+    });
+    render(
+      <I18nProvider>
+        <IdentityPanel api={api} />
+      </I18nProvider>,
+    );
+    expect(
+      await screen.findByText(authorization.short_code),
+    ).toBeInTheDocument();
+    expect(api.connectIdentity).toBeUndefined();
+  });
+
+  it("renders inline inside settings without a modal backdrop and keeps the account visible", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => connected),
+      disconnectIdentity: vi.fn(async () => disconnected),
+    });
+    const { container } = render(
+      <I18nProvider>
+        <IdentityPanel api={api} inline />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(/alice/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "GitCode 身份认证" }),
+    ).toBeInTheDocument();
+    expect(container.querySelector(".identity-inline")).not.toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "更新与诊断" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the inline panel while logged out without blocking the page", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => disconnected),
+    });
+    const { container } = render(
+      <I18nProvider>
+        <IdentityPanel api={api} inline />
+      </I18nProvider>,
+    );
+    await screen.findByRole("region", { name: "GitCode 身份认证" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(container.querySelector(".dialog-backdrop")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "连接 GitCode 账号" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps maintenance reachable and offers account logout outside the modal", async () => {
+    const onMaintenance = vi.fn();
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => connected),
+      disconnectIdentity: vi.fn(async () => disconnected),
+    });
+    render(
+      <I18nProvider>
+        <IdentityPanel api={api} maintenance onMaintenance={onMaintenance} />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(/alice/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "退出 GitCode 登录" }));
+    await waitFor(() => expect(api.disconnectIdentity).toHaveBeenCalledOnce());
+    expect(api.deleteCredential).not.toHaveBeenCalled();
+  });
+
+  it("does not hide maintenance when the session store cannot be read", async () => {
+    const onMaintenance = vi.fn();
+    const api = createMockApi({
+      getIdentityStatus: vi
+        .fn()
+        .mockRejectedValue({ code: "AUTH_STATE_INVALID" }),
+    });
+    render(
+      <I18nProvider>
+        <IdentityPanel api={api} onMaintenance={onMaintenance} />
+      </I18nProvider>,
+    );
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "更新与诊断" }));
+    expect(onMaintenance).toHaveBeenCalledOnce();
+  });
+
+  it("yields the modal to the existing Agent leave confirmation and restores it on cancel", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => disconnected),
+    });
+    const { rerender } = render(
+      <I18nProvider>
+        <IdentityPanel api={api} />
+      </I18nProvider>,
+    );
+    await screen.findByRole("dialog", { name: "GitCode 身份认证" });
+    rerender(
+      <I18nProvider>
+        <IdentityPanel api={api} confirmationPending />
+      </I18nProvider>,
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    rerender(
+      <I18nProvider>
+        <IdentityPanel api={api} />
+      </I18nProvider>,
+    );
+    expect(
+      screen.getByRole("dialog", { name: "GitCode 身份认证" }),
+    ).toBeInTheDocument();
+    expect(api.deleteCredential).not.toHaveBeenCalled();
   });
 });

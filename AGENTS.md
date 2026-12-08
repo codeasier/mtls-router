@@ -21,7 +21,7 @@ go test -run TestName ./internal/proxy     # 按名称跑单个测试
 go test ./internal/manager/occupant -count=1  # 必跑：CI/release 单列且禁用缓存
 go vet ./...
 test -z "$(gofmt -l .)"                    # 格式检查（CI 强制）
-./scripts/build.sh                         # 本地构建（生成占位证书 + 两个二进制）
+./scripts/build.sh                         # 仅冻结 Go 实现：占位证书 + 两个历史二进制
 ```
 
 - `internal/manager/occupant` 依赖真实 OS 行为，`go test ./...` 的缓存结果不足以代表 CI —— 改动该包或其依赖后，务必单独跑一次带 `-count=1` 的版本。
@@ -54,6 +54,15 @@ test -z "$(gofmt -l .)"                    # 格式检查（CI 强制）
 ### 桌面 webview 沙箱
 
 - 不要授予桌面 webview 超过 `core:default` 的 shell/fs/http/opener 能力。
+
+### 应用层认证与迁移
+
+- 修改认证时同步核对[当前架构与构建](INDEX.md#发布与公有构建)和[双语用户指南](docs/zh-CN/APPLICATION-AUTH.md)，不要把旧领证/网络迁移指令用于新 gateway。
+- 不要把旧证书兑换成会话、自动删除旧 `identity/`、重置损坏 `auth/` 或重放已消费证明；退出待办未确认前不得写“已全网退出”。
+- 不要因管理协议相同而信任旧认证代际，不得弱化 OS 进程身份证据或擅自终止未知占用者。
+- 新客户端构建不得重新读入专用 CA/证书或生成占位身份；冻结 Go 构建与新客户端构建须分别说明。
+- 备份恢复须先 fence 旧写端，不得把两个持久域一起回滚；不能证明连续性时使用显式新实例和全员重登，不得关闭准入恢复可用性。
+- 模板、合成测试与文档完成不能作为真实 OAuth/多平台/生产验收；生产切换和旧服务退役须分别确认。
 
 ### 进程与监管行为
 
@@ -122,7 +131,7 @@ cargo test --workspace --locked             # 共享核心、CLI 与桌面
 ### 桌面完整打包构建
 
 ```bash
-make desktop-package-current           # tauri build → package:verify（仅内嵌公有信任）
+make desktop-package-current           # tauri build → package:verify（新客户端无证书输入）
 ```
 
 ### 发布产物命名
@@ -136,7 +145,7 @@ make desktop-package-current           # tauri build → package:verify（仅内
 
 附属：stable 的 updater `.sig`、`latest.json`、`SHA256SUMS`（不含 signing-status 文件）+ `signing-status-${os}-${arch}.txt`（5 个）。不要再发布 sidecar `*.sha256`（GitHub asset digest 已覆盖；流水线仍用它们做聚合预检）。macOS `CodeasierRouter-darwin-${arch}.app.tar.gz` 及其 `.sig` 只进入 `release.codeasier.top` 镜像，供 Tauri updater 使用，不挂到 GitHub Release。
 
-客户端构建不得读入或编入个人/共享 client key、issuing key 或 OAuth secret。保留公有 CA、固定 origin、deployment/protocol、updater 与平台签名保护；release 不能通过占位身份蒙混。私有 key/待办只存用户身份目录，支持包必须排除。
+客户端构建不得读入或编入个人/共享 client key、issuing key 或 OAuth secret，也不得重新引入专用 client-auth CA 输入。保留正常 HTTPS 服务端验证、固定 origin、deployment/protocol、updater 与平台签名保护；release 不能通过占位身份蒙混。私有会话/证明/旧身份目录必须排除在支持包之外。
 `setup.ps1` 必须保留 UTF-8 BOM 以兼容 Windows PowerShell 5.1；`main_test.go` 会断言这一点（冻结实现仍受测试）。
 
 ## 文档偏好

@@ -23,6 +23,31 @@ async function openSettings(api = createMockApi()) {
 beforeEach(() => localStorage.clear());
 
 describe("SettingsPage", () => {
+  it("keeps GitCode authentication inside settings only", async () => {
+    const api = createMockApi({
+      getIdentityStatus: vi.fn(async () => ({
+        generation: 0,
+        phase: "logged_out",
+        account: null,
+        access_expires_at: null,
+        refresh_expires_at: null,
+        verification_uri: null,
+        short_code: null,
+        remote_revocation_pending: false,
+        last_error: null,
+      })),
+    });
+    await openSettings(api);
+
+    expect(screen.getByRole("heading", { name: "账号与认证" })).toBeVisible();
+    expect(
+      await screen.findByRole("region", { name: "GitCode 身份认证" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("dialog", { name: "GitCode 身份认证" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows one application version and application locations without sensitive controls", async () => {
     await openSettings();
 
@@ -264,11 +289,15 @@ describe("SettingsPage", () => {
     expect(screen.queryByText(/个人设备身份/)).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "历史更新" }));
     const history = await screen.findByRole("dialog", { name: "历史更新" });
-    expect(within(history).getByText(/个人设备身份/)).toBeVisible();
+    expect(
+      within(history).getByText(/桌面更新在安装前后都可核对/),
+    ).toBeVisible();
     expect(
       within(history).getByRole("heading", { name: "新增" }),
     ).toBeVisible();
     expect(within(history).queryByText(/### 新增/)).not.toBeInTheDocument();
+    fireEvent.click(within(history).getByRole("button", { name: /v0\.6\.0/ }));
+    expect(within(history).getByText(/个人设备身份/)).toBeVisible();
     fireEvent.click(within(history).getByRole("button", { name: /v0\.5\.3/ }));
     expect(within(history).getByText(/回环端口/)).toBeVisible();
     expect(screen.queryByText(/个人设备身份/)).not.toBeInTheDocument();

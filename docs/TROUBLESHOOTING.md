@@ -4,6 +4,16 @@
 
 Use the Router, Logs, and Settings pages before deleting state. Diagnostic summaries and displayed logs are sanitized, but raw local files should still be handled as internal diagnostic data. Never attach Agent configuration or backup contents without reviewing them for API keys.
 
+## Session Sign-In and Migration
+
+This branch uses `gitcode_oauth/1` at the fixed gateway; published personal-mTLS versions still use their protected old lane. Follow [Application authentication](APPLICATION-AUTH.md) for the error/action matrix, upgrade and rollback; do not apply old CA/CRL/network migration instructions to the new service.
+
+- No login, expired family, denied browser confirmation and confirmed non-membership are different states. Compare account/organization/device/code and start a fresh attempt when required; do not paste tokens into an Agent or change its API key to repair membership.
+- `AUTH_UNAVAILABLE` is an availability problem, not confirmed non-membership. Keep the account and examine network/clock/service status. Model API-key/quota errors do not log out GitCode.
+- Local sign-out with `remote_revocation_pending` is not remote revocation confirmation. Preserve the private pending state and allow native maintenance to finish online. Already admitted streams can complete; new requests are rejected after confirmed logout.
+- For `AUTH_STATE_INVALID` or `AUTH_STORAGE_UNAVAILABLE`, preserve private state and verify owning user/directory/permissions/disk. Do not reset `auth/`, restore a stale snapshot or alter installation metadata. Export the supported bundle, never the entire data directory or callback URL.
+- The gate's **Updates and diagnostics** remains available. `/health` stays HTTP 200 even without admission; read its safe degraded/session fields. There is no automatic model-body replay after an authentication or network failure.
+
 ## Package is blocked or release status is unclear
 
 The release workflow builds five native desktop packages and inspects each one on a matching target runner, including an initialization-only startup smoke test, but signing is conditional and package inspection does not install or normally launch the application.
@@ -30,7 +40,7 @@ The desktop never downloads or replaces components independently. If reinstallin
 
 The desktop uses one configured loopback listener (factory default `127.0.0.1:19099`). It never selects an alternate port automatically or terminates an occupant automatically. The regular Stop action, Quit, launch-at-login, and tray actions do not terminate unknown occupants.
 
-1. Check whether a CLI-managed router is running with `./setup.sh router status` or `.\setup.ps1 router status` from a verified setup package.
+1. Identify the owner/supervisor and recorded OS identity of the listener. For a Rust user CLI, check its owning user unit and same-directory `codeasier-router auth status` (session status is not a process-ownership proof). Use `./setup.sh router status` or `.\setup.ps1 router status` only for a verified historical Go installation.
 2. If the desktop reports an external compatible router, reuse is intentional; the desktop will not own or stop it.
 3. Read the structured diagnostic. `force_terminate` means the target is eligible for explicit confirmation. `manual_stop_required` means a service, insufficient privilege, or another user must be handled outside the app. `insufficient_privilege` includes terminate access denied by OS protection such as Windows PPL; access denial does not reliably identify PPL. `unavailable` means a lifecycle-known target is `protected_process` or its identity cannot be established safely. Blocked diagnostics contain no confirmation token.
 4. By default on every platform, **Force terminate occupant** requires complete listener identity and current-user process ownership. Review the process name and PID, then verify the complete executable path in the confirmation. macOS and Linux have no PID-only exception.
@@ -42,7 +52,7 @@ The desktop uses one configured loopback listener (factory default `127.0.0.1:19
 10. `OCCUPANT_PERMISSION_DENIED` means terminate access was lost or denied at confirmation. `OCCUPANT_TERMINATION_FAILED` means termination was attempted but the original process did not exit as required. `PORT_RELEASE_TIMEOUT` means the manager could not prove release within its short synchronous window. Inspect again after any of these errors; no replacement process is terminated.
 11. If inspection or recovery is unavailable, you do not accept the warning or guidance, or termination fails, independently identify and stop or reconfigure the listener with operating-system tools, then retry from the Router page.
 
-A manually started router is intentionally unknown unless complete CLI setup state proves its process identity and deployment/protocol compatibility.
+A manually started router is intentionally unknown unless a valid CLI process record proves its OS identity, deployment/protocol and authentication generation. A v4 `per_user_mtls/1` router is incompatible with `gitcode_oauth/1`; do not weaken trust checks or stop an unknown occupant to bypass this.
 
 ## Local port reserved on Windows (WSL / Hyper-V)
 
@@ -67,13 +77,13 @@ Stale means recorded PID, process start identity, or executable identity no long
 
 ## Running with unavailable upstream
 
-This state means the local router process is available but the latest upstream mTLS check failed. A health result older than 30 seconds is shown as stale rather than healthy.
+This state means the local router process is available but upstream or session admission is degraded. Published personal-mTLS versions may report certificate/relay health; this branch reports session state as well. A health result older than 30 seconds is shown as stale rather than healthy.
 
 1. On Router, if the heading is status unavailable, treat it as control-plane unread, not as a current upstream verdict.
 2. Select Retry health check.
 3. Check local network, DNS, proxy/VPN policy, clock, and upstream availability.
 4. From Router (or Logs), copy the diagnostic snapshot or export the log bundle and send it to the maintainer. The zip contains all session logs under `mtls-router-logs/` (including the application event log `app.log`) plus the snapshot; it does not include credentials, Agent configs, or backups. Delete `app.log`, `app.log.1`, and `app.log.2` in that folder to clear local application events. Nothing in that log is uploaded.
-5. Restart only if still needed. Do not replace embedded certificates manually. Credential or deployment rotation requires a complete replacement release.
+5. Restart only if still needed. Follow the session error/action matrix for sign-in or pending revocation. Do not import certificates, replace embedded certificates manually, disable HTTPS verification or change the fixed gateway; credential or deployment rotation requires a compatible complete replacement release.
 
 The router process state and upstream health are independent. Stopping a healthy local process is not required merely because a transient upstream check is degraded.
 

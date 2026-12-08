@@ -669,6 +669,7 @@ main[data-section="images"] {
 
 .identity-panel__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -732,6 +733,26 @@ main[data-section="images"] {
 
 .identity-panel__actions {
   justify-content: flex-end;
+}
+
+.identity-maintenance .identity-panel {
+  width: 100%;
+  margin-bottom: 20px;
+  box-shadow: none;
+}
+
+.identity-inline {
+  display: block;
+}
+
+.identity-panel--inline {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
 }
 
 .panel-grid {

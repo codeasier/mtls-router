@@ -979,11 +979,17 @@ export interface WorkbenchOperationDone {
 export interface IdentitySummary {
   generation: number;
   phase: string;
-  user_id: string | null;
-  device_id: string | null;
-  expires_at: number | null;
-  revocation_pending: boolean;
-  error_code: string | null;
+  account: {
+    user_id: string;
+    username: string;
+    organization_id: string;
+  } | null;
+  access_expires_at: number | null;
+  refresh_expires_at: number | null;
+  verification_uri: string | null;
+  short_code: string | null;
+  remote_revocation_pending: boolean;
+  last_error: string | null;
 }
 
 export interface IdentityAuthorization {

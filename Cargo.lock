@@ -579,14 +579,12 @@ name = "codeasier-router"
 version = "0.1.0"
 dependencies = [
  "libc",
- "pem",
- "rcgen",
+ "router-auth",
  "router-contract",
  "router-core",
  "router-identity",
  "serde_json",
  "tokio",
- "x509-parser",
 ]
 
 [[package]]
@@ -2305,10 +2303,10 @@ dependencies = [
  "hyper-util",
  "libc",
  "minisign-verify",
- "pem",
  "rcgen",
  "regex",
  "rfd",
+ "router-auth",
  "router-contract",
  "router-core",
  "router-identity",
@@ -2331,7 +2329,6 @@ dependencies = [
  "unicode-segmentation",
  "uuid",
  "windows-sys 0.61.2",
- "x509-parser",
  "zeroize",
  "zip 0.6.6",
 ]
@@ -3271,6 +3268,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "router-auth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "reqwest",
+ "ring",
+ "router-identity",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "router-contract"
 version = "0.1.0"
 dependencies = [
@@ -3295,10 +3309,12 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rcgen",
+ "router-auth",
  "router-contract",
  "router-identity",
  "rustls",
  "rustls-pki-types",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "tokio",

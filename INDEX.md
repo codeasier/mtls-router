@@ -1,23 +1,24 @@
 # mtls-router
 
-面向 AI 编程 Agent 的本地反向代理。本地 HTTP 经个人设备 mTLS 与原 API key 访问固定 `relay.codeasier.top`，统一客户端包仅含公有信任。Tauri 桌面与无 GUI Linux Rust CLI 共用合同/身份/流式核心；私钥在设备运行时生成，一键 GitCode 领证走独立 `enroll.codeasier.top`，不进入模型路径。
+面向 AI 编程 Agent 的本地反向代理。本分支 Tauri 桌面与无 GUI Linux Rust CLI 已以 GitCode 组织原生会话 + 原 API key 经平台公信 HTTPS 访问固定 `gateway.codeasier.top`；既有发布仍以个人 mTLS 访问 `relay.codeasier.top`、经 `enroll.codeasier.top` 领证。共享合同/会话/身份/流式核心；构建发布和生产迁移仍在进行。
 
 1. **mtls-router**（Go，冻结）— 单二进制反向代理，支持 SSE 流式、健康探测、后台模式
 2. **mtls-router-manager**（Go，冻结）— 基于 stdin/stdout JSON 协议的控制面，负责路由生命周期与 Agent 配置
 3. **Tauri 桌面应用** — 进程内 manager 与共享 Rust router；无 Go sidecar
-4. **codeasier-router**（Rust CLI）— Linux amd64/arm64，无 GUI/密钥环；个人身份与代理核心同桌面
-5. **codeasier-router-enroll**（服务端 Go）— 单主领证/续期/CRL 控制面，不是客户端 sidecar
+4. **codeasier-router**（Rust CLI）— Linux amd64/arm64，无 GUI/密钥环；原生会话与代理核心同桌面
+5. **codeasier-router-enroll**（服务端 Go，旧代）— 单主领证/续期/CRL 控制面，不是客户端 sidecar
+6. **codeasier-router-auth**（服务端 Go，新代）— 单主会话准入、独立 checkpoint 与私有 Unix 验证端点，不接收模型正文/key
 
 > 工作流偏好（本地开发 / 测试 / 提交 / 发布 / 文档规范）见 [AGENTS.md](AGENTS.md)。本 INDEX.md 仅描述项目理解与架构。
 
 ## 数据流
 
 ```
-Tauri UI (React) ──invoke──▶ Rust commands ──protocol v4 JSON 行（进程内 ManagerClient）──▶ manager_core ──supervisor 线程──▶ router_core ──mTLS──▶ upstream
-                 ──invoke/event──▶ image_workbench（独立 loopback HTTP/1.1）──▶ 同一 router_core ──mTLS──▶ 上游聊天/生图
+Tauri UI (React) ──invoke──▶ Rust commands ──protocol v4 JSON 行（进程内 ManagerClient）──▶ manager_core ──supervisor 线程──▶ router_core ──会话 HTTPS──▶ gateway
+                 ──invoke/event──▶ image_workbench（独立 loopback HTTP/1.1）──▶ 同一 router_core ──会话 HTTPS──▶ 上游聊天/生图
 ```
 
-桌面**路由生命周期控制面**只通过 `ManagerClient`/进程内 manager v4 管理独立 supervisor 线程。证书命令是窄原生控制面，调用 `router-identity`，不接受 WebView 提供 key/CSR/origin。工作台是本地数据面：Rust 在同一不可重拨连接上验证认证代际、OS 进程与 health 后发模型调用；WebView 不持 key。正常无 Go 子进程。历史同安装旧代只有完整身份证明后才能显式迁移，外部/未知进程不自动终止。
+桌面**路由生命周期控制面**只通过 `ManagerClient`/进程内 manager v4 管理独立 supervisor 线程。保留 `identity_*` 窄 IPC 名称但当前调用 `router-auth` 会话，不接受 WebView 提供 token/verifier/CSR/origin。原生维护独立于 WebView，登录 generation、刷新与退出待办只在私有 `auth/`。工作台是本地数据面：Rust 在同一不可重拨连接上验证认证代际、OS 进程与 health 后发模型调用；WebView 不持 key。正常无 Go 子进程。历史同安装旧代只有完整身份证明后才能显式迁移，外部/未知进程不自动终止。
 
 ## 历史 Go CLI 冻结
 
@@ -97,7 +98,7 @@ key 绝不出现于环境变量、CLI 参数、model config、日志或 journal 
 **后端**（Rust，Tauri 2）：
 
 - `src/lib.rs` — 应用入口：插件注册（无 shell 插件）、setup（`installation.json` → `runtime` → 进程内 `InProcessFactory`）、invoke handler 注册；`--verify-manager-handshake` 在临时目录构造内嵌 manager 校验身份，并由 CLI 打印 version、deployment ID、protocol、manager target 与 rustc target triple
-- `src/runtime.rs` — 公有信任、私有 identity snapshot、`SupervisorConfig`、安装 generation 3 与 manager session、preset/simplify 装配；不含共享 client key
+- `src/runtime.rs` — 固定 gateway、平台服务端验证与私有 auth 客户端/会话 `SupervisorConfig`，安装 generation 3 与 manager session、preset/simplify 装配；不读取旧 identity/客户端证书
 - `src/commands.rs` — Tauri 命令处理器，代理到 manager client；`AppState`、`ModelFlow`，以及不接收凭据/model flow 的 cleanup preview/write command
 - `src/manager.rs` — `ManagerClient` 与 `TransportFactory` trait：单请求在飞、watchdog、一次性恢复；生产 transport 为 `manager_core::InProcessFactory`；cleanup write 禁止不确定投递后的自动 replay
 - `src/manager_core/` — 内嵌 protocol v4 控制面：lifecycle、occupant、Agent、trusted-router、`discovery`（Go discovery 移植）、`embedded`（生产 `Backend`：状态调和 + 端口分类 + 会话日志 + `desktop-state.json` 自有记录）、`legacy`（一次性完整身份校验迁移与每代际终止闩）、`session`（生产装配）
@@ -144,21 +145,24 @@ Rust 侧绝不向 webview 暴露 shell/fs/http 权限（由 `lib.rs` 中的测�
 | `internal/routermeta` | [INDEX.md](internal/routermeta/INDEX.md) | `/version` 与 `/health` handler                                                                                                      |
 | `internal/certs`      | [INDEX.md](internal/certs/INDEX.md)      | PEM 解析为 client cert + CA pool                                                                                                     |
 | `internal/routerenroll` | [INDEX.md](internal/routerenroll/INDEX.md) | 个人设备自动领证合同、CSR/SPKI 绑定及独立证书控制面 |
+| `internal/routerauth` | [INDEX.md](internal/routerauth/INDEX.md) | 开发中的应用层会话准入服务、新 gateway origin、独立存储与无证书登录；生产客户端尚未切换 |
 | `internal/version`    | [INDEX.md](internal/version/INDEX.md)    | 链接期构建元数据变量                                                                                                                 |
 | `internal/log`        | [INDEX.md](internal/log/INDEX.md)        | 访问日志响应记录器                                                                                                                   |
 | `internal/tlspolicy`  | [INDEX.md](internal/tlspolicy/INDEX.md)  | TLS 最低版本解析                                                                                                                     |
 | `internal/manager`    | [INDEX.md](internal/manager/INDEX.md)    | 控制面：19 个协议方法、生命周期、发现、Agent 配置与清理、API key 用量。其 15 个子包各有专属 INDEX，导航见 [子包表](internal/manager/INDEX.md#子包) |
 | `desktop`             | [INDEX.md](desktop/INDEX.md)             | Tauri 2 应用：React 前端 + Rust 后端，内嵌 router 与 manager                                                                          |
 | `crates` | [INDEX.md](crates/INDEX.md) | 无 GUI Rust 合同/身份/代理共享核心；根 workspace、锁文件与 target |
-| `cli/codeasier-router` | [INDEX.md](cli/codeasier-router/INDEX.md) | 新 Linux 前台客户端、个人领证、无秘密状态与生命周期 |
+| `cli/codeasier-router` | [INDEX.md](cli/codeasier-router/INDEX.md) | 新 Linux 前台客户端、原生会话登录、无秘密状态与生命周期 |
 
 ## 发布与公有构建
 
-根 `Cargo.toml` / `Cargo.lock` / `target/` 统一共享 crates、CLI、桌面。`scripts/public-trust.rs` 只读取 `trust/client-auth-ca.pem` / `trust/upstream-ca.pem` 或对应公有 vars；规范解析 CA 并去除非证书文本，release 拒绝缺失/过期/占位值。设备 key/CSR/证明在私有 `identity/`，与 API key 和 Agent 文件分开。
+根 `Cargo.toml` / `Cargo.lock` / `target/` 统一共享 crates、CLI、桌面。`scripts/client-build.rs` 共用协议 4、固定 gateway、release 版本/deployment 检查；两端构建不读旧 `trust/`、CA 变量、客户端/签发者材料或用户身份，不生成占位 CA。HTTPS 使用正常平台信任；运行时会话/证明在私有 `auth/`，旧 `identity/` 不读、不转换、不自动删除，与 API key 和 Agent 文件分开。
+
+`tests/setup_client_build_test.sh` 实际执行两端构建策略，覆盖无证书、无效旧输入、release 身份/origin 拒绝；`scripts/verify-client-artifact.py` 在解包桌面与 CLI 唯一 executable 上拒绝旧信任/私有状态文件、私钥 PEM 和序列化 token/证明。合成产物/本地检查不代替原生多平台、签名及 Actions 包验收。
 
 桌面沿用五平台包、独立平台签名状态、stable Tauri `.sig` 与五平台 `latest.json`，不再发布 Windows arm64。另有两个精确 `CodeasierRouter-cli-linux-{amd64,arm64}.tar.gz` 及 `.tar.gz.sigstore.json`；CLI 通过固定 repo/workflow/source ref/SHA 验证 GitHub OIDC provenance，不进入 updater feed。正常/恢复组装核验五桌面加两 CLI 的 v4 metadata；producer sidecar `.sha256` 仅作预检，公开校验使用 `SHA256SUMS`，旧 Go/setup/未知资产拒绝。
 
-用户安装/连接见 [Linux CLI](docs/zh-CN/LINUX-CLI.md)；签发单主/日志/CRL 见[运维](docs/zh-CN/ENROLLMENT-OPERATIONS.md)；双节点 SAN/CRL/DNS、桥接与 WG 回程顺序见[迁移 runbook](docs/zh-CN/MTLS-MIGRATION.md)。模板/隔离验证不代表生产或原生验收已完成。
+用户登录/升级/错误与回滚见[应用层认证](docs/zh-CN/APPLICATION-AUTH.md)、[桌面](docs/zh-CN/DESKTOP.md)、[Linux CLI](docs/zh-CN/LINUX-CLI.md)及[故障排查](docs/zh-CN/TROUBLESHOOTING.md)。新运维合同位于独立 `codeasier-router-deploy-ops/monitoring` 仓的 `services/codeasier-router-auth/README.md` / `docs/operations/application-auth-runbook.md`，包含双域备份、fencing、监控、回滚与退役清单；模板/清单不代表演练或上线。旧签发单主/日志/CRL 见[领证运维](docs/zh-CN/ENROLLMENT-OPERATIONS.md)，旧双节点 SAN/CRL/DNS/WG 见[历史迁移](docs/zh-CN/MTLS-MIGRATION.md)，不能直接照搬为本次网络操作。
 
 ## 辅助参考
 

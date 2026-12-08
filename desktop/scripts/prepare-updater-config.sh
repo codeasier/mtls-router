@@ -10,10 +10,14 @@ if [[ "$enabled" == true ]]; then
   : "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:?TAURI_SIGNING_PRIVATE_KEY_PASSWORD is required for stable releases}"
   : "${UPDATER_ENDPOINT:?UPDATER_ENDPOINT is required for stable releases}"
   : "${TAURI_UPDATER_PUBKEY_SHA256:?TAURI_UPDATER_PUBKEY_SHA256 is required for stable releases}"
-  [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-    printf 'online updates require a stable vX.Y.Z tag\n' >&2
-    exit 1
-  }
+  if [[ ! "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    # Validation-only dispatches may request updater-signed artifacts; the
+    # publish job still requires a stable tag ref.
+    [[ "${VALIDATION_ONLINE_UPDATE:-false}" == true ]] || {
+      printf 'online updates require a stable vX.Y.Z tag\n' >&2
+      exit 1
+    }
+  fi
   [[ "$UPDATER_ENDPOINT" == https://* ]] || { printf 'UPDATER_ENDPOINT must use HTTPS\n' >&2; exit 1; }
 fi
 

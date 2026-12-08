@@ -1,4 +1,4 @@
 [workspace]
-members = ["crates/router-contract", "crates/router-identity", "crates/router-core", "cli/codeasier-router", "desktop/src-tauri"]
-default-members = ["crates/router-contract", "crates/router-identity", "crates/router-core"]
+members = ["crates/router-contract", "crates/router-identity", "crates/router-auth", "crates/router-core", "cli/codeasier-router", "desktop/src-tauri"]
+default-members = ["crates/router-contract", "crates/router-identity", "crates/router-auth", "crates/router-core"]
 resolver = "2"

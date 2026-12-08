@@ -1,5 +1,9 @@
+# User unit only: install in ~/.config/systemd/user/, never run as another user.
+# Login/logout must use the same explicit data directory as ExecStart.
+# No credentials in Environment/ExecStart; keep this process in the foreground.
+# Replacement/rollback: docs/LINUX-CLI.md (not part of the executable archive).
 [Unit]
-Description=CodeasierRouter personal mTLS user router
+Description=CodeasierRouter session-authenticated user router
 After=network-online.target
 Wants=network-online.target
 

@@ -1,9 +1,4 @@
-//! Assembles the embedded desktop runtime from compile-time identity and the
-//! router credentials embedded by `build.rs`.
-//!
-//! This is the only place that reads the embedded client certificate, key,
-//! CA, and upstream URL; they go straight into the router-core supervisor and
-//! never into protocol params, logs, or state files.
+//! Assembles the desktop runtime with native sessions and platform HTTPS trust.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -21,14 +16,7 @@ use crate::router_core::{
     TlsMaterials, DEFAULT_TIMEOUT,
 };
 
-const CLIENT_AUTH_CA_PEM: &str = include_str!(concat!(
-    env!("MTLS_ROUTER_TRUST_DIR"),
-    "/client-auth-ca.pem"
-));
-const UPSTREAM_CA_PEM: &str =
-    include_str!(concat!(env!("MTLS_ROUTER_TRUST_DIR"), "/upstream-ca.pem"));
-
-pub const UPSTREAM_URL: &str = env!("MTLS_UPSTREAM_URL");
+pub const UPSTREAM_URL: &str = router_auth::ORIGIN;
 
 /// Router start must outlive the upstream probe (Go `-timeout 10s`) plus
 /// listener binding; stop must outlive graceful shutdown.
@@ -45,19 +33,14 @@ pub fn build_info() -> BuildInfo {
         option_env!("MTLS_ROUTER_BUILD_DATE").unwrap_or("unknown"),
         env!("MTLS_DEPLOYMENT_ID"),
     )
-    .with_personal_auth()
+    .with_session_auth()
 }
 
-pub fn identity_store(data_dir: &Path) -> Result<router_identity::IdentityStore> {
-    let trust = router_identity::IdentityTrust::new(CLIENT_AUTH_CA_PEM.into())
-        .map_err(|e| CommandError::new(e.code(), "public certificate trust is unavailable"))?;
-    router_identity::IdentityStore::for_runtime(data_dir, trust)
-        .map_err(|e| CommandError::new(e.code(), "private certificate storage is unavailable"))
-}
-
-pub fn identity_client(data_dir: &Path) -> Result<router_identity::NativeClient> {
-    router_identity::NativeClient::new(identity_store(data_dir)?, UPSTREAM_CA_PEM.into())
-        .map_err(|e| CommandError::new(e.code(), "certificate service is unavailable"))
+pub fn auth_client(data_dir: &Path) -> Result<router_auth::NativeClient> {
+    let store = router_auth::AuthStore::for_runtime(data_dir)
+        .map_err(|e| CommandError::new(e.code(), "private session storage is unavailable"))?;
+    router_auth::NativeClient::new(store)
+        .map_err(|e| CommandError::new(e.code(), "authentication service is unavailable"))
 }
 
 /// Same listen/TLS/probe configuration the desktop passed to the Go router:
@@ -80,7 +63,7 @@ pub fn supervisor_config_with_listen(
         },
         env: RouterEnv::default(),
         flags: RouterFlags::default(),
-        materials: TlsMaterials::from_identity(identity_store(data_dir)?, UPSTREAM_CA_PEM),
+        materials: TlsMaterials::from_session(auth_client(data_dir)?),
         identity: build_info(),
         limits: SupervisorLimits {
             command_timeout: COMMAND_TIMEOUT,
@@ -145,20 +128,20 @@ pub fn production_runtime(
 mod tests {
     use super::*;
     use crate::manager_core::DEFAULT_LISTEN;
-    use crate::router_core::{parse_pem_certificates, DEFAULT_REQUEST_TIMEOUT};
+    use crate::router_core::DEFAULT_REQUEST_TIMEOUT;
 
     #[test]
-    fn embedded_credentials_parse_and_never_reach_protocol_surfaces() {
-        assert!(!parse_pem_certificates(CLIENT_AUTH_CA_PEM.as_bytes())
-            .unwrap()
-            .is_empty());
-        assert!(!parse_pem_certificates(UPSTREAM_CA_PEM.as_bytes())
-            .unwrap()
-            .is_empty());
+    fn native_session_runtime_needs_no_certificate_identity_and_leaks_no_credentials() {
         let directory =
             std::env::temp_dir().join(format!("router-public-trust-{}", uuid::Uuid::new_v4()));
         let config = supervisor_config_with_listen(DEFAULT_LISTEN, &directory).unwrap();
-        assert!(config.materials.is_personal());
+        assert!(!config.materials.is_personal());
+        assert_eq!(config.defaults.upstream_url, router_auth::ORIGIN);
+        assert_eq!(
+            build_info().upstream_auth(),
+            Some(router_contract::upstream_auth::UpstreamAuth::GitcodeOauth)
+        );
+        assert!(!directory.join("identity").exists());
         let _ = std::fs::remove_dir_all(directory);
         assert_eq!(config.defaults.listen_addr, "127.0.0.1:19099");
         assert_eq!(config.defaults.tls_min, "tls1.2");
@@ -245,5 +228,44 @@ mod tests {
             Ok(_) => panic!("corrupt listen override must fail closed"),
             Err(error) => assert_eq!(error.code, "LISTEN_OVERRIDE_INVALID"),
         }
+    }
+
+    #[tokio::test]
+    async fn corrupt_auth_state_keeps_management_listener_but_never_resets_credentials() {
+        use crate::manager_core::Backend;
+        use crate::protocol::RouterOwner;
+        let dir = std::env::temp_dir().join(format!("mtls-runtime-auth-{}", uuid::Uuid::new_v4()));
+        let auth = auth_client(&dir).unwrap();
+        let original = b"{unknown-auth-schema";
+        router_identity::private_files::atomic_write(&dir.join("auth/state.json"), original)
+            .unwrap();
+        assert_eq!(
+            auth.summary().await.unwrap_err(),
+            router_auth::AuthError::InvalidState
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        crate::listen_override::store_override(&dir, &address.to_string()).unwrap();
+        let ownership = InstallationOwnership {
+            installation_id: "11111111-1111-4111-8111-111111111111".into(),
+            ..InstallationOwnership::current()
+        };
+        let runtime = production_runtime("corrupt-auth".into(), &ownership, &dir).unwrap();
+        runtime.backend.start(RouterOwner::Desktop).await.unwrap();
+        let status = runtime.backend.discover_status().await;
+        assert_eq!(
+            status.classification,
+            crate::manager_core::Classification::DesktopOwned
+        );
+        let health = runtime.backend.discover_health().await;
+        assert_eq!(health.health.unwrap().status, "degraded");
+        assert_eq!(
+            std::fs::read(dir.join("auth/state.json")).unwrap(),
+            original
+        );
+        assert!(!dir.join("identity").exists());
+        runtime.backend.stop().await.unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

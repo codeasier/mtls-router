@@ -2,6 +2,8 @@
 
 [English](../MTLS-MIGRATION.md) · [领证/CRL 运维](ENROLLMENT-OPERATIONS.md) · [Linux CLI](LINUX-CLI.md)
 
+> **历史个人 mTLS 计划。** 本文是迁移源通道，不是新会话 gateway 的 runbook，也不代表当前网络绑定。本分支使用[应用层认证](APPLICATION-AUTH.md)与独立运维仓 application-auth runbook；重新核实运行态并分别取得部署/退役确认，不能重放下文旧 DNS/WireGuard/端口命令。
+
 本文是分阶段运维计划。仓库模板与隔离测试不代表生产 DNS、CA、OAuth、WireGuard 已变更。关联运维变更须记录实际节点，并遵守当前 `monitoring/docs/operations/jump2-center-migration.md` 的顺序：**业务入口先迁、站点/WG 后迁、jump 最后降级**。
 
 ## 必备运维记录

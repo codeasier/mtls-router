@@ -185,7 +185,7 @@ pub async fn prepare_startup(
     }
     let transport = MtlsTransport::new(materials, config.tls_min())?;
     let prober = Prober::new(&config, &transport)?;
-    if !materials.is_personal() {
+    if !materials.allows_missing_identity() {
         prober.probe().await?;
     }
     Ok(PreparedRouter { config, transport })

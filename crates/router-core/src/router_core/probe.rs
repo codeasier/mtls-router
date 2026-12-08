@@ -23,6 +23,9 @@ impl Prober {
     pub fn new(config: &RouterConfig, transport: &MtlsTransport) -> Result<Self, StartupError> {
         let url = validate_upstream_url(config.upstream_url())
             .map_err(|_| StartupError::new(StartupReason::ProbeSetupFailed))?;
+        if transport.session_client().is_some() && !transport.session_origin_allowed(&url) {
+            return Err(StartupError::new(StartupReason::ConfigInvalid));
+        }
         Ok(Self {
             url,
             timeout: config.probe_timeout(),
@@ -43,10 +46,30 @@ impl Prober {
 }
 
 async fn probe_once(transport: &MtlsTransport, url: &Uri) -> Result<(), StartupError> {
+    let grant = if let Some(client) = transport.session_client() {
+        Some(
+            client
+                .current_grant()
+                .await
+                .map_err(|_| StartupError::new(StartupReason::UpstreamProbeFailed))?,
+        )
+    } else {
+        None
+    };
     let (mut sender, connection_task, generation) = open_mtls_http1(transport, url)
         .await
         .map_err(ConnectError::into_startup)?;
-    let request = probe_request(url)?;
+    let mut request = probe_request(url)?;
+    if let Some(grant) = &grant {
+        *request.uri_mut() = "/auth/session"
+            .parse()
+            .map_err(|_| StartupError::new(StartupReason::ProbeSetupFailed))?;
+        request.headers_mut().insert(
+            http::header::AUTHORIZATION,
+            http::HeaderValue::from_str(&format!("Bearer {}", grant.token()))
+                .map_err(|_| StartupError::new(StartupReason::ProbeSetupFailed))?,
+        );
+    }
     let response = match sender.send_request(request).await {
         Ok(response) => response,
         Err(error) => {
@@ -57,6 +80,13 @@ async fn probe_once(transport: &MtlsTransport, url: &Uri) -> Result<(), StartupE
         }
     };
     let status = response.status();
+    if let (Some(client), Some(grant)) = (transport.session_client(), grant.as_ref()) {
+        if let Some(error) = super::proxy::session_error_signal(status, response.headers()) {
+            let _ = client.feedback(grant, error).await;
+        } else if status.as_u16() == 200 {
+            let _ = client.confirmed(grant).await;
+        }
+    }
     let rejected = response
         .headers()
         .get("x-codeasier-certificate-status")
@@ -65,7 +95,7 @@ async fn probe_once(transport: &MtlsTransport, url: &Uri) -> Result<(), StartupE
     drain_body(response).await?;
     drop(sender);
     let _ = connection_task.await;
-    if rejected || status.as_u16() >= 500 {
+    if rejected || status.as_u16() >= 500 || grant.is_some() && status.as_u16() != 200 {
         return Err(StartupError::new(StartupReason::UpstreamProbeFailed));
     }
     Ok(())

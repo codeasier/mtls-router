@@ -24,7 +24,6 @@ case "$target" in
   x86_64-apple-darwin) os=darwin; arch=amd64; package_kind=dmg; extension= ;;
   aarch64-unknown-linux-gnu) os=linux; arch=arm64; package_kind=appimage; extension= ;;
   x86_64-unknown-linux-gnu) os=linux; arch=amd64; package_kind=appimage; extension= ;;
-  aarch64-pc-windows-msvc) os=windows; arch=arm64; package_kind=nsis; extension=.exe ;;
   x86_64-pc-windows-msvc) os=windows; arch=amd64; package_kind=nsis; extension=.exe ;;
   *) printf 'unsupported desktop target: %s\n' "$target" >&2; exit 1 ;;
 esac
@@ -85,6 +84,18 @@ for forbidden in "mtls-router$extension" "mtls-router-manager$extension"; do
     exit 1
   fi
 done
+
+case "$os" in
+  darwin) inspected_root="$app" ;;
+  linux) inspected_root="$work/squashfs-root" ;;
+  windows) inspected_root="$packaged_dir" ;;
+esac
+if ! python3 "$desktop_dir/../scripts/verify-client-artifact.py" "$inspected_root"; then
+  # Diagnostics only: relative paths of rejected entries, never contents.
+  printf 'artifact scan rejected the package; rejected entries (relative paths only):\n' >&2
+  python3 "$desktop_dir/../scripts/verify-client-artifact.py" --report-paths "$inspected_root" >&2 || true
+  exit 1
+fi
 
 if [[ "$os" != windows ]]; then
   [[ -x "$packaged_desktop" ]] || { printf 'packaged executable has invalid permissions\n' >&2; exit 1; }

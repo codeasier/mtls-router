@@ -157,6 +157,7 @@ fn channel_validates_and_fetches_on_exactly_one_connection() {
     let dial_count = dials.clone();
     let authority = listener.authority.clone();
     let models = Channel {
+        expected_auth: Some(router_contract::upstream_auth::UpstreamAuth::PersonalMtls),
         simplify: false,
         dial: Some(Arc::new(move |addr| {
             assert_eq!(addr, authority);
@@ -220,6 +221,7 @@ fn assert_usage_on_exactly_one_connection(body: &'static [u8]) {
     let listener = listener_for(&server.url());
     let dial_count = dials.clone();
     let snapshot = Channel {
+        expected_auth: Some(router_contract::upstream_auth::UpstreamAuth::PersonalMtls),
         simplify: false,
         dial: Some(Arc::new(move |addr| {
             dial_count.fetch_add(1, Ordering::SeqCst);
@@ -263,6 +265,7 @@ fn channel_simplifies_mixed_catalog() {
     let listener = listener_for(&server.url());
     let calls = validations.clone();
     let models = Channel {
+        expected_auth: Some(router_contract::upstream_auth::UpstreamAuth::PersonalMtls),
         simplify: true,
         dial: None,
         validate_process: Some(Arc::new(move |identity, path| {
@@ -379,6 +382,7 @@ fn v4_shared_or_unknown_auth_generation_never_receives_a_business_key() {
         None,
         Some(("shared_mtls", "1")),
         Some(("per_user_mtls", "99")),
+        Some(("gitcode_oauth", "1")),
     ] {
         let observed = Arc::new(AtomicUsize::new(0));
         let keys = observed.clone();
@@ -406,6 +410,88 @@ fn v4_shared_or_unknown_auth_generation_never_receives_a_business_key() {
         );
         assert!(result.is_err());
         assert_eq!(observed.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn session_models_and_usage_require_host_auth_generation_and_os_identity() {
+    use router_contract::upstream_auth::UpstreamAuth;
+    use serde_json::json;
+
+    for expected_auth in [Some(UpstreamAuth::GitcodeOauth), None] {
+        for process_status in [Status::Genuine, Status::Stale, Status::Absent] {
+            for patch in [
+                json!({}),
+                json!({"upstream_auth": "per_user_mtls"}),
+                json!({"upstream_auth": "unknown"}),
+                json!({"upstream_auth": null}),
+                json!({"auth_protocol_version": "99"}),
+                json!({"pid": 92}),
+                json!({"deployment_id": "other"}),
+                json!({"management_protocol_version": "3"}),
+            ] {
+                let allow = expected_auth.is_some()
+                    && process_status == Status::Genuine
+                    && patch.as_object().unwrap().is_empty();
+                let keys = Arc::new(AtomicUsize::new(0));
+                let observed = keys.clone();
+                let mut version = json!({
+                    "pid":91, "deployment_id":"prod-a", "management_protocol_version":"4",
+                    "upstream_auth":"gitcode_oauth", "auth_protocol_version":"1",
+                });
+                for (key, value) in patch.as_object().unwrap() {
+                    version[key] = value.clone();
+                }
+                let connections = Mutex::new(std::collections::HashSet::new());
+                let server = TestServer::start(move |request: &TestRequest| {
+                    if !request.authorization.is_empty() {
+                        assert!(connections.lock().unwrap().contains(&request.connection_id));
+                        observed.fetch_add(1, Ordering::SeqCst);
+                    }
+                    match request.path.as_str() {
+                        "/version" => {
+                            assert!(request.authorization.is_empty());
+                            connections.lock().unwrap().insert(request.connection_id);
+                            TestResponse::json(200, serde_json::to_vec(&version).unwrap())
+                        }
+                        "/v1/models" => TestResponse::json(200, br#"{"data":[{"id":"model-a"}]}"#.to_vec()),
+                        "/v1/usage" => TestResponse::json(200, br#"{"period":"7d","summary":{"requests":4,"prompt_tokens":8,"completion_tokens":2,"cost":0.5},"by_model":[]}"#.to_vec()),
+                        _ => TestResponse::json(404, Vec::new()),
+                    }
+                });
+                let listener = listener_for(&server.url());
+                let channel = Channel {
+                    expected_auth,
+                    validate_process: Some(Arc::new(move |_, _| Ok(process_status))),
+                    ..Channel::default()
+                };
+                let trusted = trusted_fixture(&listener);
+                let models = channel.fetch(
+                    &listener,
+                    &trusted,
+                    CHANNEL_KEY,
+                    Instant::now() + Duration::from_secs(2),
+                );
+                let usage = channel.fetch_usage(
+                    &listener,
+                    &trusted,
+                    Period::SevenDays,
+                    CHANNEL_KEY,
+                    Instant::now() + Duration::from_secs(2),
+                );
+                assert_eq!(
+                    models.is_ok(),
+                    allow,
+                    "{expected_auth:?} {process_status:?} {patch}"
+                );
+                assert_eq!(
+                    usage.is_ok(),
+                    allow,
+                    "{expected_auth:?} {process_status:?} {patch}"
+                );
+                assert_eq!(keys.load(Ordering::SeqCst), if allow { 2 } else { 0 });
+            }
+        }
     }
 }
 
@@ -465,6 +551,7 @@ fn coordinator_absent_starts_once_under_requested_owner() {
         }),
         lifecycle: starter.clone(),
         channel: Channel {
+            expected_auth: Some(router_contract::upstream_auth::UpstreamAuth::PersonalMtls),
             dial: Some(Arc::new(|_: &str| {
                 Err(io::Error::other("stop after trust test"))
             })),
@@ -514,6 +601,7 @@ fn coordinator_fetch_usage_gives_start_its_own_budget() {
         }),
         lifecycle: starter.clone(),
         channel: Channel {
+            expected_auth: Some(router_contract::upstream_auth::UpstreamAuth::PersonalMtls),
             dial: Some(Arc::new(|_: &str| Err(io::Error::other("stop")))),
             validate_process: Some(Arc::new(genuine_process)),
             simplify: false,

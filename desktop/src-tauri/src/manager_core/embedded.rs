@@ -78,6 +78,7 @@ pub struct EmbeddedBackend {
     discovery: DiscoveryConfig,
     host: Arc<dyn DiscoveryHost>,
     identity: VersionInfo,
+    expected_auth: Option<router_contract::upstream_auth::UpstreamAuth>,
     recent: Mutex<String>,
     log_target: AccessLogTarget,
 }
@@ -100,12 +101,14 @@ impl EmbeddedBackend {
                 .management_protocol_version()
                 .to_owned(),
         };
+        let expected_auth = supervisor.identity.upstream_auth();
         let discovery = DiscoveryConfig::new(
             config.listener.router_base_url.clone(),
             config.listener.authority.clone(),
             config.desktop_state_path.clone(),
             config.cli_state_path.clone(),
             config.current.clone(),
+            expected_auth,
         );
         let log_target = AccessLogTarget::default();
         if supervisor.logger.is_none() {
@@ -117,6 +120,7 @@ impl EmbeddedBackend {
             discovery,
             host,
             identity,
+            expected_auth,
             recent: Mutex::new(String::new()),
             log_target,
         }
@@ -124,6 +128,10 @@ impl EmbeddedBackend {
 
     pub fn config(&self) -> &EmbeddedConfig {
         &self.config
+    }
+
+    pub fn upstream_auth(&self) -> Option<router_contract::upstream_auth::UpstreamAuth> {
+        self.expected_auth
     }
 
     pub fn supervisor(&self) -> &RouterSupervisor {
@@ -874,6 +882,17 @@ mod tests {
 
     impl Fixture {
         fn backend(&self, host: Arc<dyn DiscoveryHost>) -> EmbeddedBackend {
+            self.backend_with_auth(
+                host,
+                router_contract::upstream_auth::UpstreamAuth::PersonalMtls,
+            )
+        }
+
+        fn backend_with_auth(
+            &self,
+            host: Arc<dyn DiscoveryHost>,
+            mode: router_contract::upstream_auth::UpstreamAuth,
+        ) -> EmbeddedBackend {
             let mut defaults = RouterDefaults::default();
             defaults.listen_addr = self.listen_addr.clone();
             defaults.timeout = Duration::from_secs(1);
@@ -894,7 +913,16 @@ mod tests {
                     env: RouterEnv::default(),
                     flags: RouterFlags::default(),
                     materials,
-                    identity: BuildInfo::new("v9.9.9", "commit", "date", "deploy-test"),
+                    identity: match mode {
+                        router_contract::upstream_auth::UpstreamAuth::PersonalMtls => {
+                            BuildInfo::new("v9.9.9", "commit", "date", "deploy-test")
+                                .with_personal_auth()
+                        }
+                        router_contract::upstream_auth::UpstreamAuth::GitcodeOauth => {
+                            BuildInfo::new("v9.9.9", "commit", "date", "deploy-test")
+                                .with_session_auth()
+                        }
+                    },
                     limits: SupervisorLimits {
                         command_timeout: Duration::from_secs(5),
                         ..SupervisorLimits::default()
@@ -1098,6 +1126,53 @@ mod tests {
         let error = backend.start(RouterOwner::Desktop).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::RouterDegraded);
         assert!(!error.should_latch());
+    }
+
+    #[tokio::test]
+    async fn session_host_refuses_old_or_unknown_router_without_signaling_or_rebinding() {
+        use router_contract::upstream_auth::UpstreamAuth;
+        let fixture = fixture(false).await;
+        for kind in ["per_user_mtls", "unknown", "gitcode_oauth"] {
+            let host = Arc::new(FakeHost::new());
+            host.state(
+                &fixture.config.cli_state_path,
+                RouterState {
+                    pid: 515,
+                    owner: "cli".into(),
+                    listen_addr: fixture.config.listener.router_base_url.clone(),
+                    binary_path: "/router".into(),
+                    process_started_at: "cli-start".into(),
+                    process_executable: "/router".into(),
+                    router_version: "v1".into(),
+                    deployment_id: "deploy-test".into(),
+                    management_protocol_version: "4".into(),
+                    ..RouterState::default()
+                },
+            );
+            host.status(515, Status::Genuine);
+            host.serve(515, "deploy-test", "4");
+            host.version.lock().unwrap().as_mut().unwrap()["upstream_auth"] = json!(kind);
+            let backend = fixture.backend_with_auth(host.clone(), UpstreamAuth::GitcodeOauth);
+            assert_eq!(backend.upstream_auth(), Some(UpstreamAuth::GitcodeOauth));
+            let result = backend.start(RouterOwner::Desktop).await;
+            if kind == "gitcode_oauth" {
+                assert_eq!(result.unwrap().owner, RouterOwner::Cli);
+                assert_eq!(
+                    backend.trusted_discovery().classification,
+                    Classification::ExternalCompatible
+                );
+            } else {
+                assert_eq!(result.unwrap_err().code, ErrorCode::PortOccupied);
+                assert!(!backend.trusted_discovery().classification.is_trusted());
+            }
+            assert!(!backend.supervisor().status().bound);
+            assert!(host.signals().is_empty());
+            assert_eq!(
+                host.read_state(&fixture.config.cli_state_path).unwrap().pid,
+                515
+            );
+            drop(backend);
+        }
     }
 
     #[tokio::test]

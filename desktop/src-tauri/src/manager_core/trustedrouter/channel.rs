@@ -3,6 +3,7 @@ use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use router_contract::upstream_auth::UpstreamAuth;
 use serde::Deserialize;
 
 use crate::manager_core::apikeyusage::{self, Period, Snapshot};
@@ -24,6 +25,7 @@ type ValidateFn = Arc<dyn Fn(&Identity, &str) -> Result<Status, ProcessError> + 
 
 #[derive(Clone)]
 pub struct Channel {
+    pub expected_auth: Option<UpstreamAuth>,
     pub simplify: bool,
     pub dial: Option<DialFn>,
     pub validate_process: Option<ValidateFn>,
@@ -32,6 +34,7 @@ pub struct Channel {
 impl Default for Channel {
     fn default() -> Self {
         Self {
+            expected_auth: Some(UpstreamAuth::PersonalMtls),
             simplify: false,
             dial: None,
             validate_process: None,
@@ -110,7 +113,10 @@ impl Channel {
         }
         let remote: WireVersion =
             serde_json::from_slice(&response.body).map_err(|_| stale_catalog())?;
-        if remote.upstream_auth != "per_user_mtls" || remote.auth_protocol_version != "1" {
+        if !self
+            .expected_auth
+            .is_some_and(|mode| mode.matches(&remote.upstream_auth, &remote.auth_protocol_version))
+        {
             return Err(stale_catalog());
         }
         if !version_matches(

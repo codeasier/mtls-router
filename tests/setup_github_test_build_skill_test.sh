@@ -30,7 +30,7 @@ set -e
 
 for value in \
   'all|windows-amd64|darwin-amd64|darwin-arm64|linux-amd64|linux-arm64' \
-  "'vars.CLIENT_AUTH_CA_PEM'" \
+  "'https://gateway.codeasier.top'" \
   '-f "inputs[target]=$target"' \
   'gh attestation verify "$archive"'; do
   contains "$SCRIPT" "$value"

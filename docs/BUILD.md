@@ -127,7 +127,7 @@ go build -trimpath \
   -o mtls-router .
 ```
 
-The preceding Go linker example is historical only. Its shared private key, and keys in older shared-credential desktop packages, are extractable and require legacy ingress retirement. Current clients generate personal keys at runtime; use the public-trust inputs below instead of shared linker/PEM inputs.
+The preceding Go linker example is historical only. Its shared private key, and keys in older shared-credential desktop packages, are extractable and require legacy ingress retirement. This development branch builds desktop/CLI session clients without certificate or private-key inputs; use the metadata inputs below. Existing releases and their protected ingress remain the migration source.
 
 ## Desktop checks
 
@@ -138,7 +138,7 @@ npm ci
 npm run verify
 ```
 
-No sidecar preparation or personal secret is needed. A fresh development checkout builds with public placeholder CAs and no active client identity; real enrollment requires the verified public trust inputs.
+No sidecar preparation, certificate or personal secret is needed. A fresh development checkout builds without generating placeholder trust or identity. Runtime HTTPS uses normal platform roots and hostname verification; login uses the fixed gateway. Real OAuth and native-package acceptance are separate from local checks.
 
 The individual pinned commands are:
 
@@ -155,26 +155,26 @@ npm run rust:test
 
 ## Embedded router and manager
 
-The desktop executable contains the mTLS router (`desktop/src-tauri/src/router_core`) and the management control plane (`desktop/src-tauri/src/manager_core`). Tauri `bundle.externalBin` is empty and the shell plugin is not a dependency: the normal path never spawns a Go child process, and `desktop/scripts/verify-package.sh` fails if a package contains `mtls-router` or `mtls-router-manager`.
+The desktop executable contains the session router (`crates/router-core`) and the management control plane (`desktop/src-tauri/src/manager_core`). Tauri `bundle.externalBin` is empty and the shell plugin is not a dependency: the normal path never spawns a Go child process, and `desktop/scripts/verify-package.sh` fails if a package contains `mtls-router` or `mtls-router-manager`.
 
 `desktop/src-tauri/build.rs` supplies everything the Go linker used to inject:
 
 | Input | Source | Compiled as |
 |---|---|---|
-| Public client-auth root and model-server trust | `trust/client-auth-ca.pem` / `trust/upstream-ca.pem`, or `CLIENT_AUTH_CA_PEM` / `UPSTREAM_CA_PEM`; one source per input, both inputs required together | canonical public certificates under `$OUT_DIR/router-trust/`; never a client key |
-| Model origin | fixed `https://relay.codeasier.top`; a supplied `UPSTREAM_URL` must match | `MTLS_UPSTREAM_URL` |
+| Model/control origin | fixed `https://gateway.codeasier.top`; a supplied `UPSTREAM_URL` must match | `MTLS_UPSTREAM_URL`; runtime assembly also fixes `router_auth::ORIGIN` |
 | Version, deployment ID, protocol | `VERSION` (default: crate version), `DEPLOYMENT_ID` (default `dev`), `MANAGEMENT_PROTOCOL_VERSION` (must be `4`) | `MTLS_MANAGER_VERSION`, `MTLS_DEPLOYMENT_ID`, `MTLS_MANAGEMENT_PROTOCOL_VERSION` |
 | Commit and build date | `COMMIT` / `BUILD_DATE`, else `git rev-parse --short HEAD` and the current UTC time | `MTLS_ROUTER_COMMIT`, `MTLS_ROUTER_BUILD_DATE` |
 | Agent model preset, catalog policy | `AGENT_MODEL_PRESET_BASE64`, `SIMPLIFY` | `MTLS_AGENT_MODEL_PRESET_BASE64`, `MTLS_SIMPLIFY` |
 
-`scripts/public-trust.rs` is shared with the CLI build. It parses CA certificates, strips non-certificate text and rejects private-key blocks; releases reject absent, expired or placeholder public trust and default deployment identity. No client cert/key or `secrets/` file is read. Partial public inputs, overlapping sources for one input, an origin override and invalid desktop `SIMPLIFY` fail closed. Runtime `identity/` is private and excluded from support packages.
+`scripts/client-build.rs` is shared with the CLI build. It validates protocol 4, the fixed gateway and non-default release version/deployment. Builds neither read `trust/`, `secrets/`, retired CA variables nor user identity, and generate no placeholder CA or identity. Invalid origin/protocol/release identity and invalid desktop `SIMPLIFY` fail closed. Runtime `auth/` and old `identity/` remain private and excluded from support packages. `tests/setup_client_build_test.sh` exercises both build scripts with absent and poisoned legacy inputs, plus release-identity/origin rejection; its desktop driver stubs Tauri codegen, while workspace checks compile the real build script.
 
-The manager reports its target as an OS/architecture label derived from the Rust target triple. `desktop/scripts/verify-package.sh` still accepts the Windows arm64 triple for local cross-builds; that target is not published.
+`scripts/verify-client-artifact.py` checks extracted desktop contents and the sole CLI executable for retired trust/credential filenames, private-key PEM payloads and serialized native token/proof fields. It reports only fixed errors. This is an additional content check, not a substitute for controlled build inputs, signatures or native acceptance.
+
+The manager reports its target as an OS/architecture label derived from the Rust target triple. Package verification accepts exactly the five published desktop targets; Windows arm64 is not a package target.
 
 | Target | Rust/Tauri target triple | Manager target label |
 |---|---|---|
 | Windows x86_64 | `x86_64-pc-windows-msvc` | `windows/amd64` |
-| Windows arm64 (local cross-build only; not published) | `aarch64-pc-windows-msvc` | `windows/arm64` |
 | macOS Intel | `x86_64-apple-darwin` | `darwin/amd64` |
 | macOS Apple Silicon | `aarch64-apple-darwin` | `darwin/arm64` |
 | Linux x86_64 | `x86_64-unknown-linux-gnu` | `linux/amd64` |
@@ -192,7 +192,7 @@ Choose the shortest loop for the change type. None of these commands bypass the 
 | React UI + local 19099 | `cd desktop && npm run dev:mock:live` | Same mock shell, but the image workbench proxies catalog/chat/generation to a router already listening on `127.0.0.1:19099`. Start that router yourself. Open `http://localhost:1420/` (not `127.0.0.1:1420`; Vite binds localhost only). Vite injects a key from the desktop `credentials.json` or `WORKBENCH_API_KEY`; you can also paste one on the API key page. This path does not use the Tauri trusted channel and is stripped from production builds. |
 | Rust/Tauri | `cd desktop && npm run dev:tauri:reuse` | Runs `tauri dev` with the embedded router and manager, pinning `VITE_MOCK=false` and the development identity. There is nothing to prepare first. |
 | Real Agent path against disposable dirs | `cd desktop && npm run dev:agent` | Explicitly overrides `MTLS_ROUTER_DESKTOP_DATA_DIR`, `CLAUDE_CONFIG_DIR`, `OPENCODE_CONFIG`, and `CODEX_HOME` to a disposable root (or `MTLS_ROUTER_DEV_AGENT_ROOT`), then wraps reuse. Does **not** isolate the fixed router port `127.0.0.1:19099`; avoid a concurrent daily router instance. |
-| Public trust, preset or policy | set the public inputs above, then `npm run tauri -- dev` | Changes to `trust/`, `scripts/public-trust.rs` or the declared environment inputs rerun the build; device identity is runtime-only. |
+| Build identity, preset or policy | set the metadata inputs above, then `npm run tauri -- dev` | Changes to `scripts/client-build.rs` or declared environment inputs rerun the build; sessions stay runtime-only. |
 | Installer / release layout | `make desktop-package-current` | Full package path. |
 
 A full local launch with explicit development identity:
@@ -315,15 +315,13 @@ Retain the following manual evidence from controlled, disposable hosts before re
 
 `.github/workflows/release.yml` has five native desktop producers and two native headless Linux CLI producers. Validation dispatch selects desktop targets and also produces the CLI archives; origins stay fixed and validation does not advance the updater channel. Stable tags wait for all producers, verify desktop updater pairs and CLI provenance, then assemble the complete mirror set and the GitHub-facing subset. GitHub keeps the five desktop installers (macOS DMGs only), the two CLI archives/provenance bundles, status/feed and applicable updater signatures; macOS `.app.tar.gz` updater archives/signatures remain mirror-only. Producer `.sha256` sidecars are preflight inputs only; public checksums use `SHA256SUMS`, with GitHub's manifest listing attached files only. `latest.json` has only five desktop platforms. Old Go/setup/service assets and Windows arm64 desktop packages remain forbidden; historical releases are never overwritten.
 
-Production clients require public repository variables `CLIENT_AUTH_CA_PEM`, `UPSTREAM_CA_PEM` and non-default `DEPLOYMENT_ID`, with `RELEASE_BUILD=1`. No personal/shared client key or issuing key is a build input. Stable desktop updater publication retains `TAURI_SIGNING_PRIVATE_KEY`, its password, `TAURI_UPDATER_PUBKEY` and pinned `TAURI_UPDATER_PUBKEY_SHA256`; platform signing remains independent. Desktop-only `AGENT_MODEL_PRESET_BASE64` and `SIMPLIFY` retain their existing key-free validation and normalization. CLI signing uses `actions/attest-build-provenance`: publication verifies archive checksum/content and the Sigstore bundle against repository, Release workflow, source ref/SHA and hosted runner identity. Recovery uses the verified original tag SHA/ref, not the recovery workflow's current main SHA.
+Production session-client builds require non-default `VERSION`/`DEPLOYMENT_ID` and `RELEASE_BUILD=1`, with protocol 4 and the fixed gateway. Retired `CLIENT_AUTH_CA_PEM`/`UPSTREAM_CA_PEM` variables are not consumed; no client/issuing key, OAuth secret, certificate or placeholder is a client build input. Stable desktop updater publication retains `TAURI_SIGNING_PRIVATE_KEY`, its password, `TAURI_UPDATER_PUBKEY` and pinned `TAURI_UPDATER_PUBKEY_SHA256`; platform signing remains independent. Desktop-only `AGENT_MODEL_PRESET_BASE64` and `SIMPLIFY` retain their existing key-free validation and normalization. CLI signing uses `actions/attest-build-provenance`: publication verifies archive checksum/content and the Sigstore bundle against repository, Release workflow, source ref/SHA and hosted runner identity. Recovery uses the verified original tag SHA/ref, not the recovery workflow's current main SHA. Existing repository variables are not deleted by this code change; old releases/services remain independently managed.
 
 All producers emit schema `1`, protocol `4` metadata. Normal/recovery assembly requires exactly the five desktop and two explicitly enumerated CLI producers, with no duplicates/mixed protocol. Desktop and CLI asset lanes/counts are checked independently; a CLI archive contains only its executable.
 
 Set release inputs with `gh`:
 
 ```bash
-gh variable set CLIENT_AUTH_CA_PEM --repo codeasier/mtls-router < trust/client-auth-ca.pem
-gh variable set UPSTREAM_CA_PEM --repo codeasier/mtls-router < trust/upstream-ca.pem
 gh variable set DEPLOYMENT_ID --repo codeasier/mtls-router --body "production-service"
 gh variable set SIMPLIFY --repo codeasier/mtls-router --body "False"
 ```

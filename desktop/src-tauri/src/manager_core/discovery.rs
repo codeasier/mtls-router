@@ -10,6 +10,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use router_contract::upstream_auth::UpstreamAuth;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -38,6 +39,7 @@ pub struct DiscoveryConfig {
     pub desktop_state_path: PathBuf,
     pub cli_state_path: PathBuf,
     pub current: CurrentLineage,
+    pub expected_auth: Option<UpstreamAuth>,
     pub port_timeout: Duration,
     pub request_timeout: Duration,
     pub health_request_timeout: Duration,
@@ -50,6 +52,7 @@ impl DiscoveryConfig {
         desktop_state_path: PathBuf,
         cli_state_path: PathBuf,
         current: CurrentLineage,
+        expected_auth: Option<UpstreamAuth>,
     ) -> Self {
         Self {
             base_url: base_url.into(),
@@ -57,6 +60,7 @@ impl DiscoveryConfig {
             desktop_state_path,
             cli_state_path,
             current,
+            expected_auth,
             port_timeout: DEFAULT_PORT_TIMEOUT,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             health_request_timeout: DEFAULT_HEALTH_REQUEST_TIMEOUT,
@@ -282,8 +286,13 @@ fn classify(
     // A live listener must always pass endpoint and process correlation; only
     // an unoccupied port lets desktop startup ignore another owner's stale state.
     let raw_version = host.get_json(&config.authority, "/version", config.request_timeout);
-    let personal_auth = raw_version.as_ref().is_some_and(|v| {
-        v["upstream_auth"] == "per_user_mtls" && v["auth_protocol_version"] == "1"
+    let auth_matches = raw_version.as_ref().is_some_and(|v| {
+        config.expected_auth.is_some_and(|mode| {
+            mode.matches(
+                v["upstream_auth"].as_str().unwrap_or(""),
+                v["auth_protocol_version"].as_str().unwrap_or(""),
+            )
+        })
     });
     let Some(version) =
         raw_version.and_then(|value| serde_json::from_value::<RemoteVersion>(value).ok())
@@ -333,7 +342,7 @@ fn classify(
         }
         return found;
     };
-    if !personal_auth {
+    if !auth_matches {
         return found;
     }
     found.state = Some(matched.clone());
@@ -671,6 +680,7 @@ mod tests {
             PathBuf::from("desktop"),
             PathBuf::from("cli"),
             lineage(deployment, protocol),
+            Some(UpstreamAuth::PersonalMtls),
         )
     }
 
@@ -707,6 +717,58 @@ mod tests {
         let value = state::read(path).expect("release golden");
         assert!(value.installation_id.is_empty() && value.package_generation == 0);
         value
+    }
+
+    #[test]
+    fn session_discovery_requires_host_mode_and_correlated_process_state() {
+        for owner in ["desktop", "cli"] {
+            for process_status in [Status::Genuine, Status::Stale, Status::Absent] {
+                for profile in [
+                    Some(("gitcode_oauth", "1")),
+                    Some(("per_user_mtls", "1")),
+                    Some(("gitcode_oauth", "99")),
+                    Some(("unknown", "1")),
+                    None,
+                ] {
+                    let host = FakeHost::new();
+                    host.serve(73, "prod-a", "4", "ok");
+                    let mut version = host.version.lock().unwrap();
+                    let value = version.as_mut().unwrap();
+                    value.as_object_mut().unwrap().remove("upstream_auth");
+                    value
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("auth_protocol_version");
+                    if let Some((kind, version)) = profile {
+                        value["upstream_auth"] = json!(kind);
+                        value["auth_protocol_version"] = json!(version);
+                    }
+                    drop(version);
+                    let mut state = complete_state(owner, 73, "prod-a");
+                    state.management_protocol_version = "4".into();
+                    host.state(owner, state);
+                    host.all_status(process_status);
+                    let mut config = config("prod-a", "4");
+                    config.expected_auth = Some(UpstreamAuth::GitcodeOauth);
+                    let found = discover(&config, &host);
+                    let allow = process_status == Status::Genuine
+                        && profile == Some(("gitcode_oauth", "1"));
+                    assert_eq!(
+                        found.trusted(),
+                        allow,
+                        "{owner} {process_status:?} {profile:?}"
+                    );
+                    config.expected_auth = None;
+                    assert!(!discover_status(&config, &host).trusted());
+                    config.expected_auth = Some(UpstreamAuth::GitcodeOauth);
+                    host.states.lock().unwrap().clear();
+                    assert!(
+                        !discover_status(&config, &host).trusted(),
+                        "self-reported version must not authorize an unknown PID"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

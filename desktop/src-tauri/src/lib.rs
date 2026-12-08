@@ -62,7 +62,12 @@ fn embedded_manager(data_dir: &str) -> ManagerClient {
         &ownership,
         std::path::Path::new(data_dir),
     ) {
-        Ok(runtime) => ManagerClient::new(Arc::new(production_factory(runtime))),
+        Ok(runtime) => {
+            let backend = runtime.backend.clone();
+            ManagerClient::new(Arc::new(production_factory(runtime))).with_router_trust(move || {
+                Some((backend.upstream_auth()?, backend.trusted_discovery()))
+            })
+        }
         Err(error) => ManagerClient::failed(error),
     }
 }
@@ -154,10 +159,10 @@ fn build_app() -> tauri::Result<tauri::App<tauri::Wry>> {
             });
             let credentials = load_credentials(std::path::PathBuf::from(&paths.credentials_path));
             let manager = embedded_manager(&paths.data_dir);
-            if let Ok(identity) = runtime::identity_client(std::path::Path::new(&paths.data_dir)) {
+            if let Ok(auth) = runtime::auth_client(std::path::Path::new(&paths.data_dir)) {
                 tauri::async_runtime::spawn(async move {
                     let (_hold, stop) = tokio::sync::watch::channel(false);
-                    identity.run_maintenance(stop).await;
+                    auth.run_maintenance(stop).await;
                 });
             }
             let diagnostics = diagnostic_snapshot::DiagnosticStore::with_recorded_state(

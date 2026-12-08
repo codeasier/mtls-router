@@ -49,6 +49,7 @@ jobs:
               - 'systemd/**'
               - 'deploy/**'
               - 'testdata/router-mtls-v1/**'
+              - 'testdata/router-auth-v1/**'
             frontend:
               - 'desktop/src/**'
               - 'desktop/package.json'
@@ -68,21 +69,25 @@ jobs:
               - 'crates/**'
               - 'cli/**'
               - 'testdata/**'
-              - 'scripts/public-trust.rs'
+              - 'scripts/client-build.rs'
               - 'desktop/src-tauri/**'
               - 'internal/manager/**'
               - 'internal/routerenroll/**'
+              - 'internal/routerauth/**'
               - 'cmd/codeasier-router-enroll/**'
+              - 'cmd/codeasier-router-auth/**'
               - 'deploy/nginx/**'
               - 'go.mod'
               - 'go.sum'
             package:
-              - 'scripts/public-trust.rs'
+              - 'scripts/client-build.rs'
+              - 'scripts/verify-client-artifact.py'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'crates/**'
               - 'cli/**'
               - 'desktop/**'
+      - uses: dtolnay/rust-toolchain@stable
       - run: make test-workflows
 
   go-shell:
@@ -98,9 +103,10 @@ jobs:
           cache: true
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
+      - uses: dtolnay/rust-toolchain@stable
       - name: Shell tests
         run: make test-shell
-      - name: Install real nginx for enrollment TLS and CRL integration
+      - name: Install real nginx for authentication, enrollment TLS and CRL integration
         run: sudo apt-get update && sudo apt-get install -y nginx procps lsof
       - name: Test
         run: go test ./...
@@ -148,7 +154,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test shared crates without GUI system packages
-        run: cargo test --locked -p router-contract -p router-core -p router-identity -p codeasier-router
+        run: cargo test --locked -p router-contract -p router-core -p router-identity -p router-auth -p codeasier-router
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -158,6 +164,10 @@ jobs:
         env:
           MTLS_TEST_RUST_NATIVE: '1'
         run: go test ./internal/routerenroll -run TestRealNginxRenewalAndObservedCRLLoad -count=1 -v
+      - name: Rust session client through real Go HTTPS authentication
+        env:
+          MTLS_TEST_RUST_AUTH: '1'
+        run: go test ./internal/routerauth -run TestRustNativeSessionInterop -count=1 -v
 
   rust:
     name: Rust (${{ matrix.os }})

@@ -19,7 +19,7 @@ use tokio::{
 
 use super::connect::{open_mtls_http1, ConnectError};
 
-async fn request(address: &str, path: &str) -> Response<hyper::body::Incoming> {
+pub(super) async fn request(address: &str, path: &str) -> Response<hyper::body::Incoming> {
     let tcp = TcpStream::connect(address).await.unwrap();
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
         .await
