@@ -2,6 +2,39 @@
 
 [中文](zh-CN/CHANGELOG.md)
 
+## v0.6.2 - 2026-12-09
+
+This release moves the desktop application and the Linux CLI from a personal-device client certificate to a GitCode organization session, while the model API key remains a separate credential. A device signs in once through the fixed gateway; sessions refresh automatically, membership is rechecked periodically, and signing out revokes the device session once the service is reachable. Existing API keys, Agent configuration and old identity material are preserved. Account, membership and availability failures now report distinct actions, and the desktop account panel moves into Settings.
+
+### Added
+
+- Desktop GitCode sign-in: choose **Connect GitCode account**, compare the account, organization, device and short code in the browser, then approve. Cancelling ends that attempt locally so a late result cannot activate it, and reloading the interface restores a pending confirmation. The native host completes and refreshes the session independently of the WebView. Settings adds an **Account & authentication** block with connect, refresh and sign-out actions plus account and expiry details. Signing out or switching accounts does not delete the model API key, Agent files or existing preview/revision state.
+- Authentication failures are distinct and actionable: required sign-in, expired session, confirmed non-membership (`ORG_MEMBERSHIP_REQUIRED`), temporary service unavailability (`AUTH_UNAVAILABLE`), cancelled, denied or expired login, and pending remote revocation. A model API-key or quota error does not sign the GitCode account out.
+- Session lifecycle: access tokens last 10 minutes; refresh tokens rotate on every use within a 30-day absolute family, and replaying a consumed token revokes the family. Organization membership is rechecked with a lease of at most 300 seconds. `/health` remains HTTP 200 and reports only safe lifecycle and pending-revocation state; `/version` reports `gitcode_oauth/1`, which is not compatible with `per_user_mtls/1`.
+- The Linux CLI adds `login [--no-browser]`, read-only `auth status`, `logout` and a session-aware foreground `serve`. The retired `identity status` and `identity renew` commands return `CLI_AUTH_MIGRATION_REQUIRED` and do not read or convert old state. A re-login or logout from another process takes effect without restarting `serve`, and already admitted streams may finish.
+- `codeasier-router-auth` gateway service: GitCode OAuth login transactions with browser approval and CSRF protection, hashed access and refresh tokens with rotation and replay revocation, organization membership leases, an internal verifier mounted only on a protected Unix socket, and encrypted SQLite state with an external checkpoint. `init` and `serve` fail closed on missing, mismatched or rolled-back state, and only an explicit `init` creates a new instance.
+- Before forwarding a model API key, the router verifies the authentication generation, deployment, management protocol and recorded OS process identity, and it rejects model requests addressed to the authentication control plane.
+
+### Changed
+
+- Desktop authentication is no longer a global modal or part of the run log page; the account panel lives in Settings and the other pages remain usable while signed out. Model requests still require a session and return `ROUTER_LOGIN_REQUIRED` when it is missing.
+- Session material is private under `auth/state.json` and separate from the old `identity/` directory, which is neither read, converted nor deleted. Support bundles exclude both private directories.
+- Client builds no longer read certificate or CA inputs, generate placeholder identities or embed a client key. The shared build script enforces the fixed gateway, management protocol 4 and a non-default release identity; release verification rejects CLI executables inside desktop packages and checks the closed client metadata.
+- Release validation dispatches can produce updater-signed artifacts without publishing, while publication and stable-channel advancement still require an exact stable `vX.Y.Z` tag. The artifact scan now names a rejected entry and exempts bundled ELF shared libraries while still scanning client executables.
+
+### Fixed
+
+- Windows update install failures record the failed step and the numeric OS error before router recovery, and a failed installer handle is closed before its temporary directory is removed, so recovery cannot hide the original fault.
+- The browser approval page uses the enrollment visual language and allows only a digest-pinned stylesheet under its CSP; routes, CSRF and decision fields are unchanged.
+
+### Upgrade notes
+
+- 0.6.1 → 0.6.2: after the whole-package update, open Settings and connect a GitCode account that belongs to the required organization. The model API key and Agent configuration are preserved, and updates, diagnostics and local management remain available while signed out.
+- Keep the old `identity/` directory and the existing personal-mTLS relay/enroll lane during the observation window. Do not copy `auth/` into `identity/`, restore a session snapshot, or force a v4 `per_user_mtls/1` router to be reused.
+- The Linux CLI keeps `auth/` and the old `identity/` side by side; replace the binary through the verified service procedure and sign in again. Historical Go CLI, manager and setup packages remain frozen and are not republished.
+
+---
+
 ## v0.6.1 - 2026-10-27
 
 This patch release makes desktop updates auditable before and after install. Settings keeps a bundled release history and the stable update feed now carries each version's changelog, while a bounded local application log records update and router failures for support. Enrollment now separates GitCode authorization problems from service outages instead of reporting every failure as a network or server problem.
