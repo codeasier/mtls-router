@@ -40,41 +40,71 @@ pub(crate) struct Reply {
     pub body: Zeroizing<Vec<u8>>,
 }
 pub(crate) type WireFuture<'a> = Pin<Box<dyn Future<Output = Result<Reply>> + Send + 'a>>;
+pub(crate) type RefreshFuture<'a> = Pin<Box<dyn Future<Output = RefreshResult> + Send + 'a>>;
+pub(crate) enum RefreshResult {
+    Complete(Result<Reply>),
+    ConnectFailed,
+}
 pub(crate) trait WireBackend: Send + Sync {
     fn post(&self, route: Route, body: Zeroizing<Vec<u8>>) -> WireFuture<'_>;
+
+    fn refresh(&self, body: Zeroizing<Vec<u8>>) -> RefreshFuture<'_> {
+        Box::pin(async move { RefreshResult::Complete(self.post(Route::Refresh, body).await) })
+    }
 }
 struct Https {
     client: reqwest::Client,
     #[cfg(test)]
     origin: Option<String>,
 }
+impl Https {
+    async fn send(&self, route: Route, body: Zeroizing<Vec<u8>>) -> RefreshResult {
+        let origin = ORIGIN;
+        #[cfg(test)]
+        let origin = self.origin.as_deref().unwrap_or(origin);
+        let response = self
+            .client
+            .post(format!("{origin}{}", route.path()))
+            .header("Content-Type", "application/json")
+            .body(body.to_vec())
+            .send()
+            .await;
+        let mut response = match response {
+            Ok(response) => response,
+            Err(error) if error.is_connect() => return RefreshResult::ConnectFailed,
+            Err(_) => return RefreshResult::Complete(Err(AuthError::Unavailable)),
+        };
+        if response.content_length().is_some_and(|n| n > 65536) {
+            return RefreshResult::Complete(Err(AuthError::Unavailable));
+        }
+        let status = response.status().as_u16();
+        let mut data = Zeroizing::new(Vec::new());
+        loop {
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(_) => return RefreshResult::Complete(Err(AuthError::Unavailable)),
+            };
+            if data.len() + chunk.len() > 65536 {
+                return RefreshResult::Complete(Err(AuthError::Unavailable));
+            }
+            data.extend_from_slice(&chunk);
+        }
+        RefreshResult::Complete(Ok(Reply { status, body: data }))
+    }
+}
 impl WireBackend for Https {
     fn post(&self, route: Route, body: Zeroizing<Vec<u8>>) -> WireFuture<'_> {
         Box::pin(async move {
-            let origin = ORIGIN;
-            #[cfg(test)]
-            let origin = self.origin.as_deref().unwrap_or(origin);
-            let mut response = self
-                .client
-                .post(format!("{origin}{}", route.path()))
-                .header("Content-Type", "application/json")
-                .body(body.to_vec())
-                .send()
-                .await
-                .map_err(|_| AuthError::Unavailable)?;
-            if response.content_length().is_some_and(|n| n > 65536) {
-                return Err(AuthError::Unavailable);
+            match self.send(route, body).await {
+                RefreshResult::Complete(result) => result,
+                RefreshResult::ConnectFailed => Err(AuthError::Unavailable),
             }
-            let status = response.status().as_u16();
-            let mut data = Zeroizing::new(Vec::new());
-            while let Some(chunk) = response.chunk().await.map_err(|_| AuthError::Unavailable)? {
-                if data.len() + chunk.len() > 65536 {
-                    return Err(AuthError::Unavailable);
-                }
-                data.extend_from_slice(&chunk);
-            }
-            Ok(Reply { status, body: data })
         })
+    }
+
+    fn refresh(&self, body: Zeroizing<Vec<u8>>) -> RefreshFuture<'_> {
+        Box::pin(self.send(Route::Refresh, body))
     }
 }
 
@@ -186,10 +216,12 @@ fn is_active(state: &State, generation: u64, session: &Session) -> bool {
         })
 }
 fn valid_reply(session: &Session, now: i64) -> bool {
+    // Server and client clocks can differ even when both are synchronized.
+    const CLOCK_SKEW_SECONDS: i64 = 30;
     session.validate().is_ok()
         && session.access_expires_at > now
-        && session.access_expires_at <= now.saturating_add(600)
-        && session.refresh_expires_at <= now.saturating_add(2592000)
+        && session.access_expires_at <= now.saturating_add(600 + CLOCK_SKEW_SECONDS)
+        && session.refresh_expires_at <= now.saturating_add(2592000 + CLOCK_SKEW_SECONDS)
 }
 
 impl NativeClient {
@@ -586,14 +618,28 @@ impl NativeClient {
             .await?;
         let result = self
             .wire
-            .post(
-                Route::Refresh,
-                encode(&Refresh {
-                    refresh_token: &active.refresh_token,
-                })?,
-            )
-            .await
-            .and_then(|r| parse::<Session>(r, 200));
+            .refresh(encode(&Refresh {
+                refresh_token: &active.refresh_token,
+            })?)
+            .await;
+        let result = match result {
+            RefreshResult::Complete(result) => result.and_then(|r| parse::<Session>(r, 200)),
+            RefreshResult::ConnectFailed => {
+                // Only a connect failure proves that this refresh token was not sent.
+                let old = active.clone();
+                self.store
+                    .change(move |s| {
+                        if is_active(s, generation, &old) && s.refreshing {
+                            s.refreshing = false;
+                            s.refresh_needed = true;
+                            s.last_error = Some(AuthError::Unavailable);
+                        }
+                        Ok(())
+                    })
+                    .await?;
+                return Err(AuthError::Unavailable);
+            }
+        };
         let session = match result {
             Ok(s) => s,
             Err(error) => {
@@ -692,6 +738,7 @@ impl NativeClient {
     pub async fn feedback(&self, grant: &AccessGrant, error: AuthError) -> Result<()> {
         let generation = grant.generation;
         let family = grant.session_id.clone();
+        let token = grant.token.clone();
         self.store
             .change(move |s| {
                 if s.generation != generation
@@ -700,7 +747,12 @@ impl NativeClient {
                     return Ok(());
                 }
                 match error {
-                    AuthError::SessionExpired => s.refresh_needed = true,
+                    AuthError::SessionExpired => {
+                        if !s.active.as_ref().is_some_and(|v| v.access_token == token) {
+                            return Ok(());
+                        }
+                        s.refresh_needed = true;
+                    }
                     AuthError::MembershipRequired | AuthError::LoginRequired => {
                         s.disable()?;
                     }
