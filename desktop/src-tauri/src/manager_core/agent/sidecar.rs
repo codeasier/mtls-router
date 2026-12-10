@@ -672,15 +672,17 @@ mod tests {
     fn dsh_sidecar_section_records_the_route_and_reference() {
         let config = super::super::dsh::DshConfig {
             profiles: vec!["desktop".into()],
-            route_key: "codeasier-router".into(),
             api_key_env: "CODEASIER_KEY".into(),
-            api: "openai-responses".into(),
-            models: vec![super::super::dsh::DshModel {
-                id: "model-a".into(),
-                name: None,
-                context_window: 1000,
-                max_tokens: 100,
-                input: vec!["text".into()],
+            routes: vec![super::super::dsh::DshRoute {
+                route_key: "cRouterResp".into(),
+                api: "openai-responses".into(),
+                models: vec![super::super::dsh::DshModel {
+                    id: "model-a".into(),
+                    name: None,
+                    context_window: 1000,
+                    max_tokens: 100,
+                    input: vec!["text".into()],
+                }],
             }],
         };
         let input = super::super::render::RenderInput {
@@ -692,7 +694,7 @@ mod tests {
         assert_eq!(
             owned,
             vec![
-                "config.providers.codeasier-router".to_owned(),
+                "config.providers.cRouterResp".to_owned(),
                 "refs.CODEASIER_KEY".to_owned(),
             ]
         );

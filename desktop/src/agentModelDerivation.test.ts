@@ -9,7 +9,7 @@ import {
   droppedDshModels,
   type ModelSelectionState,
 } from "./agentModelDerivation";
-import type { DshConfig, ModelConfig, ModelDetails } from "./ipc";
+import type { DshAppliedConfig, ModelConfig, ModelDetails } from "./ipc";
 
 const details: ModelDetails[] = [
   {
@@ -187,17 +187,21 @@ describe("model derivation", () => {
   });
 
   it("derives dsh drafts and reports models the selection drops", () => {
-    const existing: DshConfig = {
+    const applied: DshAppliedConfig = {
       profiles: ["desktop"],
-      route_key: "codeasier-router",
       api_key_env: "CODEASIER_ROUTER_API_KEY",
-      api: "openai-responses",
-      models: [
-        { id: "model-a", context_window: 1, max_tokens: 2, input: ["text"] },
-        { id: "model-old", context_window: 3, max_tokens: 4, input: ["text"] },
+      routes: [
+        {
+          route_key: "cRouterResp",
+          api: "openai-responses",
+          models: [
+            { id: "model-a", context_window: 1, max_tokens: 2, input: ["text"] },
+            { id: "model-old", context_window: 3, max_tokens: 4, input: ["text"] },
+          ],
+        },
       ],
     };
-    const drafts = buildDshModelDrafts(selection, details, existing);
+    const drafts = buildDshModelDrafts(selection, details, applied);
     expect(drafts.map((draft) => draft.id)).toEqual([
       "model-a",
       "model-b",
@@ -215,7 +219,7 @@ describe("model derivation", () => {
     expect(drafts[2].input).toEqual(["text"]);
 
     expect(
-      droppedDshModels(selection, existing).map((model) => model.id),
+      droppedDshModels(selection, applied).map((model) => model.id),
     ).toEqual(["model-old"]);
   });
 

@@ -313,9 +313,14 @@ fn plan_claude(
 }
 
 /// Preview must name what it manages, not just what it touches.
-fn dsh_patch_warning(route_key: &str) -> String {
+fn dsh_patch_warning(route_keys: &[String]) -> String {
     format!(
-        "managed route key `{route_key}`; only the selected dsh profiles are modified; a launcher overlay cannot be inspected"
+        "managed route keys {}; only the selected dsh profiles are modified; a launcher overlay cannot be inspected",
+        route_keys
+            .iter()
+            .map(|key| format!("`{key}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
     )
 }
 
@@ -377,7 +382,7 @@ fn plan_dsh(
                 "every other provider route",
                 "comments and formatting",
             ],
-            &dsh_patch_warning(&config.route_key),
+            &dsh_patch_warning(&config.route_keys()),
         )?);
     }
     files.push(dsh_file(
@@ -847,10 +852,16 @@ fn inspect_ownership(signer: &TokenSigner, plan: &mut WritePlan) -> Result<(), O
                                 format!("refs.{}", config.api_key_env),
                             )
                         } else {
-                            (
-                                super::dsh::has_route(&text, &config.route_key).unwrap_or(false),
-                                format!("config.providers.{}", config.route_key),
-                            )
+                            let keys = config.route_keys();
+                            let present = keys
+                                .iter()
+                                .any(|key| super::dsh::has_route(&text, key).unwrap_or(false));
+                            let owned = keys
+                                .iter()
+                                .map(|key| format!("config.providers.{key}"))
+                                .collect::<Vec<_>>()
+                                .join(",");
+                            (present, owned)
                         };
                         collision = present && !previous_owned.iter().any(|path| path == &owned);
                     }
@@ -1080,15 +1091,17 @@ mod tests {
     fn dsh_config(profiles: &[&str]) -> DshConfig {
         DshConfig {
             profiles: profiles.iter().map(|value| (*value).to_owned()).collect(),
-            route_key: "codeasier-router".into(),
             api_key_env: "CODEASIER_KEY".into(),
-            api: "openai-responses".into(),
-            models: vec![DshModel {
-                id: "model-a".into(),
-                name: None,
-                context_window: 1000,
-                max_tokens: 100,
-                input: vec!["text".into()],
+            routes: vec![crate::manager_core::agent::dsh::DshRoute {
+                route_key: "cRouterResp".into(),
+                api: "openai-responses".into(),
+                models: vec![DshModel {
+                    id: "model-a".into(),
+                    name: None,
+                    context_window: 1000,
+                    max_tokens: 100,
+                    input: vec!["text".into()],
+                }],
             }],
         }
     }
@@ -1193,7 +1206,7 @@ mod tests {
         assert_eq!(files[1].agent, Some(Agent::Dsh));
 
         let patch_output = String::from_utf8(files[0].output(&input, "secret").unwrap()).unwrap();
-        assert!(patch_output.contains("codeasier-router:"));
+        assert!(patch_output.contains("cRouterResp:"));
         assert!(patch_output.contains("apiKeyEnv: \"CODEASIER_KEY\""));
         // openai-responses derives the /v1 origin form.
         assert!(patch_output.contains("baseURL: \"http://127.0.0.1:19099/v1\""));

@@ -359,10 +359,32 @@ fn cleanup_file_plan(
                     format!("refs.{}", config.api_key_env),
                 )
             } else {
-                (
-                    super::dsh::remove_route(&text, &config.route_key),
-                    format!("config.providers.{}", config.route_key),
-                )
+                let mut document = text.clone();
+                let mut keys = config.route_keys();
+                for key in super::dsh::MANAGED_ROUTE_KEYS
+                    .iter()
+                    .chain(super::dsh::LEGACY_ROUTE_KEYS.iter())
+                {
+                    if !keys.iter().any(|value| value == key) {
+                        keys.push((*key).to_owned());
+                    }
+                }
+                let mut removed = Vec::new();
+                for key in &keys {
+                    let next = super::dsh::remove_route(&document, key).map_err(|error| {
+                        OperationError::new(
+                            ErrorCode::ConfigInvalid,
+                            "dsh managed configuration cannot be cleaned",
+                        )
+                        .with_details(&recorded.path, error.rule())
+                    })?;
+                    if next != document {
+                        removed.push(format!("config.providers.{key}"));
+                        document = next;
+                    }
+                }
+                let owned = removed.join(",");
+                (Ok(document), owned)
             };
             let cleaned = cleaned.map_err(|error| {
                 OperationError::new(
@@ -639,15 +661,17 @@ mod tests {
     fn config() -> DshConfig {
         DshConfig {
             profiles: vec!["desktop".into()],
-            route_key: "codeasier-router".into(),
             api_key_env: "CODEASIER_KEY".into(),
-            api: "openai-responses".into(),
-            models: vec![DshModel {
-                id: "model-a".into(),
-                name: None,
-                context_window: 1000,
-                max_tokens: 100,
-                input: vec!["text".into()],
+            routes: vec![crate::manager_core::agent::dsh::DshRoute {
+                route_key: "codeasier-router".into(),
+                api: "openai-responses".into(),
+                models: vec![DshModel {
+                    id: "model-a".into(),
+                    name: None,
+                    context_window: 1000,
+                    max_tokens: 100,
+                    input: vec!["text".into()],
+                }],
             }],
         }
     }

@@ -173,7 +173,7 @@ impl AgentService {
         selected: &[Agent],
         catalog_token: &str,
         raw_config: &[u8],
-        dsh: Option<super::dsh::DshConfig>,
+        dsh: Option<crate::manager_core::agent::dsh::DshRequest>,
         deadline: Option<Instant>,
     ) -> Result<RenderResult, OperationError> {
         let mut inner = self.inner.lock().expect("agent service lock");
@@ -204,6 +204,17 @@ impl AgentService {
                 "Agent target paths are unavailable",
             )
         })?;
+        let dsh = match dsh.as_ref() {
+            Some(request) => Some(
+                super::dsh::DshConfig::from_request(request, &claims.protocols).map_err(|_| {
+                    OperationError::new(
+                        ErrorCode::ModelConfigInvalid,
+                        "dsh configuration is invalid",
+                    )
+                })?,
+            ),
+            None => None,
+        };
         let fragments = render_fragments(
             &normalized,
             &paths,
@@ -270,7 +281,7 @@ impl AgentService {
         }
         inner.ensure_existing_signer()?;
         let agents = normalize_agent_plans(&request.agents, &request.modes)?;
-        let (claims, config, canonical) = inner.validate_v2(
+        let (claims, config, canonical, dsh) = inner.validate_v2(
             &request.agents,
             &request.catalog_token,
             &request.model_config,
@@ -288,7 +299,7 @@ impl AgentService {
             api_base_url: api,
             key: REDACTED_API_KEY.to_owned(),
             own_root_model: true,
-            dsh: request.dsh.clone(),
+            dsh,
             protocols: claims.protocols.clone(),
         };
         let plan = inner.build_current_plan(&agents, input, claims, canonical)?;
@@ -313,7 +324,7 @@ impl AgentService {
         inner.ensure_existing_signer()?;
         let agents = normalize_agent_plans(&request.agents, &request.modes)?;
         validate_rebuild_approval(&agents, &request.approve_rebuild)?;
-        let (claims, config, canonical) = inner.validate_v2(
+        let (claims, config, canonical, dsh) = inner.validate_v2(
             &request.agents,
             &request.catalog_token,
             &request.model_config,
@@ -333,7 +344,7 @@ impl AgentService {
                 api_base_url: api,
                 key: REDACTED_API_KEY.to_owned(),
                 own_root_model: true,
-                dsh: request.dsh.clone(),
+                dsh,
                 protocols: claims.protocols.clone(),
             },
             claims,
@@ -371,7 +382,7 @@ impl AgentService {
         let mut inner = self.inner.lock().expect("agent service lock");
         let _lock = acquire_transaction_lock(&inner.state_dir, deadline)?;
         inner.ensure_existing_signer()?;
-        let (claims, _, _) = inner.validate_v2(selected, token, raw_config, None)?;
+        let (claims, _, _, _) = inner.validate_v2(selected, token, raw_config, None)?;
         Ok(CatalogBinding {
             owner: claims.owner,
             router_base_url: claims.router_base_url,
@@ -403,7 +414,7 @@ impl AgentService {
         let agents = normalize_agent_plans(&request.agents, &request.modes)?;
         validate_rebuild_approval(&agents, &request.approve_rebuild)?;
         inner.ensure_signer()?;
-        let (claims, config, canonical) = inner.validate_v2(
+        let (claims, config, canonical, dsh) = inner.validate_v2(
             &request.agents,
             &request.catalog_token,
             &request.model_config,
@@ -423,7 +434,7 @@ impl AgentService {
                 api_base_url: api,
                 key: request.api_key.clone(),
                 own_root_model: true,
-                dsh: request.dsh.clone(),
+                dsh,
                 protocols: claims.protocols.clone(),
             },
             claims,
@@ -809,8 +820,16 @@ impl ServiceInner {
         selected: &[Agent],
         catalog_token: &str,
         raw_config: &[u8],
-        dsh: Option<&super::dsh::DshConfig>,
-    ) -> Result<(CatalogClaims, Config, Vec<u8>), OperationError> {
+        dsh: Option<&crate::manager_core::agent::dsh::DshRequest>,
+    ) -> Result<
+        (
+            CatalogClaims,
+            Config,
+            Vec<u8>,
+            Option<super::dsh::DshConfig>,
+        ),
+        OperationError,
+    > {
         let claims = self.verify_catalog_token(catalog_token)?;
         let normalized = normalize_selection(selected)?;
         if !same_model_agents(&normalized, &claims.agents) {
@@ -825,26 +844,31 @@ impl ServiceInner {
                 "dsh configuration must match the Agent selection",
             ));
         }
-        if let Some(config) = dsh {
-            config.validate().map_err(|_| {
-                OperationError::new(
-                    ErrorCode::ModelConfigInvalid,
-                    "dsh configuration is invalid",
-                )
-            })?;
-            let available: std::collections::HashSet<&str> =
-                claims.models.iter().map(String::as_str).collect();
-            if config
-                .models
-                .iter()
-                .any(|model| !available.contains(model.id.as_str()))
-            {
-                return Err(OperationError::new(
-                    ErrorCode::ModelNotAvailable,
-                    "a selected dsh model is not in the catalog",
-                ));
+        let dsh = match dsh {
+            Some(request) => {
+                let available: std::collections::HashSet<&str> =
+                    claims.models.iter().map(String::as_str).collect();
+                if request
+                    .models
+                    .iter()
+                    .any(|model| !available.contains(model.id.as_str()))
+                {
+                    return Err(OperationError::new(
+                        ErrorCode::ModelNotAvailable,
+                        "a selected dsh model is not in the catalog",
+                    ));
+                }
+                let config = super::dsh::DshConfig::from_request(request, &claims.protocols)
+                    .map_err(|_| {
+                        OperationError::new(
+                            ErrorCode::ModelConfigInvalid,
+                            "dsh configuration is invalid",
+                        )
+                    })?;
+                Some(config)
             }
-        }
+            None => None,
+        };
         let config = decode_shared_config(raw_config, &normalized, &claims.models)?;
         let canonical = canonical(&config).map_err(|_| {
             OperationError::new(
@@ -852,7 +876,7 @@ impl ServiceInner {
                 "canonical model configuration is invalid",
             )
         })?;
-        Ok((claims, config, canonical))
+        Ok((claims, config, canonical, dsh))
     }
 
     fn build_current_plan(
@@ -1390,12 +1414,10 @@ mod dsh_tests {
     const CREDENTIALS: &str =
         "version: 1\nrefs:\n  OTHER_KEY: other-value\nrecords:\n  scope/id:\n    tag: value\n";
 
-    fn dsh_config() -> DshConfig {
-        DshConfig {
+    fn dsh_request() -> crate::manager_core::agent::dsh::DshRequest {
+        crate::manager_core::agent::dsh::DshRequest {
             profiles: vec!["desktop".into()],
-            route_key: "codeasier-router".into(),
             api_key_env: "CODEASIER_KEY".into(),
-            api: "openai-responses".into(),
             models: vec![DshModel {
                 id: "model-a".into(),
                 name: None,
@@ -1437,7 +1459,7 @@ mod dsh_tests {
     fn dsh_route_writes_then_cleans_up_through_the_service() {
         let (service, home) = isolated_service_with_dsh();
         let (patch, credentials) = seed(&home);
-        let config = dsh_config();
+        let config = dsh_request();
         let raw = br#"{"version":1}"#.to_vec();
 
         let discovered = service
@@ -1452,7 +1474,7 @@ mod dsh_tests {
                     modes: HashMap::new(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw.clone(),
-                    dsh: Some(config.clone()),
+                    dsh: Some(dsh_request()),
                 },
                 None,
             )
@@ -1473,7 +1495,7 @@ mod dsh_tests {
         assert!(
             warnings
                 .iter()
-                .any(|warning| warning.contains("codeasier-router")),
+                .any(|warning| warning.contains("cRouterChat")),
             "patch warning must name the managed route key: {warnings:?}"
         );
         assert!(
@@ -1501,7 +1523,7 @@ mod dsh_tests {
                     model_config: raw.clone(),
                     approve_managed_overwrite: preview.managed_config_drift,
                     approve_codex_auth_change: preview.requires_codex_auth_approval,
-                    dsh: Some(config.clone()),
+                    dsh: Some(dsh_request()),
                     baseline_details: Vec::new(),
                 },
                 None,
@@ -1510,7 +1532,7 @@ mod dsh_tests {
         assert!(written.agents.iter().all(|agent| agent.success));
 
         let patch_text = std::fs::read_to_string(&patch).unwrap();
-        assert!(patch_text.contains("codeasier-router:"));
+        assert!(patch_text.contains("cRouterChat:"));
         assert!(patch_text.contains("apiKeyEnv: \"CODEASIER_KEY\""));
         assert!(patch_text.contains("baseURL: \"http://127.0.0.1:19099/v1\""));
         assert!(patch_text.contains("keep-route:"));
@@ -1530,8 +1552,8 @@ mod dsh_tests {
                 .existing
                 .dsh
                 .as_ref()
-                .map(|value| value.route_key.as_str()),
-            Some("codeasier-router")
+                .map(|value| value.route_keys()),
+            Some(vec!["cRouterChat".to_owned()])
         );
 
         let cleanup = service
@@ -1566,7 +1588,7 @@ mod dsh_tests {
     fn write_records_the_baseline_and_the_probe_reports_drift() {
         let (service, home) = isolated_service_with_dsh();
         let _ = seed(&home);
-        let config = dsh_config();
+        let config = dsh_request();
         let raw = br#"{"version":1}"#.to_vec();
         let discovered = service
             .discover_models(&[Agent::Dsh], &["model-a".into()], catalog_claims(), None)
@@ -1578,7 +1600,7 @@ mod dsh_tests {
                     modes: HashMap::new(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw.clone(),
-                    dsh: Some(config.clone()),
+                    dsh: Some(dsh_request()),
                 },
                 None,
             )
@@ -1595,7 +1617,7 @@ mod dsh_tests {
                     model_config: raw.clone(),
                     approve_managed_overwrite: preview.managed_config_drift,
                     approve_codex_auth_change: preview.requires_codex_auth_approval,
-                    dsh: Some(config.clone()),
+                    dsh: Some(dsh_request()),
                     baseline_details: vec![crate::manager_core::modelcatalog::ModelDetails {
                         id: "model-a".to_owned(),
                         context_window: Some(1_000),
@@ -1697,7 +1719,7 @@ mod dsh_tests {
             .is_err());
 
         // A model outside the signed catalog is refused.
-        let mut unknown = dsh_config();
+        let mut unknown = dsh_request();
         unknown.models[0].id = "model-z".into();
         assert!(service
             .preview(

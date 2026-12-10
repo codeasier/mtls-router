@@ -328,14 +328,10 @@ describe("model-first Agent wizard", () => {
       fireEvent.click(stepButton("配置"));
     });
     await waitFor(() =>
-      expect(screen.getByLabelText("route key")).toBeVisible(),
+      expect(screen.getByLabelText("凭据引用名")).toBeVisible(),
     );
-    // The protocol stays a manual choice until 9router #45 lands.
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("协议"), {
-        target: { value: "openai-responses" },
-      });
-    });
+    // Routes and protocols are derived from the catalog.
+    expect(screen.getByText("cRouterChat")).toBeVisible();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "生成写入预览" }));
     });
@@ -343,9 +339,10 @@ describe("model-first Agent wizard", () => {
     const dsh = previewAgents.mock.calls[0][5] as DshConfig | null;
     expect(dsh).toMatchObject({
       profiles: ["desktop"],
-      route_key: "codeasier-router",
       api_key_env: "CODEASIER_ROUTER_API_KEY",
     });
+    expect(dsh).not.toHaveProperty("route_key");
+    expect(dsh).not.toHaveProperty("api");
     expect(dsh?.models).toEqual([
       expect.objectContaining({
         id: "model-a",
@@ -369,17 +366,12 @@ describe("model-first Agent wizard", () => {
       fireEvent.click(stepButton("配置"));
     });
     await waitFor(() =>
-      expect(screen.getByLabelText("route key")).toBeVisible(),
+      expect(screen.getByLabelText("凭据引用名")).toBeVisible(),
     );
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("协议"), {
-        target: { value: "openai-responses" },
-      });
-    });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "生成写入预览" }));
     });
-    // The protocol is set, so only the unknown capabilities block the write.
+    // Only the unknown capabilities block the write.
     expect(previewAgents).not.toHaveBeenCalled();
   });
 

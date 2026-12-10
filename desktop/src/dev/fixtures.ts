@@ -124,9 +124,7 @@ export const fixtureDetection: AgentDetection = {
 
 export const fixtureDshConfig: DshConfig = {
   profiles: ["desktop", "headless"],
-  route_key: "codeasier-router",
   api_key_env: "CODEASIER_ROUTER_API_KEY",
-  api: "openai-responses",
   models: [
     {
       id: "mock-claude",
@@ -290,7 +288,19 @@ export function discoveryFor(
       model_config: { version: 1, ...existing },
       unavailable_models: {},
       drifted_agents: [],
-      dsh: options.dsh ?? null,
+      dsh: options.dsh
+        ? {
+            profiles: options.dsh.profiles,
+            api_key_env: options.dsh.api_key_env,
+            routes: [
+              {
+                route_key: dshRouteFor(options.dsh.models[0]?.id ?? "").route_key,
+                api: dshRouteFor(options.dsh.models[0]?.id ?? "").api,
+                models: options.dsh.models,
+              },
+            ],
+          }
+        : null,
     },
     preset: {
       model_config: { version: 1, ...preset },
@@ -299,11 +309,28 @@ export function discoveryFor(
   };
 }
 
+function dshRouteFor(modelId: string): { route_key: string; api: string } {
+  if (modelId.includes("gemini")) {
+    return { route_key: "cRouterGemini", api: "google-generative-ai" };
+  }
+  if (modelId.includes("claude")) {
+    return { route_key: "cRouterMsg", api: "anthropic-messages" };
+  }
+  return { route_key: "cRouterChat", api: "openai-completions" };
+}
+
 /** dsh preview fragments and file effects for the browser mock. */
 export function dshPreviewFor(dsh: DshConfig): {
   fragments: AgentFragment[];
   files: AgentFileEffect[];
 } {
+  const routes = new Map<string, { api: string; models: typeof dsh.models }>();
+  for (const model of dsh.models) {
+    const route = dshRouteFor(model.id);
+    const entry = routes.get(route.route_key) ?? { api: route.api, models: [] };
+    entry.models.push(model);
+    routes.set(route.route_key, entry);
+  }
   const fragments: AgentFragment[] = [
     ...dsh.profiles.map((profile) => ({
       agent: "dsh" as AgentId,
@@ -314,15 +341,17 @@ export function dshPreviewFor(dsh: DshConfig): {
         "- id: llm-pi-ai",
         "  config:",
         "    providers:",
-        `      ${dsh.route_key}:`,
-        `        api: ${dsh.api}`,
-        `        apiKeyEnv: ${dsh.api_key_env}`,
-        `        baseURL: http://127.0.0.1:19099/v1`,
-        "        models:",
-        ...dsh.models.map(
-          (model) =>
-            `          - id: ${model.id}\n            contextWindow: ${model.context_window}\n            maxTokens: ${model.max_tokens}`,
-        ),
+        ...[...routes.entries()].flatMap(([routeKey, route]) => [
+          `      ${routeKey}:`,
+          `        api: ${route.api}`,
+          `        apiKeyEnv: ${dsh.api_key_env}`,
+          `        baseURL: http://127.0.0.1:19099/v1`,
+          "        models:",
+          ...route.models.map(
+            (model) =>
+              `          - id: ${model.id}\n            contextWindow: ${model.context_window}\n            maxTokens: ${model.max_tokens}`,
+          ),
+        ]),
       ].join("\n"),
     })),
     {

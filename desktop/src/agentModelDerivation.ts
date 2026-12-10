@@ -7,7 +7,7 @@ import {
 import type {
   AgentId,
   ClaudeRole,
-  DshConfig,
+  DshAppliedConfig,
   DshModelConfig,
   ModelConfig,
   ModelDetails,
@@ -324,14 +324,15 @@ export function selectedSharedAgents(targets: AgentId[]) {
 export function buildDshModelDrafts(
   selection: ModelSelectionState,
   details: ModelDetails[],
-  existing: DshConfig | null | undefined,
+  applied: DshAppliedConfig | null | undefined,
   previousDrafts?: DshModelDraft[] | null,
 ): DshModelDraft[] {
+  const storedModels = (applied?.routes ?? []).flatMap((route) => route.models);
   return selection.models.map((id) => {
     const previous = previousDrafts?.find((draft) => draft.id === id);
     if (previous)
       return refreshDshModelDraft(previous, detailsFor(details, id));
-    const stored = existing?.models.find((model) => model.id === id);
+    const stored = storedModels.find((model) => model.id === id);
     const draft = stored
       ? {
           ...emptyDshModelDraft(id),
@@ -402,11 +403,11 @@ export function adoptModelCapabilities(
 /** dsh models the current route holds that the selection no longer covers. */
 export function droppedDshModels(
   selection: ModelSelectionState,
-  existing: DshConfig | null | undefined,
+  applied: DshAppliedConfig | null | undefined,
 ): DshModelConfig[] {
-  return (existing?.models ?? []).filter(
-    (model) => !selection.models.includes(model.id),
-  );
+  return (applied?.routes ?? [])
+    .flatMap((route) => route.models)
+    .filter((model) => !selection.models.includes(model.id));
 }
 
 /** Capability summary shown next to a model in step 1. */

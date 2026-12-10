@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildDshConfig,
+  deriveDshRoutes,
   buildDshModel,
   defaultDshDraft,
   deriveDshModel,
@@ -14,6 +15,7 @@ import {
   validateDshConfig,
 } from "./dshConfig";
 import type {
+  DshAppliedConfig,
   DshConfig,
   DshInputModality,
   DshState,
@@ -51,9 +53,7 @@ function state(overrides: Partial<DshState> = {}): DshState {
 function config(overrides: Partial<DshConfig> = {}): DshConfig {
   return {
     profiles: ["desktop"],
-    route_key: "codeasier-router",
     api_key_env: "CODEASIER_ROUTER_API_KEY",
-    api: "openai-responses",
     models: [
       {
         id: "model-a",
@@ -200,21 +200,6 @@ describe("validateDshConfig", () => {
     ).toContain("homePatch.override");
   });
 
-  it("rejects unusable and reserved route keys", () => {
-    expect(validateDshConfig(config({ route_key: "" }), state())).toContain(
-      "routeKey.required",
-    );
-    expect(
-      validateDshConfig(config({ route_key: "-leading-dash" }), state()),
-    ).toContain("routeKey.invalid");
-    expect(
-      validateDshConfig(config({ route_key: "openai" }), state()),
-    ).toContain("routeKey.reserved");
-    expect(
-      validateDshConfig(config({ route_key: "a".repeat(65) }), state()),
-    ).toContain("routeKey.invalid");
-  });
-
   it("requires a POSIX credential reference", () => {
     expect(validateDshConfig(config({ api_key_env: "" }), state())).toContain(
       "ref.required",
@@ -225,23 +210,6 @@ describe("validateDshConfig", () => {
     expect(
       validateDshConfig(config({ api_key_env: "has-dash" }), state()),
     ).toContain("ref.invalid");
-  });
-
-  it("only accepts protocols the installed dsh build supports", () => {
-    expect(validateDshConfig(config({ api: "" }), state())).toContain(
-      "api.required",
-    );
-    expect(
-      validateDshConfig(config({ api: "openai-chat" }), state()),
-    ).toContain("api.unsupported");
-    for (const api of [
-      "openai-completions",
-      "openai-responses",
-      "anthropic-messages",
-      "google-generative-ai",
-    ]) {
-      expect(validateDshConfig(config({ api }), state())).toEqual([]);
-    }
   });
 
   it("validates the model list", () => {
@@ -313,13 +281,10 @@ describe("selectableDshProfiles", () => {
 });
 
 describe("drafts", () => {
-  it("defaults to the desktop profile and keeps protocol selection manual", () => {
+  it("defaults to the desktop profile and derives routes from the catalog", () => {
     const draft = defaultDshDraft(state(), null, ["model-a"]);
     expect(draft.profiles).toEqual(["desktop"]);
-    expect(draft.route_key).toBe("codeasier-router");
     expect(draft.api_key_env).toBe("CODEASIER_ROUTER_API_KEY");
-    // 9router issue #45 keeps `api` a visible manual choice.
-    expect(draft.api).toBe("");
     expect(draft.models).toHaveLength(1);
     expect(draft.models[0].overridden).toEqual({
       context_window: false,
@@ -339,17 +304,51 @@ describe("drafts", () => {
     expect(defaultDshDraft(undefined, null, []).profiles).toEqual([]);
   });
 
-  it("adopts an existing route and marks its fields as overridden", () => {
-    const draft = defaultDshDraft(state(), config(), ["model-a"]);
+  it("adopts an applied configuration and keeps its profile and reference", () => {
+    const applied: DshAppliedConfig = {
+      profiles: ["desktop"],
+      api_key_env: "CODEASIER_ROUTER_API_KEY",
+      routes: [
+        {
+          route_key: "cRouterResp",
+          api: "openai-responses",
+          models: config().models,
+        },
+      ],
+    };
+    const draft = defaultDshDraft(state(), applied, ["model-a"]);
     expect(draft.profiles).toEqual(["desktop"]);
-    expect(draft.api).toBe("openai-responses");
-    expect(draft.models[0].context_window).toBe("200000");
-    expect(draft.models[0].overridden.context_window).toBe(true);
-    expect(draft.models[0].overridden.input).toBe(true);
+    expect(draft.api_key_env).toBe("CODEASIER_ROUTER_API_KEY");
+    expect(draft.models[0].id).toBe("model-a");
+  });
+
+  it("derives one route per catalog protocol", () => {
+    const models = [
+      { id: "a" },
+      { id: "b" },
+      { id: "c" },
+      { id: "d" },
+    ];
+    const details: ModelDetails[] = [
+      { id: "a", recommended_protocol: "openai-chat" },
+      { id: "b", recommended_protocol: "openai-resp" },
+      { id: "c", recommended_protocol: "anthropic-messages" },
+      { id: "d", recommended_protocol: "google" },
+    ];
+    expect(deriveDshRoutes(models, details)).toEqual([
+      { route_key: "cRouterChat", api: "openai-completions", modelIds: ["a"] },
+      { route_key: "cRouterGemini", api: "google-generative-ai", modelIds: ["d"] },
+      { route_key: "cRouterMsg", api: "anthropic-messages", modelIds: ["c"] },
+      { route_key: "cRouterResp", api: "openai-responses", modelIds: ["b"] },
+    ]);
+    // No details at all falls back to the OpenAI chat route.
+    expect(deriveDshRoutes([{ id: "a" }], undefined)).toEqual([
+      { route_key: "cRouterChat", api: "openai-completions", modelIds: ["a"] },
+    ]);
   });
 
   it("round-trips a draft through the wire shape", () => {
-    const draft = defaultDshDraft(state(), config({ models: [] }), []);
+    const draft = defaultDshDraft(state(), null, []);
     draft.models = [emptyDshModelDraft("model-a")];
     draft.models[0].context_window = "1000";
     draft.models[0].max_tokens = "100";

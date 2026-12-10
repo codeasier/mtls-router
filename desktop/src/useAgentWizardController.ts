@@ -56,6 +56,7 @@ import type {
   CatalogUpdate,
   CredentialSummary,
   DesktopApi,
+  DshAppliedConfig,
   DshConfig,
   ModelConfig,
   ModelDetails,
@@ -230,7 +231,7 @@ function emptySnapshot(): WizardSnapshot {
 /** Models an existing configuration already references. */
 function selectionFromExisting(
   existing: Partial<ModelConfig>,
-  existingDsh: DshConfig | null | undefined,
+  appliedDsh: DshAppliedConfig | null | undefined,
   available: string[],
 ): ModelSelectionState {
   const models: string[] = [];
@@ -251,7 +252,9 @@ function selectionFromExisting(
   }
   for (const id of Object.keys(existing.opencode?.models ?? {})) push(id);
   push(existing.codex?.model);
-  for (const model of existingDsh?.models ?? []) push(model.id);
+  for (const route of appliedDsh?.routes ?? []) {
+    for (const model of route.models) push(model.id);
+  }
   const primary =
     [
       existing.codex?.model,

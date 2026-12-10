@@ -83,8 +83,11 @@ pub fn discover_existing(
             if let Some(applied) = last_applied.agents.get(&Agent::Dsh) {
                 if applied_revisions_match(signer, applied) {
                     if let Some(config) = decode_dsh_section(&applied.model_config) {
-                        let ids: Vec<String> =
-                            config.models.iter().map(|model| model.id.clone()).collect();
+                        let ids: Vec<String> = config
+                            .models()
+                            .into_iter()
+                            .map(|model| model.id.clone())
+                            .collect();
                         let missing = unavailable(&ids, &available);
                         if !missing.is_empty() {
                             existing
@@ -286,7 +289,13 @@ fn applied_revisions_match(signer: &TokenSigner, section: &LastAppliedAgent) -> 
 /// they are decoded directly instead of through the shared v1 structure.
 pub fn applied_dsh_model_ids(section: &super::modelconfig::JsonValue) -> Vec<String> {
     decode_dsh_section(section)
-        .map(|config| config.models.into_iter().map(|model| model.id).collect())
+        .map(|config| {
+            config
+                .models()
+                .into_iter()
+                .map(|model| model.id.clone())
+                .collect()
+        })
         .unwrap_or_default()
 }
 

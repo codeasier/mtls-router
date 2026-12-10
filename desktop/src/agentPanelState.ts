@@ -5,7 +5,7 @@ import {
   type AgentMode,
   type AgentModelsResult,
   type AgentState,
-  type DshConfig,
+  type DshAppliedConfig,
   type ModelConfig,
 } from "./ipc";
 
@@ -58,8 +58,8 @@ export interface WriteApprovals {
 
 export interface PanelBaselines {
   form: ModelConfig;
-  /** dsh route form; `null` for the shared-v1 Agents. */
-  dsh: DshConfig | null;
+  /** dsh applied configuration; `null` for the shared-v1 Agents. */
+  dsh: DshAppliedConfig | null;
   external: string;
 }
 

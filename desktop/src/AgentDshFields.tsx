@@ -1,6 +1,6 @@
 import {
-  DSH_SUPPORTED_PROTOCOLS,
   DSH_SUPPORTED_MODALITIES,
+  deriveDshRoutes,
   dshModelDraftError,
   emptyDshModelDraft,
   refreshDshModelDraft,
@@ -43,13 +43,8 @@ const ERROR_KEYS: Record<DshValidationError, TranslationKey> = {
   "profiles.unknown": "agents.dsh.error.profiles.unknown",
   "profiles.invalid": "agents.dsh.error.profiles.invalid",
   "profiles.unwritable": "agents.dsh.error.profiles.unwritable",
-  "routeKey.required": "agents.dsh.error.routeKey.required",
-  "routeKey.invalid": "agents.dsh.error.routeKey.invalid",
-  "routeKey.reserved": "agents.dsh.error.routeKey.reserved",
   "ref.required": "agents.dsh.error.ref.required",
   "ref.invalid": "agents.dsh.error.ref.invalid",
-  "api.required": "agents.dsh.error.api.required",
-  "api.unsupported": "agents.dsh.error.api.unsupported",
   "models.required": "agents.dsh.error.models.required",
   "models.tooMany": "agents.dsh.error.models.tooMany",
   "models.duplicateId": "agents.dsh.error.models.duplicateId",
@@ -176,16 +171,6 @@ export function AgentDshFields({
       </fieldset>
 
       <label className="agent-dsh-fields__field">
-        <span>{t("agents.dsh.routeKey")}</span>
-        <input
-          type="text"
-          value={draft.route_key}
-          aria-invalid={errors.some((error) => error.startsWith("routeKey."))}
-          onChange={(event) => update({ route_key: event.target.value })}
-        />
-      </label>
-
-      <label className="agent-dsh-fields__field">
         <span>{t("agents.dsh.ref")}</span>
         <input
           type="text"
@@ -195,22 +180,19 @@ export function AgentDshFields({
         />
       </label>
 
-      <label className="agent-dsh-fields__field">
-        <span>{t("agents.dsh.protocol")}</span>
-        <select
-          value={draft.api}
-          aria-invalid={errors.some((error) => error.startsWith("api."))}
-          onChange={(event) => update({ api: event.target.value })}
-        >
-          <option value="">{t("agents.dsh.protocolPlaceholder")}</option>
-          {DSH_SUPPORTED_PROTOCOLS.map((protocol) => (
-            <option key={protocol} value={protocol}>
-              {protocol}
-            </option>
+      <fieldset className="agent-dsh-fields__routes" disabled={disabled}>
+        <legend>{t("agents.dsh.routes")}</legend>
+        <p className="agent-dsh-fields__hint">{t("agents.dsh.routesNote")}</p>
+        <ul>
+          {deriveDshRoutes(draft.models, details).map((route) => (
+            <li key={route.route_key}>
+              <code>{route.route_key}</code>
+              <span>{route.api}</span>
+              <span>{route.modelIds.join(", ")}</span>
+            </li>
           ))}
-        </select>
-      </label>
-      <p className="agent-dsh-fields__hint">{t("agents.dsh.protocolNote")}</p>
+        </ul>
+      </fieldset>
 
       <fieldset disabled={disabled}>
         <legend>{t("agents.dsh.models")}</legend>

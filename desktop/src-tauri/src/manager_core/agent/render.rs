@@ -124,8 +124,6 @@ pub fn render_fragments(
                         "dsh profile patches are overridden by the home patch",
                     ));
                 }
-                let base_url = super::dsh::base_url_for(&input.router_base_url, &config.api)
-                    .map_err(|_| render_failed())?;
                 let mut rendered = Vec::with_capacity(config.profiles.len() + 1);
                 for profile in &config.profiles {
                     let path = detail
@@ -140,8 +138,9 @@ pub fn render_fragments(
                             )
                         })?;
                     let document = read_dsh_document(&path)?;
-                    let content = super::dsh::upsert_route(&document, config, &base_url)
-                        .map_err(|error| dsh_edit_failed(&path, error))?;
+                    let content =
+                        super::plan::apply_dsh_routes(&document, config, &input.router_base_url)
+                            .map_err(|error| dsh_edit_failed(&path, error))?;
                     rendered.push(Fragment {
                         agent: *kind,
                         role: "config".into(),
@@ -1036,10 +1035,12 @@ pub fn dsh_edit_failed(path: &str, error: super::dsh::DshEditError) -> Operation
 
 /// Sidecar ownership paths for a managed dsh route.
 pub fn dsh_owned_paths(config: &super::dsh::DshConfig) -> Vec<String> {
-    let mut paths = vec![
-        format!("config.providers.{}", config.route_key),
-        format!("refs.{}", config.api_key_env),
-    ];
+    let mut paths: Vec<String> = config
+        .route_keys()
+        .into_iter()
+        .map(|key| format!("config.providers.{key}"))
+        .collect();
+    paths.push(format!("refs.{}", config.api_key_env));
     paths.sort();
     paths.dedup();
     paths

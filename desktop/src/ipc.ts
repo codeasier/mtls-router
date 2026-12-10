@@ -771,12 +771,25 @@ export interface DshModelConfig {
 }
 
 /** Managed dsh route: one provider entry written into every selected profile. */
+/** dsh request: the manager derives the managed routes from the catalog. */
 export interface DshConfig {
   profiles: string[];
-  route_key: string;
   api_key_env: string;
+  models: DshModelConfig[];
+}
+
+/** One managed provider entry inside a profile patch. */
+export interface DshRouteConfig {
+  route_key: string;
   api: string;
   models: DshModelConfig[];
+}
+
+/** Last applied dsh configuration, read back from the sidecar. */
+export interface DshAppliedConfig {
+  profiles: string[];
+  api_key_env: string;
+  routes: DshRouteConfig[];
 }
 
 export interface DshProfileState {
@@ -803,11 +816,11 @@ export function initializeAgentConfig(
   agents: AgentId[],
   existing: Partial<ModelConfig>,
   preset: Partial<ModelConfig>,
-  existingDsh?: DshConfig | null,
+  existingDsh?: DshAppliedConfig | null,
 ): {
   config: ModelConfig;
   sources: Record<AgentId, InitializationSource>;
-  dsh: DshConfig | null;
+  dsh: DshAppliedConfig | null;
 } {
   const config: ModelConfig = { version: 1 };
   const sources: Record<AgentId, InitializationSource> = {
@@ -910,7 +923,7 @@ export interface AgentModelsResult {
     unavailable_models: Partial<Record<AgentId, string[]>>;
     drifted_agents: AgentId[];
     /** Last applied dsh route, read back from the sidecar only. */
-    dsh?: DshConfig | null;
+    dsh?: DshAppliedConfig | null;
   };
   preset: {
     model_config: Partial<ModelConfig>;

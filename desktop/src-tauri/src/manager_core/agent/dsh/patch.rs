@@ -5,7 +5,7 @@
 //! `config.providers`, then splices whole line ranges. Every other byte is
 //! preserved, and anything it cannot prove is refused.
 
-use super::config::{DshConfig, DshModel};
+use super::config::{DshModel, DshRoute};
 use super::constants::{ENTRY_ID, ENTRY_NAME};
 use super::text::{
     block_keys, default_ending, ensure_trailing_newline, join_lines, key_block_end, parse_key,
@@ -175,20 +175,24 @@ fn target_row<'a>(rows: &'a [Row], lines: &[Line]) -> Result<Option<&'a Row>, Ds
     }
 }
 
-fn render_route(config: &DshConfig, base_url: &str, indent: usize, ending: &str) -> Vec<Line> {
-    let normalized = config.normalized();
+fn render_route(
+    route: &DshRoute,
+    api_key_env: &str,
+    base_url: &str,
+    indent: usize,
+    ending: &str,
+) -> Vec<Line> {
+    let mut models = route.models.clone();
+    models.sort_by(|left, right| left.id.cmp(&right.id));
     let pad = " ".repeat(indent);
     let mut out = vec![
-        Line::new(format!("{pad}{}:", normalized.route_key), ending),
-        Line::new(
-            format!("{pad}  apiKeyEnv: {}", quote(&normalized.api_key_env)),
-            ending,
-        ),
-        Line::new(format!("{pad}  api: {}", quote(&normalized.api)), ending),
+        Line::new(format!("{pad}{}:", route.route_key), ending),
+        Line::new(format!("{pad}  apiKeyEnv: {}", quote(api_key_env)), ending),
+        Line::new(format!("{pad}  api: {}", quote(&route.api)), ending),
         Line::new(format!("{pad}  baseURL: {}", quote(base_url)), ending),
         Line::new(format!("{pad}  models:"), ending),
     ];
-    for model in &normalized.models {
+    for model in &models {
         out.extend(render_model(model, indent + 4, ending));
     }
     out
@@ -213,7 +217,9 @@ fn render_model(model: &DshModel, indent: usize, ending: &str) -> Vec<Line> {
         ending,
     ));
     out.push(Line::new(format!("{inner}input:"), ending));
-    for modality in &model.input {
+    let mut modalities = model.input.clone();
+    modalities.sort();
+    for modality in &modalities {
         out.push(Line::new(
             format!("{}  - {}", " ".repeat(indent + 2), quote(modality)),
             ending,
@@ -237,19 +243,26 @@ fn entry_region(lines: &[Line], row: &Row) -> Result<(), DshEditError> {
 fn upsert_into_row(
     lines: &mut Vec<Line>,
     row: &Row,
-    config: &DshConfig,
+    managed: &DshRoute,
+    api_key_env: &str,
     base_url: &str,
     ending: &str,
 ) -> Result<(), DshEditError> {
     entry_region(lines, row)?;
-    let route_key = config.route_key.as_str();
+    let route_key = managed.route_key.as_str();
     let Some(config_key) = row.key("config") else {
         let pad = " ".repeat(row.key_indent);
         let mut block = vec![
             Line::new(format!("{pad}config:"), ending),
             Line::new(format!("{pad}  providers:"), ending),
         ];
-        block.extend(render_route(config, base_url, row.key_indent + 4, ending));
+        block.extend(render_route(
+            managed,
+            api_key_env,
+            base_url,
+            row.key_indent + 4,
+            ending,
+        ));
         let insert_at = row.end;
         lines.splice(insert_at..insert_at, block);
         return Ok(());
@@ -261,7 +274,13 @@ fn upsert_into_row(
     let Some(providers_key) = config_keys.iter().find(|key| key.name == "providers") else {
         let pad = " ".repeat(config_indent);
         let mut block = vec![Line::new(format!("{pad}providers:"), ending)];
-        block.extend(render_route(config, base_url, config_indent + 2, ending));
+        block.extend(render_route(
+            managed,
+            api_key_env,
+            base_url,
+            config_indent + 2,
+            ending,
+        ));
         let insert_at = config_last + 1;
         lines.splice(insert_at..insert_at, block);
         return Ok(());
@@ -280,11 +299,11 @@ fn upsert_into_row(
                 .unwrap_or(row.end);
             let end = key_block_end(lines, route.line, next_key, providers_indent);
             reject_js_expressions(&lines[route.line..=end])?;
-            let block = render_route(config, base_url, providers_indent, ending);
+            let block = render_route(managed, api_key_env, base_url, providers_indent, ending);
             lines.splice(route.line..=end, block);
         }
         None => {
-            let block = render_route(config, base_url, providers_indent, ending);
+            let block = render_route(managed, api_key_env, base_url, providers_indent, ending);
             let insert_at = providers_last + 1;
             lines.splice(insert_at..insert_at, block);
         }
@@ -294,7 +313,8 @@ fn upsert_into_row(
 
 pub fn upsert_route(
     document: &str,
-    config: &DshConfig,
+    managed: &DshRoute,
+    api_key_env: &str,
     base_url: &str,
 ) -> Result<String, DshEditError> {
     let mut lines = split_lines(document);
@@ -307,13 +327,13 @@ pub fn upsert_route(
                 Line::new("  config:", ending.clone()),
                 Line::new("    providers:", ending.clone()),
             ];
-            block.extend(render_route(config, base_url, 6, &ending));
+            block.extend(render_route(managed, api_key_env, base_url, 6, &ending));
             ensure_trailing_newline(&mut lines, &ending);
             lines.extend(block);
         }
         Some(row) => {
             let row = row.clone();
-            upsert_into_row(&mut lines, &row, config, base_url, &ending)?;
+            upsert_into_row(&mut lines, &row, managed, api_key_env, base_url, &ending)?;
         }
     }
     Ok(join_lines(&lines))
@@ -437,11 +457,11 @@ pub fn validate_document(document: &str) -> Result<(), DshEditError> {
 mod tests {
     use super::*;
 
-    fn config() -> DshConfig {
-        DshConfig {
-            profiles: vec!["desktop".to_owned()],
+    const REF: &str = "CODEASIER_ROUTER_KEY";
+
+    fn config() -> DshRoute {
+        DshRoute {
             route_key: "codeasier-router".to_owned(),
-            api_key_env: "CODEASIER_ROUTER_KEY".to_owned(),
             api: "openai-responses".to_owned(),
             models: vec![DshModel {
                 id: "alias/model".to_owned(),
@@ -456,8 +476,49 @@ mod tests {
     const BASE: &str = "# leading comment\n- id: ui-chat\n  name: '@deepseek-ai/dsh-client-ui-chat'\n  config:\n    theme: dark\n\n- id: llm-pi-ai\n  config:\n    providers:\n      other-route:\n        apiKeyEnv: OTHER\n        api: openai-completions\n        baseURL: https://example.test/v1\n        models:\n          - id: m\n            contextWindow: 1\n            maxTokens: 2\n            input:\n              - text\n# trailing comment\n";
 
     #[test]
+    fn writes_one_block_per_route_and_migrates_legacy_keys() {
+        let chat = DshRoute {
+            route_key: "cRouterChat".to_owned(),
+            api: "openai-completions".to_owned(),
+            models: vec![DshModel {
+                id: "model-a".to_owned(),
+                name: None,
+                context_window: 1,
+                max_tokens: 2,
+                input: vec!["text".to_owned()],
+            }],
+        };
+        let gemini = DshRoute {
+            route_key: "cRouterGemini".to_owned(),
+            api: "google-generative-ai".to_owned(),
+            models: vec![DshModel {
+                id: "model-b".to_owned(),
+                name: None,
+                context_window: 3,
+                max_tokens: 4,
+                input: vec!["text".to_owned()],
+            }],
+        };
+        let legacy = "    providers:\n      codeasier-router:\n        api: openai-responses\n";
+        let base = format!(
+            "- id: llm-pi-ai\n  config:\n{legacy}      other-route:\n        api: openai-completions\n"
+        );
+        let mut document =
+            upsert_route(&base, &chat, REF, "http://127.0.0.1:19099/v1").expect("chat route");
+        document = upsert_route(&document, &gemini, REF, "http://127.0.0.1:19099/v1beta")
+            .expect("gemini route");
+        document = remove_route(&document, "codeasier-router").expect("migrate legacy");
+        assert!(document.contains("cRouterChat:"));
+        assert!(document.contains("cRouterGemini:"));
+        assert!(document.contains("baseURL: \"http://127.0.0.1:19099/v1beta\""));
+        assert!(!document.contains("codeasier-router"));
+        // Foreign routes are untouched.
+        assert!(document.contains("other-route:"));
+    }
+
+    #[test]
     fn appends_entry_to_empty_document() {
-        let out = upsert_route("", &config(), "http://127.0.0.1:19099/v1").expect("upsert");
+        let out = upsert_route("", &config(), REF, "http://127.0.0.1:19099/v1").expect("upsert");
         assert_eq!(
             out,
             "- id: llm-pi-ai\n  config:\n    providers:\n      codeasier-router:\n        apiKeyEnv: \"CODEASIER_ROUTER_KEY\"\n        api: \"openai-responses\"\n        baseURL: \"http://127.0.0.1:19099/v1\"\n        models:\n          - id: \"alias/model\"\n            name: \"Model\"\n            contextWindow: 200000\n            maxTokens: 8192\n            input:\n              - \"image\"\n              - \"text\"\n"
@@ -466,7 +527,7 @@ mod tests {
 
     #[test]
     fn appends_route_and_preserves_everything_else() {
-        let out = upsert_route(BASE, &config(), "http://127.0.0.1:19099/v1").expect("upsert");
+        let out = upsert_route(BASE, &config(), REF, "http://127.0.0.1:19099/v1").expect("upsert");
         assert!(out.starts_with("# leading comment\n- id: ui-chat\n"));
         assert!(out.contains("      other-route:\n        apiKeyEnv: OTHER\n"));
         assert!(out.contains("      codeasier-router:\n"));
@@ -476,17 +537,20 @@ mod tests {
 
     #[test]
     fn is_idempotent() {
-        let once = upsert_route(BASE, &config(), "http://127.0.0.1:19099/v1").expect("upsert");
-        let twice = upsert_route(&once, &config(), "http://127.0.0.1:19099/v1").expect("upsert");
+        let once = upsert_route(BASE, &config(), REF, "http://127.0.0.1:19099/v1").expect("upsert");
+        let twice =
+            upsert_route(&once, &config(), REF, "http://127.0.0.1:19099/v1").expect("upsert");
         assert_eq!(once, twice);
     }
 
     #[test]
     fn replaces_existing_route_block_only() {
-        let first = upsert_route(BASE, &config(), "http://127.0.0.1:19099/v1").expect("upsert");
+        let first =
+            upsert_route(BASE, &config(), REF, "http://127.0.0.1:19099/v1").expect("upsert");
         let mut changed = config();
         changed.models[0].max_tokens = 4_096;
-        let second = upsert_route(&first, &changed, "http://127.0.0.1:19099/v1").expect("upsert");
+        let second =
+            upsert_route(&first, &changed, REF, "http://127.0.0.1:19099/v1").expect("upsert");
         assert!(second.contains("maxTokens: 4096"));
         assert!(!second.contains("maxTokens: 8192"));
         assert!(second.contains("      other-route:\n"));
@@ -496,7 +560,7 @@ mod tests {
     #[test]
     fn removes_only_the_managed_route() {
         let with_route =
-            upsert_route(BASE, &config(), "http://127.0.0.1:19099/v1").expect("upsert");
+            upsert_route(BASE, &config(), REF, "http://127.0.0.1:19099/v1").expect("upsert");
         let cleaned = remove_route(&with_route, "codeasier-router").expect("remove");
         assert!(!cleaned.contains("codeasier-router"));
         assert!(cleaned.contains("      other-route:\n"));
@@ -511,7 +575,8 @@ mod tests {
     #[test]
     fn adds_config_section_when_entry_has_none() {
         let document = "- id: llm-pi-ai\n";
-        let out = upsert_route(document, &config(), "http://127.0.0.1:19099/v1").expect("upsert");
+        let out =
+            upsert_route(document, &config(), REF, "http://127.0.0.1:19099/v1").expect("upsert");
         assert!(out.starts_with("- id: llm-pi-ai\n  config:\n    providers:\n"));
         assert!(has_route(&out, "codeasier-router").expect("has"));
     }
@@ -519,7 +584,8 @@ mod tests {
     #[test]
     fn adds_providers_section_when_config_has_none() {
         let document = "- id: llm-pi-ai\n  config:\n    other: 1\n";
-        let out = upsert_route(document, &config(), "http://127.0.0.1:19099/v1").expect("upsert");
+        let out =
+            upsert_route(document, &config(), REF, "http://127.0.0.1:19099/v1").expect("upsert");
         assert!(out.contains("    other: 1\n    providers:\n"));
         assert!(has_route(&out, "codeasier-router").expect("has"));
     }
@@ -576,8 +642,8 @@ mod tests {
             ("empty row", "-\n", "malformed_row"),
         ];
         for (name, document, rule) in cases {
-            let error =
-                upsert_route(document, &config(), "http://127.0.0.1:19099/v1").expect_err(name);
+            let error = upsert_route(document, &config(), REF, "http://127.0.0.1:19099/v1")
+                .expect_err(name);
             assert_eq!(error.rule(), *rule, "{name}");
         }
     }
@@ -585,7 +651,8 @@ mod tests {
     #[test]
     fn preserves_crlf_and_unicode() {
         let document = "- id: llm-pi-ai\r\n  config:\r\n    providers:\r\n      other: \"值\"\r\n";
-        let out = upsert_route(document, &config(), "http://127.0.0.1:19099/v1").expect("upsert");
+        let out =
+            upsert_route(document, &config(), REF, "http://127.0.0.1:19099/v1").expect("upsert");
         assert!(out.contains("\r\n      other: \"值\"\r\n"));
         assert!(out.contains("\r\n      codeasier-router:\r\n"));
         assert!(!out.contains("\n      codeasier-router:\n"));

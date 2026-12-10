@@ -218,9 +218,7 @@ impl FileRender {
             Self::CodexAuthFragment => render_codex_auth_fragment(key, None),
             Self::DshPatch { document } => {
                 let config = input.dsh.as_ref().ok_or_else(missing_section)?;
-                let base_url = super::dsh::base_url_for(&input.router_base_url, &config.api)
-                    .map_err(|_| dsh_render_failed())?;
-                super::dsh::upsert_route(document, config, &base_url)
+                apply_dsh_routes(document, config, &input.router_base_url)
                     .map(String::into_bytes)
                     .map_err(|_| dsh_render_failed())
             }
@@ -457,7 +455,7 @@ pub struct PreviewRequest {
     pub modes: HashMap<Agent, ConfigMode>,
     pub catalog_token: String,
     pub model_config: Vec<u8>,
-    pub dsh: Option<super::dsh::DshConfig>,
+    pub dsh: Option<super::dsh::DshRequest>,
 }
 
 #[derive(Clone, Debug)]
@@ -471,7 +469,7 @@ pub struct WriteRequest {
     pub model_config: Vec<u8>,
     pub approve_managed_overwrite: bool,
     pub approve_codex_auth_change: bool,
-    pub dsh: Option<super::dsh::DshConfig>,
+    pub dsh: Option<super::dsh::DshRequest>,
     /// Catalog snapshot in effect at write time, recorded as the drift baseline.
     pub baseline_details: Vec<crate::manager_core::modelcatalog::ModelDetails>,
 }
@@ -625,6 +623,31 @@ pub fn managed_namespace(kind: Agent, role: &str) -> &'static str {
         Agent::Dsh if role == "auth" => "/refs",
         Agent::Dsh => "/config/providers",
     }
+}
+
+/// Upsert every managed route into a profile patch and migrate away the route
+/// keys earlier writes left behind.
+pub fn apply_dsh_routes(
+    document: &str,
+    config: &super::dsh::DshConfig,
+    router_base_url: &str,
+) -> Result<String, super::dsh::DshEditError> {
+    let mut result = document.to_owned();
+    for route in &config.routes {
+        let base_url = super::dsh::base_url_for(router_base_url, &route.api)
+            .map_err(|_| super::dsh::DshEditError::new("base_url"))?;
+        result = super::dsh::upsert_route(&result, route, &config.api_key_env, &base_url)?;
+    }
+    let current = config.route_keys();
+    for key in super::dsh::MANAGED_ROUTE_KEYS
+        .iter()
+        .chain(super::dsh::LEGACY_ROUTE_KEYS.iter())
+    {
+        if !current.iter().any(|value| value == key) {
+            result = super::dsh::remove_route(&result, key)?;
+        }
+    }
+    Ok(result)
 }
 
 pub fn plan_file<'a>(files: &'a [PlannedFile], kind: Agent, role: &str) -> Option<&'a PlannedFile> {

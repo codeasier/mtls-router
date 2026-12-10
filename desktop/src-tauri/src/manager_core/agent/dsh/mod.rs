@@ -13,7 +13,10 @@ mod patch;
 mod text;
 mod url;
 
-pub use config::{DshConfig, DshModel};
+pub use config::{
+    is_managed_route_key, route_for_protocol, DshConfig, DshModel, DshRequest, DshRoute,
+    LEGACY_ROUTE_KEYS, MANAGED_ROUTE_KEYS,
+};
 pub use constants::{
     dsh_max_files, is_catalog_provider_id, is_supported_modality, is_supported_protocol,
     valid_credential_ref, valid_model_id, valid_model_name, valid_profile_name, valid_route_key,

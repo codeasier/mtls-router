@@ -1048,6 +1048,9 @@ export const zhCN = {
   "agents.dsh.protocolPlaceholder": "请选择协议",
   "agents.dsh.protocolNote":
     "协议需手动选择：目录暂未提供可用的协议推导（9router issue #45）。",
+  "agents.dsh.routes": "受管 route（按目录建议协议派生）",
+  "agents.dsh.routesNote":
+    "route key 与协议由每个模型的目录建议协议派生，不需要手填。",
   "agents.dsh.models": "模型",
   "agents.dsh.noModels": "至少需要一个模型。",
   "agents.dsh.modelName": "显示名",

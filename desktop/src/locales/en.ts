@@ -1164,6 +1164,9 @@ export const en: Record<TranslationKey, string> = {
   "agents.dsh.protocolPlaceholder": "Select a protocol",
   "agents.dsh.protocolNote":
     "Protocol stays a manual choice: the catalog cannot derive it yet (9router issue #45).",
+  "agents.dsh.routes": "Managed routes (derived from the catalog protocol)",
+  "agents.dsh.routesNote":
+    "Route keys and protocols are derived from each model's catalog-recommended protocol; nothing to fill in by hand.",
   "agents.dsh.models": "Models",
   "agents.dsh.noModels": "At least one model is required.",
   "agents.dsh.modelName": "Display name",

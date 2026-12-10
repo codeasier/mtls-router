@@ -1,4 +1,5 @@
 import type {
+  DshAppliedConfig,
   DshConfig,
   DshInputModality,
   DshModelConfig,
@@ -179,13 +180,8 @@ export type DshValidationError =
   | "profiles.unknown"
   | "profiles.invalid"
   | "profiles.unwritable"
-  | "routeKey.required"
-  | "routeKey.invalid"
-  | "routeKey.reserved"
   | "ref.required"
   | "ref.invalid"
-  | "api.required"
-  | "api.unsupported"
   | "models.required"
   | "models.tooMany"
   | "models.duplicateId"
@@ -233,17 +229,8 @@ export function validateDshConfig(
     }
   }
 
-  if (config.route_key.length === 0) errors.push("routeKey.required");
-  else if (!isValidDshRouteKey(config.route_key))
-    errors.push("routeKey.invalid");
-  else if (isDshCatalogProviderId(config.route_key))
-    errors.push("routeKey.reserved");
-
   if (config.api_key_env.length === 0) errors.push("ref.required");
   else if (!isValidDshRef(config.api_key_env)) errors.push("ref.invalid");
-
-  if (config.api.length === 0) errors.push("api.required");
-  else if (!isDshSupportedProtocol(config.api)) errors.push("api.unsupported");
 
   if (config.models.length === 0) {
     errors.push("models.required");
@@ -452,9 +439,7 @@ export function dshModelDraftFromConfig(model: DshModelConfig): DshModelDraft {
 export function normalizeDshConfig(config: DshConfig): DshConfig {
   return {
     profiles: [...config.profiles].sort(),
-    route_key: config.route_key,
     api_key_env: config.api_key_env,
-    api: config.api,
     models: [...config.models]
       .map((model) => ({ ...model, input: [...model.input].sort() }))
       .sort((left, right) =>
@@ -472,24 +457,67 @@ export function isDshDirty(left: DshConfig, right: DshConfig): boolean {
 
 export interface DshDraft {
   profiles: string[];
-  route_key: string;
   api_key_env: string;
-  api: string;
   models: DshModelDraft[];
+}
+
+/** Managed route the manager will derive for a set of models. */
+export interface DshRoutePreview {
+  route_key: string;
+  api: string;
+  modelIds: string[];
+}
+
+/** Route key and dsh protocol for a catalog protocol id; mirrors Rust. */
+export function dshRouteForProtocol(protocol: string | undefined): {
+  route_key: string;
+  api: string;
+} {
+  switch (protocol) {
+    case "openai-resp":
+    case "openai-responses":
+      return { route_key: "cRouterResp", api: "openai-responses" };
+    case "anthropic-msg":
+    case "anthropic-messages":
+      return { route_key: "cRouterMsg", api: "anthropic-messages" };
+    case "google":
+    case "google-generative-ai":
+      return { route_key: "cRouterGemini", api: "google-generative-ai" };
+    default:
+      return { route_key: "cRouterChat", api: "openai-completions" };
+  }
+}
+
+/** Routes the manager derives for these models, grouped by protocol. */
+export function deriveDshRoutes(
+  models: Array<{ id: string }>,
+  details: ModelDetails[] | undefined,
+): DshRoutePreview[] {
+  const groups = new Map<string, DshRoutePreview>();
+  for (const model of models) {
+    const detail = details?.find((entry) => entry.id === model.id);
+    const route = dshRouteForProtocol(
+      detail?.recommended_protocol ?? detail?.protocols?.[0],
+    );
+    const existing = groups.get(route.route_key);
+    if (existing) existing.modelIds.push(model.id);
+    else groups.set(route.route_key, { ...route, modelIds: [model.id] });
+  }
+  return [...groups.values()].sort((left, right) =>
+    left.route_key < right.route_key ? -1 : 1,
+  );
 }
 
 export function defaultDshDraft(
   state: DshState | undefined,
-  existing: DshConfig | null | undefined,
+  applied: DshAppliedConfig | null | undefined,
   models: string[],
 ): DshDraft {
-  if (existing) {
+  if (applied) {
     return {
-      profiles: [...existing.profiles],
-      route_key: existing.route_key,
-      api_key_env: existing.api_key_env,
-      api: existing.api,
-      models: existing.models.map(dshModelDraftFromConfig),
+      profiles: [...applied.profiles],
+      api_key_env: applied.api_key_env,
+      models: models.map((id) => emptyDshModelDraft(id)),
     };
   }
   const available = selectableDshProfiles(state);
@@ -500,11 +528,19 @@ export function defaultDshDraft(
     : (available[0]?.name ?? DSH_DEFAULT_PROFILE);
   return {
     profiles: available.length > 0 ? [preferred] : [],
-    route_key: DSH_DEFAULT_ROUTE_KEY,
     api_key_env: DSH_DEFAULT_REF,
-    // 9router issue #45 keeps protocol selection manual until it lands.
-    api: "",
     models: models.map((id) => emptyDshModelDraft(id)),
+  };
+}
+
+/** Draft that reproduces a previously applied configuration. */
+export function dshDraftFromApplied(applied: DshAppliedConfig): DshDraft {
+  return {
+    profiles: [...applied.profiles],
+    api_key_env: applied.api_key_env,
+    models: applied.routes
+      .flatMap((route) => route.models)
+      .map(dshModelDraftFromConfig),
   };
 }
 
@@ -512,9 +548,7 @@ export function defaultDshDraft(
 export function dshDraftFromConfig(config: DshConfig): DshDraft {
   return {
     profiles: [...config.profiles],
-    route_key: config.route_key,
     api_key_env: config.api_key_env,
-    api: config.api,
     models: config.models.map(dshModelDraftFromConfig),
   };
 }
@@ -522,9 +556,7 @@ export function dshDraftFromConfig(config: DshConfig): DshDraft {
 export function buildDshConfig(draft: DshDraft): DshConfig {
   return {
     profiles: [...draft.profiles],
-    route_key: draft.route_key,
     api_key_env: draft.api_key_env,
-    api: draft.api,
     models: draft.models.map(buildDshModel),
   };
 }

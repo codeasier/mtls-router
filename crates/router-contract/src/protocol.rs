@@ -288,9 +288,7 @@ pub struct DshModelParams {
 #[serde(deny_unknown_fields)]
 pub struct DshParams {
     pub profiles: Vec<String>,
-    pub route_key: String,
     pub api_key_env: String,
-    pub api: String,
     pub models: Vec<DshModelParams>,
 }
 
@@ -533,11 +531,11 @@ mod tests {
         assert!(write.dsh.is_none());
 
         // Present field round-trips on both sides.
+        // Routes are derived by the manager from the catalog protocols, so the
+        // request carries only profiles, the shared reference, and the models.
         let dsh = json!({
             "profiles": ["desktop"],
-            "route_key": "codeasier-router",
             "api_key_env": "CODEASIER_ROUTER_API_KEY",
-            "api": "openai-responses",
             "models": [{
                 "id": "model-a",
                 "context_window": 1000,

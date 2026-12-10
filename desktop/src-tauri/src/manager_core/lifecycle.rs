@@ -19,7 +19,7 @@ use crate::protocol::{
 };
 use crate::redaction::{bound_text, sanitize_text, MAX_DIAGNOSTICS_SIZE};
 
-use super::agent::dsh::{DshConfig, DshModel};
+use super::agent::dsh::{DshModel, DshRequest};
 use super::agent::{
     isolated_service, validate_refreshed_models, AgentService, ConfigMode, PreviewRequest,
     TrustedCatalog, WriteRequest,
@@ -958,15 +958,13 @@ fn map_usage(snapshot: &crate::manager_core::apikeyusage::Snapshot) -> APIKeyUsa
 }
 
 /// Convert the wire dsh parameters into the Rust-only route configuration.
-fn dsh_config(params: Option<&DshParams>) -> Result<Option<DshConfig>, ProtocolError> {
+fn dsh_config(params: Option<&DshParams>) -> Result<Option<DshRequest>, ProtocolError> {
     let Some(params) = params else {
         return Ok(None);
     };
-    let config = DshConfig {
+    let request = DshRequest {
         profiles: params.profiles.clone(),
-        route_key: params.route_key.clone(),
         api_key_env: params.api_key_env.clone(),
-        api: params.api.clone(),
         models: params
             .models
             .iter()
@@ -979,10 +977,14 @@ fn dsh_config(params: Option<&DshParams>) -> Result<Option<DshConfig>, ProtocolE
             })
             .collect(),
     };
-    config.validate().map_err(|error| {
-        invalid_params(&format!("dsh configuration is invalid: {}", error.rule))
-    })?;
-    Ok(Some(config))
+    // Routes are derived from the catalog protocols inside the service, so only
+    // the request shape is checked here.
+    if request.profiles.is_empty() || request.models.is_empty() {
+        return Err(invalid_params(
+            "dsh configuration is invalid: empty selection",
+        ));
+    }
+    Ok(Some(request))
 }
 
 fn parse_agents(
