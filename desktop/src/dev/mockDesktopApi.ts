@@ -24,8 +24,6 @@ import {
   cleanupPreviewFor,
   dshPreviewFor,
   fixtureDshConfig,
-  fixtureModelDetails,
-  fixtureModels,
   fixtureAbsentStatus,
   fixtureConfigs,
   fixtureCredentialAbsent,
@@ -39,6 +37,8 @@ import {
   initialStatusForMockScenario,
   mockCommandError,
   parseMockScenario,
+  probeResultForScenario,
+  resolveMockProbeScenarioFromLocation,
   previewFor,
   resolveMockScenarioFromLocation,
   snapshotForMockScenario,
@@ -335,12 +335,7 @@ export function createMockDesktopApi(
       if (currentScenario() === "protocol-error") {
         throw mockCommandError("AGENT_MODELS_UNAVAILABLE");
       }
-      return {
-        status: "ok" as const,
-        models: [...fixtureModels],
-        model_details: fixtureModelDetails,
-        catalog_update: { baseline: "undeterminable" },
-      };
+      return probeResultForScenario(resolveMockProbeScenarioFromLocation());
     },
     discoverModels: async (agents) => {
       if (currentScenario() === "protocol-error") {

@@ -4,6 +4,9 @@ import { createMockDesktopApi, setMockScenario } from "./mockDesktopApi";
 import {
   fixtureAbsentStatus,
   fixtureOwnedStatus,
+  parseMockProbeScenario,
+  probeResultForScenario,
+  resolveMockProbeScenarioFromLocation,
   type MockScenario,
 } from "./fixtures";
 
@@ -121,6 +124,42 @@ describe("createMockDesktopApi", () => {
       ).rejects.toMatchObject({ code: expectedCode });
     },
   );
+
+  it("probes the catalog read-only for every probe scenario", async () => {
+    const api = createMockDesktopApi({ initialStatus: fixtureAbsentStatus });
+    const ok = await api.probeAgentCatalog();
+    expect(ok.status).toBe("ok");
+    expect(ok.catalog_update?.baseline).toBe("present");
+
+    expect(probeResultForScenario("no-credential").status).toBe("unconfirmed");
+    expect(probeResultForScenario("router-unreachable").status).toBe(
+      "unconfirmed",
+    );
+    expect(probeResultForScenario("no-baseline").catalog_update?.baseline).toBe(
+      "missing",
+    );
+    expect(
+      probeResultForScenario("corrupt-baseline").catalog_update?.baseline,
+    ).toBe("undeterminable");
+    expect(probeResultForScenario("drift").catalog_update?.drifted).toEqual([
+      { id: "mock-claude", fields: ["context_window", "max_output"] },
+    ]);
+    expect(probeResultForScenario("missing").catalog_update?.missing).toEqual([
+      "mock-claude",
+    ]);
+    expect(probeResultForScenario("added").catalog_update?.added).toEqual([
+      "mock-new",
+    ]);
+    // Absent details never count as drift.
+    const noDetails = probeResultForScenario("no-details");
+    expect(noDetails.model_details).toEqual([]);
+    expect(noDetails.catalog_update?.drifted).toBeUndefined();
+    expect(parseMockProbeScenario("drift")).toBe("drift");
+    expect(parseMockProbeScenario("nonsense")).toBe("ok");
+    expect(resolveMockProbeScenarioFromLocation("?mockProbe=added")).toBe(
+      "added",
+    );
+  });
 
   it("rejects unknown flow ids and stale revision tokens", async () => {
     const api = createMockDesktopApi();

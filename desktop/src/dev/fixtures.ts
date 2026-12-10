@@ -1,4 +1,5 @@
 import type {
+  AgentCatalogProbeResult,
   AgentDetection,
   AgentCleanupPreview,
   AgentFileEffect,
@@ -512,6 +513,124 @@ export function resolveMockScenarioFromLocation(
     return parseMockScenario(params.get("mockScenario"));
   } catch {
     return "success";
+  }
+}
+
+/**
+ * Read-only catalog probe scenarios for the dev mock, selected with
+ * `?mockProbe=`. They mirror every state the real probe can report so manual
+ * acceptance can exercise each one without a router.
+ */
+export type MockProbeScenario =
+  | "ok"
+  | "drift"
+  | "missing"
+  | "added"
+  | "no-details"
+  | "no-credential"
+  | "router-unreachable"
+  | "no-baseline"
+  | "corrupt-baseline";
+
+export const MOCK_PROBE_SCENARIOS: readonly MockProbeScenario[] = [
+  "ok",
+  "drift",
+  "missing",
+  "added",
+  "no-details",
+  "no-credential",
+  "router-unreachable",
+  "no-baseline",
+  "corrupt-baseline",
+] as const;
+
+export function parseMockProbeScenario(
+  raw: string | null | undefined,
+): MockProbeScenario {
+  if (raw && (MOCK_PROBE_SCENARIOS as readonly string[]).includes(raw)) {
+    return raw as MockProbeScenario;
+  }
+  return "ok";
+}
+
+export function resolveMockProbeScenarioFromLocation(
+  search = typeof window !== "undefined" ? window.location.search : "",
+): MockProbeScenario {
+  try {
+    const params = new URLSearchParams(search);
+    return parseMockProbeScenario(params.get("mockProbe"));
+  } catch {
+    return "ok";
+  }
+}
+
+export function probeResultForScenario(
+  scenario: MockProbeScenario,
+): AgentCatalogProbeResult {
+  const models = [...fixtureModels];
+  const details = fixtureModelDetails;
+  switch (scenario) {
+    case "no-credential":
+    case "router-unreachable":
+      return { status: "unconfirmed" };
+    case "no-baseline":
+      return {
+        status: "ok",
+        models,
+        model_details: details,
+        catalog_update: { baseline: "missing" },
+      };
+    case "corrupt-baseline":
+      return {
+        status: "ok",
+        models,
+        model_details: details,
+        catalog_update: { baseline: "undeterminable" },
+      };
+    case "drift":
+      return {
+        status: "ok",
+        models,
+        model_details: details.map((detail) =>
+          detail.id === "mock-claude"
+            ? { ...detail, context_window: 400000, max_output: 16384 }
+            : detail,
+        ),
+        catalog_update: {
+          baseline: "present",
+          drifted: [
+            { id: "mock-claude", fields: ["context_window", "max_output"] },
+          ],
+        },
+      };
+    case "missing":
+      return {
+        status: "ok",
+        models: models.filter((id) => id !== "mock-claude"),
+        model_details: details.filter((detail) => detail.id !== "mock-claude"),
+        catalog_update: { baseline: "present", missing: ["mock-claude"] },
+      };
+    case "added":
+      return {
+        status: "ok",
+        models: [...models, "mock-new"],
+        model_details: [...details, { id: "mock-new" }],
+        catalog_update: { baseline: "present", added: ["mock-new"] },
+      };
+    case "no-details":
+      return {
+        status: "ok",
+        models,
+        model_details: [],
+        catalog_update: { baseline: "present" },
+      };
+    default:
+      return {
+        status: "ok",
+        models,
+        model_details: details,
+        catalog_update: { baseline: "present" },
+      };
   }
 }
 
