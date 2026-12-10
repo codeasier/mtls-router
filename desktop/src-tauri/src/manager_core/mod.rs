@@ -51,6 +51,7 @@ pub use lifecycle::{
     last_lines, merge_log_lines, Backend, Manager, DEFAULT_LOG_LINES, MAX_LOG_LINE_BYTES,
 };
 pub use metadata::{info, validate_production, ArtifactIdentity};
+pub use modelcatalog::{Catalog, ModelDetails, ThinkingRange};
 pub use occupant::{
     CallContext, OccupantConfig, OccupantDependencies, OccupantError, OccupantService,
 };

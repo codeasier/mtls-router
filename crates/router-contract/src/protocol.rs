@@ -267,6 +267,8 @@ pub struct AgentModelsParams {
     pub owner: RouterOwner,
     pub agents: Vec<String>,
     pub api_key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub probe: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

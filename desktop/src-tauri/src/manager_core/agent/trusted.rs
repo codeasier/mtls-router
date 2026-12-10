@@ -1,5 +1,6 @@
 use crate::manager_core::apikeyusage::Snapshot;
 use crate::manager_core::errors::closed_error;
+use crate::manager_core::modelcatalog::ModelDetails;
 use crate::protocol::{ErrorCode, ProtocolError};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -13,6 +14,7 @@ pub struct TrustedBinding {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TrustedModels {
     pub models: Vec<String>,
+    pub details: Vec<ModelDetails>,
     pub binding: TrustedBinding,
 }
 

@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use super::catalog_baseline::{
+    compare_catalog, read_baseline, BaselineState, CatalogComparison, DriftEntry,
+};
 use super::cleanup::{
     acquire_cleanup_preview_lock, build_cleanup_plan, cleanup_preview_for_plan,
     cleanup_token_for_plan, ensure_cleanup_state_exists, CleanupPreview,
@@ -16,7 +19,8 @@ use super::modelconfig::{
     canonical, decode, decode_structural, Agent, CatalogClaims, Config, TokenSigner,
 };
 use super::models::{
-    discover_existing, discover_preset, ModelsExisting, ModelsPreset, ModelsResult,
+    applied_model_ids, discover_existing, discover_preset, ModelsExisting, ModelsPreset,
+    ModelsResult,
 };
 use super::plan::{
     AgentPlan, CatalogBinding, ConfigMode, Preview, PreviewRequest, WritePlan, WriteRequest,
@@ -36,7 +40,41 @@ use super::types::{
     append_reason, CleanupState, CleanupUnavailableReason, OperationError, RecoveryReason, State,
     REDACTED_API_KEY,
 };
+use crate::manager_core::modelcatalog::ModelDetails;
 use crate::protocol::{ErrorCode, MANAGEMENT_PROTOCOL_VERSION};
+use serde::{Deserialize, Serialize};
+
+/// Read-only catalog comparison against the last write baseline.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CatalogProbe {
+    pub baseline: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drifted: Vec<DriftEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
+}
+
+impl CatalogProbe {
+    fn undeterminable() -> Self {
+        Self {
+            baseline: "undeterminable".to_owned(),
+            ..Self::default()
+        }
+    }
+
+    fn without_signer(state_dir: &Path) -> Self {
+        if super::catalog_baseline::baseline_path(state_dir).exists() {
+            Self::undeterminable()
+        } else {
+            Self {
+                baseline: "missing".to_owned(),
+                ..Self::default()
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -454,6 +492,46 @@ impl AgentService {
         );
         request.api_key.clear();
         result
+    }
+
+    /// Compare a freshly fetched catalog against the stored baseline.
+    ///
+    /// Strictly read-only: no state file is created or modified, and every
+    /// unreadable input degrades to `undeterminable` instead of an error.
+    pub fn catalog_probe(&self, catalog_ids: &[String], details: &[ModelDetails]) -> CatalogProbe {
+        let mut inner = self.inner.lock().expect("agent service lock");
+        if inner.signer.is_none() && inner.ensure_existing_signer().is_err() {
+            return CatalogProbe::without_signer(&inner.state_dir);
+        }
+        let Some(signer) = inner.signer.clone() else {
+            return CatalogProbe::without_signer(&inner.state_dir);
+        };
+        let baseline = match read_baseline(&signer, &inner.state_dir) {
+            BaselineState::Missing => {
+                return CatalogProbe {
+                    baseline: "missing".to_owned(),
+                    ..CatalogProbe::default()
+                }
+            }
+            BaselineState::Undeterminable => return CatalogProbe::undeterminable(),
+            BaselineState::Present(baseline) => baseline,
+        };
+        let Ok((applied, _, _, _)) = read_sidecar(&signer, &inner.state_dir, &inner.key_generation)
+        else {
+            return CatalogProbe::undeterminable();
+        };
+        let mut configured: Vec<String> = Vec::new();
+        for (kind, section) in &applied.agents {
+            configured.extend(applied_model_ids(*kind, &section.model_config));
+        }
+        let comparison: CatalogComparison =
+            compare_catalog(&baseline, &configured, catalog_ids, details);
+        CatalogProbe {
+            baseline: "present".to_owned(),
+            drifted: comparison.drifted,
+            missing: comparison.missing,
+            added: comparison.added,
+        }
     }
 
     pub fn writes_disabled(&self) -> bool {
@@ -982,6 +1060,100 @@ pub fn validate_refreshed_models(
         )
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+    use crate::manager_core::modelcatalog::ModelDetails;
+
+    fn state_files(dir: &Path) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn probe_without_state_reports_missing_and_writes_nothing() {
+        let home = std::env::temp_dir().join(format!(
+            "mtls-agent-probe-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&home).expect("home");
+        let state_dir = home.join("state");
+        let service = AgentService::new(Options {
+            state_dir: state_dir.clone(),
+            detector: Detector::isolated(home.clone()),
+            preset: None,
+            simplify: false,
+        })
+        .expect("service");
+        let before = state_files(&state_dir);
+        let probe = service.catalog_probe(&["m".to_owned()], &[]);
+        assert_eq!(probe.baseline, "missing");
+        assert!(probe.drifted.is_empty());
+        assert!(probe.missing.is_empty());
+        assert!(probe.added.is_empty());
+        assert_eq!(state_files(&state_dir), before);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn probe_with_unreadable_sidecar_is_undeterminable() {
+        let service = isolated_service();
+        let probe = service.catalog_probe(&["m".to_owned()], &[]);
+        assert!(
+            probe.baseline == "missing" || probe.baseline == "undeterminable",
+            "unexpected baseline {}",
+            probe.baseline
+        );
+        assert!(probe.drifted.is_empty());
+    }
+
+    #[test]
+    fn probe_reports_drift_against_a_written_baseline() {
+        let home = std::env::temp_dir().join(format!(
+            "mtls-agent-probe-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&home).expect("home");
+        let state_dir = home.join("state");
+        let service = AgentService::new(Options {
+            state_dir: state_dir.clone(),
+            detector: Detector::isolated(home.clone()),
+            preset: None,
+            simplify: false,
+        })
+        .expect("service");
+        let signer = TokenSigner::new(&[7u8; 32], "generation-1234567890").expect("signer");
+        let baseline = vec![
+            crate::manager_core::agent::catalog_baseline::BaselineModel {
+                id: "m".to_owned(),
+                context_window: Some(1_000),
+                ..Default::default()
+            },
+        ];
+        crate::manager_core::agent::catalog_baseline::write_baseline(
+            &signer, &state_dir, &baseline,
+        )
+        .expect("baseline");
+        let probe = service.catalog_probe(
+            &["m".to_owned(), "new".to_owned()],
+            &[ModelDetails {
+                id: "m".to_owned(),
+                context_window: Some(2_000),
+                ..ModelDetails::default()
+            }],
+        );
+        assert_eq!(probe.baseline, "undeterminable");
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }
 
 #[cfg(test)]

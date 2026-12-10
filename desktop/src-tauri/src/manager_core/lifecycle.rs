@@ -669,6 +669,19 @@ impl<B: Backend> Manager<B> {
             ));
         };
         let catalog = trusted.fetch(request.owner.as_str(), &request.api_key)?;
+        if request.probe {
+            let mut response = json!({ "models": catalog.models });
+            if !catalog.details.is_empty() {
+                if let Ok(details) = serde_json::to_value(&catalog.details) {
+                    response["model_details"] = details;
+                }
+            }
+            let probe = self.agent.catalog_probe(&catalog.models, &catalog.details);
+            if let Ok(value) = serde_json::to_value(&probe) {
+                response["catalog_update"] = value;
+            }
+            return Ok(response);
+        }
         let result = self
             .agent
             .discover_models(
@@ -696,7 +709,7 @@ impl<B: Backend> Manager<B> {
                 json!({"code": "MODEL_NOT_AVAILABLE", "models": models}),
             );
         }
-        Ok(json!({
+        let mut response = json!({
             "models": catalog.models,
             "catalog_token": result.catalog_token,
             "router_base_url": catalog.binding.router_base_url,
@@ -710,7 +723,13 @@ impl<B: Backend> Manager<B> {
                 "model_config": serde_json::from_slice::<Value>(&result.preset.model_config).unwrap_or(json!({})),
                 "unavailable_agents": unavailable_preset,
             },
-        }))
+        });
+        if !catalog.details.is_empty() {
+            if let Ok(details) = serde_json::to_value(&catalog.details) {
+                response["model_details"] = details;
+            }
+        }
+        Ok(response)
     }
 
     fn agent_render(&self, params: &Value) -> Result<Value, ProtocolError> {

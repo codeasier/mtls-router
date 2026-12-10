@@ -23,6 +23,7 @@ pub struct UsageResult {
 #[derive(Debug)]
 pub struct CatalogResult {
     pub models: Vec<String>,
+    pub details: Vec<crate::manager_core::modelcatalog::ModelDetails>,
     pub binding: Binding,
 }
 
@@ -58,11 +59,12 @@ impl Coordinator {
         deadline: Instant,
     ) -> Result<CatalogResult, ProtocolError> {
         let found = self.establish(owner, deadline)?;
-        let models = self
+        let catalog = self
             .channel
-            .fetch(&self.listener, &found, api_key, deadline)?;
+            .fetch_catalog(&self.listener, &found, api_key, deadline)?;
         Ok(CatalogResult {
-            models,
+            models: catalog.models,
+            details: catalog.details,
             binding: self.binding(),
         })
     }
@@ -182,6 +184,7 @@ impl TrustedCatalog for Coordinator {
         )?;
         Ok(TrustedModels {
             models: result.models,
+            details: result.details,
             binding: result.binding.into(),
         })
     }

@@ -251,6 +251,13 @@ fn applied_revisions_match(signer: &TokenSigner, section: &LastAppliedAgent) -> 
     })
 }
 
+/// Model ids a last-applied section references, in stable order.
+pub fn applied_model_ids(kind: Agent, section: &super::modelconfig::JsonValue) -> Vec<String> {
+    decode_applied_section(kind, section)
+        .map(|(_, ids)| ids)
+        .unwrap_or_default()
+}
+
 fn decode_applied_section(
     kind: Agent,
     section: &super::modelconfig::JsonValue,

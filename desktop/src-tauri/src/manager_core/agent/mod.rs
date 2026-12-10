@@ -5,8 +5,10 @@
 
 pub mod modelconfig;
 
+mod catalog_baseline;
 mod cleanup;
 mod detect;
+pub mod dsh;
 mod files;
 #[cfg(not(windows))]
 mod files_unix;
@@ -35,6 +37,10 @@ mod trusted;
 mod types;
 mod url;
 
+pub use catalog_baseline::{
+    baseline_path, compare_catalog, read_baseline, write_baseline, BaselineModel, BaselineState,
+    CatalogBaseline, CatalogComparison, DriftEntry, BASELINE_FILE_NAME,
+};
 pub use cleanup::CleanupPreview;
 pub use detect::{strip_jsonc, Detector};
 pub use models::{ModelsExisting, ModelsPreset, ModelsResult};
