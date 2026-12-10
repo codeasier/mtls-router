@@ -2,6 +2,40 @@
 
 [English](../CHANGELOG.md)
 
+## v0.6.3 - 2026-12-10
+
+本次发布把 Agent 配置改为模型优先：先从 router 模型目录选择模型，再勾选要应用这些模型的 Agent，并在同一个事务中写入全部所选 Agent。目录详情现在会为各 Agent 填充能力字段；只读的目录核对会在写入失败前报告 router 侧变化；dsh 成为第四个受管目标，其 route 按每个模型建议的协议自动派生；受管 provider id 切换到 `cRouter`，旧 `mtls-router` 块在同一写入中迁移。认证刷新可容忍时钟偏差与连接失败，且不会重放可能已被消费的 token；gateway 放行更大的模型请求体，同时不放松认证端点限制。
+
+### 新增
+
+- 模型优先的 Agent 向导：从目录选择任意数量模型并指定一个主模型，勾选要接收这些模型的 Agent，配置各 Agent 原生字段，然后一次预览并一起写入。主模型填充 Codex 的单模型槽、Claude 的 `primary` 与 OpenCode 的 `default_model`；其余模型进入 OpenCode `models` 与 dsh route。更改 Agent 选择会按新集合重新绑定 discovery，并提示移除新目录不再提供的模型。
+- 为所有 Agent 从目录详情推导能力字段：OpenCode 的 limit、modality、reasoning 与 tool call，Claude 的 context 与 max output，Codex 的 context window，以及 dsh 的 route 模型。推导只填未定义字段；每个字段标注来自目录、手动填写或目录未提供，目录刷新或主模型变化不会回退用户已填的值。
+- dsh 成为第四个 Agent 目标，仅由进程内 Rust manager 管理：选择已安装 profile、一个凭据引用名与模型。manager 按每个模型在目录中建议的协议派生 route（`cRouterChat`、`cRouterResp`、`cRouterMsg`、`cRouterGemini`），使用匹配的 dsh 协议与 base URL，向每个所选 profile 的 `cordis.patch.yml` 写入一个 provider entry，并在 `$DSH_HOME/.credentials.yaml` 增加一个引用。其他 route、entry、注释、records 与引用保持不变；一次最多选择 11 个 profile。
+- 只读的 router 目录核对会在流程就绪时执行一次并可手动重试：分别列出能力变化、已配置但被 router 移除的模型，以及 router 新增的模型。目录基线会随 Agent 写入事务一起提交与回滚。采用 router 新值只是一次普通草稿修改，仍需重新预览并写入。核对失败不阻塞配置，只显示「无法确认」或「无法判断」。
+
+### 变更
+
+- 受管 provider id 现在为 `cRouter`。OpenCode 为目录建议的每种协议各写一个 provider 块（`cRouterChat`、`cRouterResp`、`cRouterMsg`、`cRouterGemini`），每块使用自己的 npm 包与 base URL；Codex 使用 `model_providers.cRouter`。旧 `provider.mtls-router`/`model_providers.mtls-router`、旧 `cRouter` 与较长协议名块，以及受管的 `mtls-router/<id>` 根 model 引用会在同一写入事务中迁移；清理同时识别当前与旧 id。dsh 旧写入（包括 `codeasier-router`）的 route key 也会在同一写入中迁移。冻结的 Go 实现仍写 `mtls-router`。
+- Agent 配置改为单页向导，预览、写入与结果都在原页完成，每个可编辑步骤都有明确的下一步操作。步骤改为紧凑文本并用 `aria-current` 标记，目录核对收为单条状态栏，较长的能力标签换行而不再撑开模型行。
+- 导入与导出作用于所选 Agent 集合，一次 `agent.write` 覆盖全部所选 Agent。
+
+### 修复
+
+- 选择多个 Agent 后预览不再无响应：校验现在确认文档恰好包含所选共享 Agent 的 section，再逐一校验各 section，并在文档被拒绝时给出原因，而不是静默返回。
+- 刷新响应允许 30 秒时钟偏差，客户端时钟略慢于服务器时不再丢弃本来有效的访问或刷新窗口。
+- 无法建立连接的刷新会保留会话并稍后重试，因为 token 并未发出；已连接但结果未知的刷新中断不再复用会话，而是要求重新登录，避免重放可能已被消费的 token。
+- 会话已推进后，迟到的 session-expired 反馈会被忽略，不再把当前会话标记为需要刷新。
+- gateway 示例把模型请求体上限改为 64 MiB，并把 16 KiB 限制显式收在认证端点，因此更大的模型请求可以通行，认证面保持更严格的限制。
+
+### 升级说明
+
+- 0.6.2 → 0.6.3：安装整包更新即可；账号会话、模型 API key 与 Agent 文件均保留。
+- 下次 Agent 写入会把受管的 `mtls-router` 与旧 `cRouter*` id 迁移为当前 `cRouter` id；已有预览随之失效，需要重新生成。
+- dsh 仅在检测到其 home 与至少一个已安装 profile 时出现，route、协议与 base URL 由目录派生；dsh 没有 v1 导入/导出或 rebuild 路径，清理只删除受管 route 与凭据引用。
+- 历史 Go CLI、manager、setup 包与既有 release 继续冻结，不重建、不重新发布。
+
+---
+
 ## v0.6.2 - 2026-12-09
 
 本次发布把桌面应用与 Linux CLI 从个人设备客户端证书切换为 GitCode 组织会话，模型 API key 仍是独立凭据。设备通过固定 gateway 登录一次；会话自动刷新、定期复核组织成员资格，服务可达时退出会撤销设备会话。已保存的 API key、Agent 配置与旧身份材料均保留。账号、成员资格与服务可用性故障现在给出不同处置，桌面账号面板移入设置页。
