@@ -24,6 +24,8 @@ import {
   cleanupPreviewFor,
   dshPreviewFor,
   fixtureDshConfig,
+  fixtureModelDetails,
+  fixtureModels,
   fixtureAbsentStatus,
   fixtureConfigs,
   fixtureCredentialAbsent,
@@ -328,6 +330,17 @@ export function createMockDesktopApi(
         throw mockCommandError("AGENT_DETECT_IO");
       }
       return structuredClone(fixtureDetection);
+    },
+    probeAgentCatalog: async () => {
+      if (currentScenario() === "protocol-error") {
+        throw mockCommandError("AGENT_MODELS_UNAVAILABLE");
+      }
+      return {
+        status: "ok" as const,
+        models: [...fixtureModels],
+        model_details: fixtureModelDetails,
+        catalog_update: { baseline: "undeterminable" },
+      };
     },
     discoverModels: async (agents) => {
       if (currentScenario() === "protocol-error") {

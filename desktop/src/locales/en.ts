@@ -1104,6 +1104,23 @@ export const en: Record<TranslationKey, string> = {
     "Only the selected profiles are rewritten; unselected profiles and other routes stay untouched.",
   "agents.dsh.overlayNote":
     "A dsh launcher overlay (--patch and friends) cannot be checked statically; if it overrides the same entry, dsh itself refuses the write.",
+  "agents.catalog.title": "Router catalog check",
+  "agents.catalog.recheck": "Check again",
+  "agents.catalog.checking": "Checking the router catalog…",
+  "agents.catalog.unconfirmed":
+    "Cannot confirm: the router catalog was not fetched. Configuration and writing are unaffected.",
+  "agents.catalog.undeterminable":
+    "Cannot determine: no usable catalog baseline yet (it is recorded after the first successful write).",
+  "agents.catalog.unchanged": "The router catalog matches the last write.",
+  "agents.catalog.drifted": "Capability changes",
+  "agents.catalog.adopt": "Adopt router values",
+  "agents.catalog.notInDraft": "Not used by the current route",
+  "agents.catalog.adoptNote":
+    "Adopting requires a new preview and write before it takes effect.",
+  "agents.catalog.missing": "Configured but removed by the router",
+  "agents.catalog.missingNote":
+    "Preview or write fails while the model is unavailable; pick another model.",
+  "agents.catalog.added": "Models added by the router",
   "agents.dsh.profiles": "Target profiles",
   "agents.dsh.noProfiles": "No profile can be written.",
   "agents.dsh.profileConfigured": "route present",

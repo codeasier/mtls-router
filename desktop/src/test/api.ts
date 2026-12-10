@@ -103,6 +103,7 @@ export function createMockApi(overrides: Partial<DesktopApi> = {}): DesktopApi {
       },
       preset: { model_config: {}, unavailable_agents: {} },
     }),
+    probeAgentCatalog: vi.fn().mockResolvedValue({ status: "unconfirmed" }),
     renderAgentConfig: vi
       .fn()
       .mockResolvedValue({ model_config: { version: 1 }, fragments: [] }),

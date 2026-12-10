@@ -380,6 +380,33 @@ export function refreshDshModelDraft(
   return next;
 }
 
+/**
+ * Adopt freshly fetched router capabilities for one model, clearing the
+ * override flags for the fields the router now reports. Unknown values are
+ * left as they are: adopting must never invent a capability.
+ */
+export function adoptDshModelDraft(
+  draft: DshModelDraft,
+  details: ModelDetails | undefined,
+): DshModelDraft {
+  const derived = deriveDshModel(details);
+  const next: DshModelDraft = {
+    ...draft,
+    overridden: { ...draft.overridden },
+  };
+  if (derived.context_window !== null) {
+    next.context_window = String(derived.context_window);
+    next.overridden.context_window = false;
+  }
+  if (derived.max_tokens !== null) {
+    next.max_tokens = String(derived.max_tokens);
+    next.overridden.max_tokens = false;
+  }
+  next.input = [...derived.input];
+  next.overridden.input = false;
+  return next;
+}
+
 export interface DshModelDraftError {
   context_window: boolean;
   max_tokens: boolean;

@@ -11,6 +11,7 @@ import {
   AgentConfigFields,
   type AgentConfigFieldsHandle,
 } from "./AgentConfigFields";
+import { AgentCatalogUpdate } from "./AgentCatalogUpdate";
 import { AgentDshFields } from "./AgentDshFields";
 import { AgentPreviewPane } from "./AgentPreviewPane";
 import {
@@ -388,6 +389,16 @@ export function AgentPanel({
           </li>
         ))}
       </ol>
+
+      <AgentCatalogUpdate
+        probe={controller.catalogProbe}
+        draftModelIds={
+          controller.dshDraft?.models.map((model) => model.id) ?? []
+        }
+        disabled={!controller.operations.edit}
+        onProbe={() => void controller.probeCatalog()}
+        onAdopt={controller.adoptCatalogValues}
+      />
 
       <div
         className={

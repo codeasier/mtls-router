@@ -25,6 +25,7 @@ import {
 } from "./agentPanelState";
 import { completeAgentDetection, type AgentTarget } from "./agentPresentation";
 import {
+  adoptDshModelDraft,
   buildDshConfig,
   defaultDshDraft,
   dshDraftFromConfig,
@@ -40,12 +41,28 @@ import {
   type AgentModelsResult,
   type AgentPreview,
   type AgentWriteResult,
+  type CatalogUpdate,
   type CredentialSummary,
   type DesktopApi,
   type DshConfig,
   type InitializationSource,
   type ModelConfig,
+  type ModelDetails,
 } from "./ipc";
+
+/** Read-only catalog probe state; never blocks configuration. */
+export interface CatalogProbeState {
+  status: "checking" | "ok" | "unconfirmed";
+  models: string[];
+  details: ModelDetails[];
+  update: CatalogUpdate | null;
+}
+
+function emptyCatalogProbe(
+  status: CatalogProbeState["status"],
+): CatalogProbeState {
+  return { status, models: [], details: [], update: null };
+}
 
 interface OwnedFlow {
   api: DesktopApi;
@@ -89,6 +106,7 @@ interface ControllerSnapshot {
   preview: AgentPreview | null;
   result: AgentWriteResult | null;
   issue: PanelIssue | null;
+  catalogProbe: CatalogProbeState | null;
 }
 
 function emptySnapshot(
@@ -113,6 +131,7 @@ function emptySnapshot(
     preview: null,
     result: null,
     issue: null,
+    catalogProbe: null,
   };
 }
 
@@ -225,6 +244,10 @@ export interface AgentPanelController {
   /** dsh route draft and its validation errors; empty for shared-v1 Agents. */
   dshDraft: DshDraft | null;
   dshErrors: DshValidationError[];
+  /** Read-only catalog probe; `null` until the first probe starts. */
+  catalogProbe: CatalogProbeState | null;
+  probeCatalog(): Promise<void>;
+  adoptCatalogValues(modelId: string): void;
   setConfig(config: ModelConfig): void;
   setDshDraft(draft: DshDraft): void;
   setDraftState(state: AgentConfigDraftState): void;
@@ -446,6 +469,7 @@ export function useAgentPanelController({
       publish({
         ownerApi: api,
         ownerTarget: targetId,
+        catalogProbe: snapshotRef.current.catalogProbe,
         phase: { kind: "editing", refresh: { kind: "idle" } },
         detection: detected,
         credential: summary,
@@ -936,6 +960,79 @@ export function useAgentPanelController({
       : rawOperations;
   const dshErrors = dshErrorsFor(visible.dshDraft, visible.detection);
 
+  /**
+   * Fetch the catalog read-only and compare it with the stored baseline. Every
+   * failure degrades to `unconfirmed`; nothing here can block editing, preview,
+   * or write, and no state is written by the probe itself.
+   */
+  const probeCatalog = async () => {
+    commitSnapshot((current) => ({
+      ...current,
+      catalogProbe: emptyCatalogProbe("checking"),
+    }));
+    let next: CatalogProbeState;
+    try {
+      const result = await api.probeAgentCatalog();
+      next =
+        result.status === "ok"
+          ? {
+              status: "ok",
+              models: result.models ?? [],
+              details: result.model_details ?? [],
+              update: result.catalog_update ?? null,
+            }
+          : emptyCatalogProbe("unconfirmed");
+    } catch {
+      next = emptyCatalogProbe("unconfirmed");
+    }
+    commitSnapshot((current) => ({ ...current, catalogProbe: next }));
+  };
+
+  /**
+   * Adopt freshly fetched router capabilities for one dsh model. Adopting is a
+   * draft edit: it invalidates the preview, so the change still has to go
+   * through preview and write.
+   */
+  const adoptCatalogValues = (modelId: string) => {
+    // Adopting is an ordinary draft edit: it is refused outside the editing
+    // phase, exactly like any other field change.
+    if (
+      auxiliaryOperationRef.current !== null ||
+      !panelOperationAvailability(
+        snapshotRef.current.phase,
+        activeFlowRef.current !== null,
+      ).edit
+    )
+      return;
+    commitSnapshot((current) => {
+      if (!current.dshDraft) return current;
+      const details = current.catalogProbe?.details.find(
+        (entry) => entry.id === modelId,
+      );
+      return {
+        ...current,
+        dshDraft: {
+          ...current.dshDraft,
+          models: current.dshDraft.models.map((model) =>
+            model.id === modelId ? adoptDshModelDraft(model, details) : model,
+          ),
+        },
+        preview: null,
+        result: null,
+        issue: null,
+      };
+    });
+  };
+
+  const probedRef = useRef(false);
+  useEffect(() => {
+    if (probedRef.current || !visible.discovery) return;
+    probedRef.current = true;
+    void probeCatalog();
+    // Probing once per loaded catalog flow; the panel offers a manual re-check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible.discovery]);
+
   useEffect(() => {
     reportDirty(dirty);
   }, [dirty]);
@@ -958,6 +1055,9 @@ export function useAgentPanelController({
     draftState: visible.draftState,
     dshDraft: visible.dshDraft,
     dshErrors,
+    catalogProbe: visible.catalogProbe,
+    probeCatalog,
+    adoptCatalogValues,
     setConfig: (config) => {
       if (
         auxiliaryOperationRef.current !== null ||

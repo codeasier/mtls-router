@@ -991,6 +991,21 @@ export const zhCN = {
     "只会改写被选中的 profile；未选中的 profile 与其他 route 保持原样。",
   "agents.dsh.overlayNote":
     "无法静态检查 dsh 启动器 overlay（--patch 等）；若它覆盖同一 entry，dsh 自身会拒绝写入。",
+  "agents.catalog.title": "router 目录核对",
+  "agents.catalog.recheck": "重新核对",
+  "agents.catalog.checking": "正在核对 router 目录…",
+  "agents.catalog.unconfirmed":
+    "无法确认：router 目录未取到，配置与写入不受影响。",
+  "agents.catalog.undeterminable":
+    "无法判定：还没有可用的目录基线（首次成功写入后才会记录）。",
+  "agents.catalog.unchanged": "router 目录与上次写入时一致。",
+  "agents.catalog.drifted": "能力变化",
+  "agents.catalog.adopt": "采用 router 新值",
+  "agents.catalog.notInDraft": "未用于当前 route",
+  "agents.catalog.adoptNote": "采用后需要重新生成预览并写入才会生效。",
+  "agents.catalog.missing": "已配置但 router 已移除",
+  "agents.catalog.missingNote": "预览或写入会因模型不可用而失败，请改选模型。",
+  "agents.catalog.added": "router 新增模型",
   "agents.dsh.profiles": "目标 profile",
   "agents.dsh.noProfiles": "没有可写入的 profile。",
   "agents.dsh.profileConfigured": "已有 route",

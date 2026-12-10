@@ -32,6 +32,7 @@ export const COMMANDS = {
   openLogLocation: "open_log_location",
   agentDetect: "agent_detect",
   agentModels: "agent_models",
+  agentCatalogProbe: "agent_catalog_probe",
   agentRender: "agent_render",
   agentPreview: "agent_preview",
   agentWrite: "agent_write",
@@ -744,6 +745,17 @@ export interface CatalogUpdate {
   added?: string[];
 }
 
+/**
+ * Read-only catalog probe: one `/v1/models` fetch, no write-capable flow, and
+ * no state write. `unconfirmed` means the catalog could not be fetched.
+ */
+export interface AgentCatalogProbeResult {
+  status: "ok" | "unconfirmed";
+  models?: string[];
+  model_details?: ModelDetails[];
+  catalog_update?: CatalogUpdate;
+}
+
 export type DshInputModality = "text" | "image";
 
 /**
@@ -1152,6 +1164,7 @@ export interface DesktopApi {
   openLogLocation(): Promise<void>;
   detectAgents(): Promise<AgentDetection>;
   discoverModels(agents: AgentId[]): Promise<AgentModelsResult>;
+  probeAgentCatalog(): Promise<AgentCatalogProbeResult>;
   renderAgentConfig(
     agents: AgentId[],
     flowId: string,
@@ -1370,6 +1383,7 @@ export function createDesktopApi(
     detectAgents: () => invoke(COMMANDS.agentDetect),
     discoverModels: (agents) =>
       invoke(COMMANDS.agentModels, { request: { agents } }),
+    probeAgentCatalog: () => invoke(COMMANDS.agentCatalogProbe),
     renderAgentConfig: (agents, flowId, catalogToken, modelConfig, dsh) =>
       invoke(COMMANDS.agentRender, {
         request: {
