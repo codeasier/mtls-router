@@ -1098,4 +1098,70 @@ export const en: Record<TranslationKey, string> = {
   "images.starterOverline": "DRAFT ONLY",
   "images.generatedAlt": "Generated image",
   "images.referenceAlt": "Reference image",
+  "agents.dsh.homePatchOverride":
+    "The dsh home patch already defines llm-pi-ai configuration, so dsh itself refuses profile edits and nothing can be written here.",
+  "agents.dsh.scopeNote":
+    "Only the selected profiles are rewritten; unselected profiles and other routes stay untouched.",
+  "agents.dsh.overlayNote":
+    "A dsh launcher overlay (--patch and friends) cannot be checked statically; if it overrides the same entry, dsh itself refuses the write.",
+  "agents.dsh.profiles": "Target profiles",
+  "agents.dsh.noProfiles": "No profile can be written.",
+  "agents.dsh.profileConfigured": "route present",
+  "agents.dsh.profileEmpty": "no route yet",
+  "agents.dsh.profileInvalid": "unsupported structure",
+  "agents.dsh.profileReadonly": "not writable",
+  "agents.dsh.routeKey": "Route key",
+  "agents.dsh.ref": "Credential reference",
+  "agents.dsh.protocol": "Protocol",
+  "agents.dsh.protocolPlaceholder": "Select a protocol",
+  "agents.dsh.protocolNote":
+    "Protocol stays a manual choice: the catalog cannot derive it yet (9router issue #45).",
+  "agents.dsh.models": "Models",
+  "agents.dsh.noModels": "At least one model is required.",
+  "agents.dsh.modelName": "Display name",
+  "agents.dsh.contextWindow": "Context window",
+  "agents.dsh.maxTokens": "Output limit",
+  "agents.dsh.input": "Input modalities",
+  "agents.dsh.derived": "derived",
+  "agents.dsh.overridden": "overridden",
+  "agents.dsh.unknown": "not in catalog",
+  "agents.dsh.derivedChanged":
+    "The catalog capability changed; your manual value is kept.",
+  "agents.dsh.removeModel": "Remove",
+  "agents.dsh.addModel": "Add model",
+  "agents.dsh.addModelPlaceholder": "Pick from the catalog",
+  "agents.dsh.error.profiles.required": "Select at least one profile.",
+  "agents.dsh.error.profiles.tooMany":
+    "More profiles are selected than one managed route allows (11).",
+  "agents.dsh.error.profiles.duplicate": "A profile is listed twice.",
+  "agents.dsh.error.profiles.unknown":
+    "The profile does not exist or is not installed.",
+  "agents.dsh.error.profiles.invalid": "The profile name is not usable.",
+  "agents.dsh.error.profiles.unwritable":
+    "The profile is not writable or has an unsupported structure.",
+  "agents.dsh.error.routeKey.required": "The route key is required.",
+  "agents.dsh.error.routeKey.invalid":
+    "A route key may only contain letters, digits, dots, underscores, and dashes, must start with a letter or digit, and is at most 64 bytes.",
+  "agents.dsh.error.routeKey.reserved":
+    "The route key collides with an installed pi-ai catalog provider.",
+  "agents.dsh.error.ref.required": "The credential reference is required.",
+  "agents.dsh.error.ref.invalid":
+    "The credential reference must be a POSIX identifier of at most 64 bytes.",
+  "agents.dsh.error.api.required": "Select a protocol.",
+  "agents.dsh.error.api.unsupported":
+    "The installed dsh build does not support that protocol.",
+  "agents.dsh.error.models.required": "At least one model is required.",
+  "agents.dsh.error.models.tooMany": "Too many models are listed.",
+  "agents.dsh.error.models.duplicateId": "A model id is listed twice.",
+  "agents.dsh.error.models.invalidId": "The model id is not usable.",
+  "agents.dsh.error.models.invalidName":
+    "The model display name is not usable.",
+  "agents.dsh.error.models.contextWindow":
+    "The context window must be a positive integer.",
+  "agents.dsh.error.models.maxTokens":
+    "The output limit must be a positive integer.",
+  "agents.dsh.error.models.input":
+    "Pick at least one input modality; duplicates and unsupported modalities are refused.",
+  "agents.dsh.error.homePatch.override":
+    "The home patch overrides llm-pi-ai, so profiles cannot be written.",
 };

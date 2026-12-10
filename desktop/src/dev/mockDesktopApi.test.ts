@@ -43,7 +43,7 @@ describe("createMockDesktopApi", () => {
     expect((await api.getAPIKeyUsage("7d")).summary.requests).toBe(12);
 
     const detection = await api.detectAgents();
-    expect(detection.agents).toHaveLength(3);
+    expect(detection.agents).toHaveLength(4);
 
     const discovery = await api.discoverModels(["claude"]);
     const preview = await api.previewAgents(

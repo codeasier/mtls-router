@@ -142,7 +142,7 @@ pub fn agent_for(config: &SessionConfig) -> AgentService {
     }
     AgentService::new(AgentOptions {
         state_dir: config.paths.agent_state_dir(),
-        detector: super::agent::Detector::default(),
+        detector: super::agent::Detector::with_dsh(),
         preset: None,
         simplify: false,
     })
@@ -244,7 +244,7 @@ pub fn production_manager(runtime: &ProductionRuntime) -> Manager<Arc<EmbeddedBa
     let occupant = occupant_for(&runtime.session, &listen);
     let agent = AgentService::new(AgentOptions {
         state_dir: runtime.session.paths.agent_state_dir(),
-        detector: Detector::default(),
+        detector: Detector::with_dsh(),
         preset: runtime.preset.clone(),
         simplify: runtime.simplify,
     })

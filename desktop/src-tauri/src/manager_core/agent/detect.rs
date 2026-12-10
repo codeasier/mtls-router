@@ -40,6 +40,17 @@ impl Default for Detector {
 }
 
 impl Detector {
+    /// Production detector that also reports the dsh target.
+    ///
+    /// The desktop Agent list must already know four targets before this is
+    /// used, otherwise `completeAgentDetection` rejects the detection.
+    pub fn with_dsh() -> Self {
+        Self {
+            dsh_enabled: true,
+            ..Self::default()
+        }
+    }
+
     pub fn isolated(home: impl Into<PathBuf>) -> Self {
         Self {
             home_dir: Some(home.into()),

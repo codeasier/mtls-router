@@ -9,11 +9,13 @@ import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
+  AgentDetection,
   AgentId,
   AgentModelsResult,
   AgentPreview,
   DesktopApi,
   ModelConfig,
+  SharedAgentId,
 } from "./ipc";
 import { AgentPanel } from "./AgentPanel";
 import { createMockApi } from "./test/api";
@@ -30,24 +32,62 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const detection = {
-  agents: (["claude", "opencode", "codex"] as const).map((agent) => ({
-    agent,
-    name: agent,
-    detected: true,
-    command: `/safe/bin/${agent}`,
-    path: `/safe/${agent}/config`,
-    format: agent === "codex" ? "toml" : "json",
-    exists: true,
-    writable: true,
-    configured: true,
-    invalid: false,
-    recovery: { eligible: false, files: [] },
-    cleanup: { managed: true, available: true, reason: null },
-  })),
+const detection: AgentDetection = {
+  agents: [
+    ...(["claude", "opencode", "codex"] as const).map((agent) => ({
+      agent: agent as AgentId,
+      name: agent,
+      detected: true,
+      command: `/safe/bin/${agent}`,
+      path: `/safe/${agent}/config`,
+      format: agent === "codex" ? "toml" : "json",
+      exists: true,
+      writable: true,
+      configured: true,
+      invalid: false,
+      recovery: { eligible: false, files: [] },
+      cleanup: { managed: true, available: true, reason: null },
+    })),
+    {
+      agent: "dsh" as AgentId,
+      name: "dsh",
+      detected: true,
+      command: "",
+      path: "/safe/.dsh",
+      auth_path: "/safe/.dsh/.credentials.yaml",
+      format: "yaml",
+      exists: true,
+      writable: true,
+      configured: true,
+      invalid: false,
+      recovery: { eligible: false, files: [] },
+      cleanup: { managed: true, available: true, reason: null },
+      dsh: {
+        home: "/safe/.dsh",
+        credentials_path: "/safe/.dsh/.credentials.yaml",
+        home_patch_path: "/safe/.dsh/cordis.patch.yml",
+        home_patch_overrides: false,
+        profiles: [
+          {
+            name: "desktop",
+            patch_path: "/safe/.dsh/profiles/desktop/cordis.patch.yml",
+            exists: true,
+            writable: true,
+            configured: true,
+            invalid: false,
+          },
+        ],
+      },
+    },
+  ],
 };
 
-const configs: Record<AgentId, ModelConfig> = {
+/** dsh keeps its route outside the shared v1 document. */
+function configFor(agent: AgentId): ModelConfig {
+  return agent === "dsh" ? { version: 1 } : configs[agent];
+}
+
+const configs: Record<SharedAgentId, ModelConfig> = {
   claude: {
     version: 1,
     claude: {
@@ -1696,7 +1736,7 @@ describe("useAgentPanelController", () => {
     );
     const api = readyApi({
       discoverModels: vi.fn(async (agents: AgentId[]) =>
-        discoveryFor(`flow-${agents[0]}`, configs[agents[0]]),
+        discoveryFor(`flow-${agents[0]}`, configFor(agents[0])),
       ),
       exportAgentModelConfig: vi
         .fn()
@@ -1726,7 +1766,7 @@ describe("useAgentPanelController", () => {
     const oldImport = deferred<ModelConfig>();
     const api = readyApi({
       discoverModels: vi.fn(async (agents: AgentId[]) =>
-        discoveryFor(`flow-${agents[0]}`, configs[agents[0]]),
+        discoveryFor(`flow-${agents[0]}`, configFor(agents[0])),
       ),
       importAgentModelConfig: vi.fn(() => oldImport.promise),
     });

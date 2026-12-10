@@ -1,19 +1,26 @@
 import type {
   AgentDetection,
   AgentCleanupPreview,
+  AgentFileEffect,
+  AgentFragment,
   AgentId,
   AgentModelsResult,
   AgentPreview,
   AgentWriteResult,
   APIKeyUsage,
   APIKeyUsagePeriod,
+  CatalogUpdate,
   CredentialSummary,
   DesktopPaths,
+  DshConfig,
+  DshState,
   ModelConfig,
+  ModelDetails,
   OccupantInspection,
   PollSnapshot,
   RouterHealth,
   RouterStatus,
+  SharedAgentId,
 } from "../ipc";
 
 export type MockScenario =
@@ -39,24 +46,117 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "router-reoccupied",
 ] as const;
 
-export const fixtureDetection: AgentDetection = {
-  agents: (["claude", "opencode", "codex"] as const).map((agent) => ({
-    agent,
-    name: agent,
-    detected: true,
-    command: `/mock/bin/${agent}`,
-    path: `/mock/${agent}/config`,
-    format: agent === "codex" ? "toml" : "json",
-    exists: true,
-    writable: true,
-    configured: true,
-    invalid: false,
-    recovery: { eligible: false, files: [] },
-    cleanup: { managed: true, available: true, reason: null },
-  })),
+export const fixtureDshState: DshState = {
+  home: "/mock/.dsh",
+  credentials_path: "/mock/.dsh/.credentials.yaml",
+  home_patch_path: "/mock/.dsh/cordis.patch.yml",
+  home_patch_overrides: false,
+  profiles: [
+    {
+      name: "desktop",
+      patch_path: "/mock/.dsh/profiles/desktop/cordis.patch.yml",
+      exists: true,
+      writable: true,
+      configured: true,
+      invalid: false,
+    },
+    {
+      name: "headless",
+      patch_path: "/mock/.dsh/profiles/headless/cordis.patch.yml",
+      exists: true,
+      writable: true,
+      configured: false,
+      invalid: false,
+    },
+    {
+      name: "broken",
+      patch_path: "/mock/.dsh/profiles/broken/cordis.patch.yml",
+      exists: true,
+      writable: true,
+      configured: false,
+      invalid: true,
+      reasons: ["unsupported_structure"],
+    },
+  ],
 };
 
-export const fixtureConfigs: Record<AgentId, ModelConfig> = {
+/** Detection where the home patch overrides `llm-pi-ai`, so dsh refuses edits. */
+export const fixtureDshStateRefused: DshState = {
+  ...fixtureDshState,
+  home_patch_overrides: true,
+};
+
+export const fixtureDetection: AgentDetection = {
+  agents: [
+    ...(["claude", "opencode", "codex"] as const).map((agent) => ({
+      agent: agent as AgentId,
+      name: agent,
+      detected: true,
+      command: `/mock/bin/${agent}`,
+      path: `/mock/${agent}/config`,
+      format: agent === "codex" ? "toml" : "json",
+      exists: true,
+      writable: true,
+      configured: true,
+      invalid: false,
+      recovery: { eligible: false, files: [] },
+      cleanup: { managed: true, available: true, reason: null },
+    })),
+    {
+      agent: "dsh" as AgentId,
+      name: "dsh",
+      detected: true,
+      command: "",
+      path: "/mock/.dsh",
+      auth_path: "/mock/.dsh/.credentials.yaml",
+      format: "yaml",
+      exists: true,
+      writable: true,
+      configured: true,
+      invalid: false,
+      recovery: { eligible: false, files: [] },
+      cleanup: { managed: true, available: true, reason: null },
+      dsh: structuredClone(fixtureDshState),
+    },
+  ],
+};
+
+export const fixtureDshConfig: DshConfig = {
+  profiles: ["desktop", "headless"],
+  route_key: "codeasier-router",
+  api_key_env: "CODEASIER_ROUTER_API_KEY",
+  api: "openai-responses",
+  models: [
+    {
+      id: "mock-claude",
+      context_window: 200000,
+      max_tokens: 8192,
+      input: ["text", "image"],
+    },
+  ],
+};
+
+/**
+ * Capability details for the mock catalog. The second model deliberately has no
+ * details so the wizard can exercise the "unknown capability" path.
+ */
+export const fixtureModelDetails: ModelDetails[] = [
+  {
+    id: "mock-claude",
+    context_window: 200000,
+    max_output: 8192,
+    vision: true,
+    tools: true,
+    reasoning: true,
+    protocols: ["openai-responses", "anthropic-messages"],
+    recommended_protocol: "openai-responses",
+  },
+  {
+    id: "mock-opencode",
+  },
+];
+
+export const fixtureConfigs: Record<SharedAgentId, ModelConfig> = {
   claude: {
     version: 1,
     claude: {
@@ -171,10 +271,17 @@ export function discoveryFor(
   flowId: string,
   existing: Partial<ModelConfig> = {},
   preset: Partial<ModelConfig> = {},
+  options: {
+    dsh?: DshConfig | null;
+    details?: ModelDetails[];
+    catalogUpdate?: CatalogUpdate;
+  } = {},
 ): AgentModelsResult {
   return {
     flow_id: flowId,
     models: [...fixtureModels],
+    model_details: options.details ?? fixtureModelDetails,
+    ...(options.catalogUpdate ? { catalog_update: options.catalogUpdate } : {}),
     catalog_token: `catalog-${flowId}`,
     router_base_url: "http://127.0.0.1:19099",
     api_base_url: "http://127.0.0.1:19099/v1",
@@ -182,12 +289,62 @@ export function discoveryFor(
       model_config: { version: 1, ...existing },
       unavailable_models: {},
       drifted_agents: [],
+      dsh: options.dsh ?? null,
     },
     preset: {
       model_config: { version: 1, ...preset },
       unavailable_agents: {},
     },
   };
+}
+
+/** dsh preview fragments and file effects for the browser mock. */
+export function dshPreviewFor(dsh: DshConfig): {
+  fragments: AgentFragment[];
+  files: AgentFileEffect[];
+} {
+  const fragments: AgentFragment[] = [
+    ...dsh.profiles.map((profile) => ({
+      agent: "dsh" as AgentId,
+      role: "config",
+      path: `/mock/.dsh/profiles/${profile}/cordis.patch.yml`,
+      format: "yaml",
+      content: [
+        "- id: llm-pi-ai",
+        "  config:",
+        "    providers:",
+        `      ${dsh.route_key}:`,
+        `        api: ${dsh.api}`,
+        `        apiKeyEnv: ${dsh.api_key_env}`,
+        `        baseURL: http://127.0.0.1:19099/v1`,
+        "        models:",
+        ...dsh.models.map(
+          (model) =>
+            `          - id: ${model.id}\n            contextWindow: ${model.context_window}\n            maxTokens: ${model.max_tokens}`,
+        ),
+      ].join("\n"),
+    })),
+    {
+      agent: "dsh" as AgentId,
+      role: "auth",
+      path: "/mock/.dsh/.credentials.yaml",
+      format: "yaml",
+      content: `version: 1\nrefs:\n  ${dsh.api_key_env}: "<redacted>"\n`,
+    },
+  ];
+  const files: AgentFileEffect[] = fragments.map((fragment) => ({
+    agent: "dsh" as AgentId,
+    mode: "merge" as const,
+    path: fragment.path,
+    role: fragment.role,
+    format: "yaml",
+    operation: "replace" as const,
+    backup_required: true,
+    backup_pattern: "*.bak",
+    ...(fragment.role === "auth" ? { backup_sensitive: true } : {}),
+    preserves: ["other routes", "comments", "records"],
+  }));
+  return { fragments, files };
 }
 
 export function previewFor(
@@ -257,7 +414,7 @@ export function cleanupPreviewFor(agent: AgentId): AgentCleanupPreview {
       {
         path: `/mock/${agent}/config`,
         role: "config",
-        format: agent === "codex" ? "toml" : "json",
+        format: agent === "codex" ? "toml" : agent === "dsh" ? "yaml" : "json",
         operation: "replace",
         backup_required: true,
         backup_sensitive: true,

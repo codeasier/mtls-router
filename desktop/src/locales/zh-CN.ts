@@ -985,6 +985,63 @@ export const zhCN = {
   "images.starterOverline": "只填草稿",
   "images.generatedAlt": "生成的图片",
   "images.referenceAlt": "参考图",
+  "agents.dsh.homePatchOverride":
+    "dsh 主目录 patch 已定义 llm-pi-ai 配置，dsh 自身会拒绝 profile 改动，因此这里不能写入。",
+  "agents.dsh.scopeNote":
+    "只会改写被选中的 profile；未选中的 profile 与其他 route 保持原样。",
+  "agents.dsh.overlayNote":
+    "无法静态检查 dsh 启动器 overlay（--patch 等）；若它覆盖同一 entry，dsh 自身会拒绝写入。",
+  "agents.dsh.profiles": "目标 profile",
+  "agents.dsh.noProfiles": "没有可写入的 profile。",
+  "agents.dsh.profileConfigured": "已有 route",
+  "agents.dsh.profileEmpty": "尚无 route",
+  "agents.dsh.profileInvalid": "结构不受支持",
+  "agents.dsh.profileReadonly": "不可写",
+  "agents.dsh.routeKey": "route key",
+  "agents.dsh.ref": "凭据引用名",
+  "agents.dsh.protocol": "协议",
+  "agents.dsh.protocolPlaceholder": "请选择协议",
+  "agents.dsh.protocolNote":
+    "协议需手动选择：目录暂未提供可用的协议推导（9router issue #45）。",
+  "agents.dsh.models": "模型",
+  "agents.dsh.noModels": "至少需要一个模型。",
+  "agents.dsh.modelName": "显示名",
+  "agents.dsh.contextWindow": "上下文窗口",
+  "agents.dsh.maxTokens": "输出上限",
+  "agents.dsh.input": "输入模态",
+  "agents.dsh.derived": "自动推导",
+  "agents.dsh.overridden": "已手动覆盖",
+  "agents.dsh.unknown": "目录未提供",
+  "agents.dsh.derivedChanged": "目录中的能力已变化；你的手动值不会被覆盖。",
+  "agents.dsh.removeModel": "移除",
+  "agents.dsh.addModel": "添加模型",
+  "agents.dsh.addModelPlaceholder": "从目录选择",
+  "agents.dsh.error.profiles.required": "至少选择一个 profile。",
+  "agents.dsh.error.profiles.tooMany": "选择的 profile 超过上限（11 个）。",
+  "agents.dsh.error.profiles.duplicate": "profile 重复。",
+  "agents.dsh.error.profiles.unknown": "profile 不存在或未安装。",
+  "agents.dsh.error.profiles.invalid": "profile 名称不可用。",
+  "agents.dsh.error.profiles.unwritable": "profile 不可写或结构不受支持。",
+  "agents.dsh.error.routeKey.required": "route key 不能为空。",
+  "agents.dsh.error.routeKey.invalid":
+    "route key 只能包含字母、数字、点、下划线和连字符，且以字母或数字开头（最长 64 字节）。",
+  "agents.dsh.error.routeKey.reserved":
+    "route key 与已安装的 pi-ai catalog provider 冲突。",
+  "agents.dsh.error.ref.required": "凭据引用名不能为空。",
+  "agents.dsh.error.ref.invalid":
+    "凭据引用名必须是 POSIX 标识符（最长 64 字节）。",
+  "agents.dsh.error.api.required": "请选择协议。",
+  "agents.dsh.error.api.unsupported": "当前 dsh 版本不支持该协议。",
+  "agents.dsh.error.models.required": "至少需要一个模型。",
+  "agents.dsh.error.models.tooMany": "模型数量超过上限。",
+  "agents.dsh.error.models.duplicateId": "模型 id 重复。",
+  "agents.dsh.error.models.invalidId": "模型 id 不可用。",
+  "agents.dsh.error.models.invalidName": "模型显示名不可用。",
+  "agents.dsh.error.models.contextWindow": "上下文窗口必须是正整数。",
+  "agents.dsh.error.models.maxTokens": "输出上限必须是正整数。",
+  "agents.dsh.error.models.input": "输入模态至少选一项，且不能重复或不受支持。",
+  "agents.dsh.error.homePatch.override":
+    "主目录 patch 覆盖了 llm-pi-ai，不能写入 profile。",
 } as const;
 
 export type TranslationKey = keyof typeof zhCN;

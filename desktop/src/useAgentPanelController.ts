@@ -25,6 +25,15 @@ import {
 } from "./agentPanelState";
 import { completeAgentDetection, type AgentTarget } from "./agentPresentation";
 import {
+  buildDshConfig,
+  defaultDshDraft,
+  dshDraftFromConfig,
+  isDshDirty,
+  validateDshConfig,
+  type DshDraft,
+  type DshValidationError,
+} from "./dshConfig";
+import {
   initializeAgentConfig,
   type AgentDetection,
   type AgentId,
@@ -33,6 +42,7 @@ import {
   type AgentWriteResult,
   type CredentialSummary,
   type DesktopApi,
+  type DshConfig,
   type InitializationSource,
   type ModelConfig,
 } from "./ipc";
@@ -72,6 +82,10 @@ interface ControllerSnapshot {
   formBaseline: ModelConfig | null;
   externalBaseline: string | null;
   draftState: AgentConfigDraftState;
+  /** dsh route draft; `null` for the shared-v1 Agents. */
+  dshDraft: DshDraft | null;
+  /** The route the draft started from, for dirtiness. */
+  dshBaseline: DshConfig | null;
   preview: AgentPreview | null;
   result: AgentWriteResult | null;
   issue: PanelIssue | null;
@@ -94,10 +108,35 @@ function emptySnapshot(
     formBaseline: null,
     externalBaseline: null,
     draftState: { error: "", hasLocalDraft: false },
+    dshDraft: null,
+    dshBaseline: null,
     preview: null,
     result: null,
     issue: null,
   };
+}
+
+/** Initial dsh draft and its baseline; `null` for the shared-v1 Agents. */
+function dshFormFor(
+  targetId: AgentId,
+  detected: AgentDetection,
+  discovered: AgentModelsResult,
+): { draft: DshDraft; baseline: DshConfig } | null {
+  if (targetId !== "dsh") return null;
+  const state = detected.agents.find((agent) => agent.agent === "dsh")?.dsh;
+  // A fresh route starts without models: the wizard must pick them, and
+  // preview stays refused until it does.
+  const draft = defaultDshDraft(state, discovered.existing.dsh ?? null, []);
+  return { draft, baseline: buildDshConfig(draft) };
+}
+
+function dshErrorsFor(
+  draft: DshDraft | null,
+  detected: AgentDetection | null,
+): DshValidationError[] {
+  if (!draft) return [];
+  const state = detected?.agents.find((agent) => agent.agent === "dsh")?.dsh;
+  return validateDshConfig(buildDshConfig(draft), state);
 }
 
 const MAX_DESTROY_ATTEMPTS = 4;
@@ -162,7 +201,10 @@ function snapshotDirty(snapshot: ControllerSnapshot) {
     snapshot.draftState.hasLocalDraft ||
     (snapshot.config &&
       snapshot.formBaseline &&
-      isConfigDirty(snapshot.config, snapshot.formBaseline)),
+      isConfigDirty(snapshot.config, snapshot.formBaseline)) ||
+    (snapshot.dshDraft &&
+      snapshot.dshBaseline &&
+      isDshDirty(buildDshConfig(snapshot.dshDraft), snapshot.dshBaseline)),
   );
 }
 
@@ -180,7 +222,11 @@ export interface AgentPanelController {
   dirty: boolean;
   operations: PanelOperationAvailability;
   draftState: AgentConfigDraftState;
+  /** dsh route draft and its validation errors; empty for shared-v1 Agents. */
+  dshDraft: DshDraft | null;
+  dshErrors: DshValidationError[];
   setConfig(config: ModelConfig): void;
+  setDshDraft(draft: DshDraft): void;
   setDraftState(state: AgentConfigDraftState): void;
   refresh(): Promise<void>;
   retryBlockedDraft(): Promise<void>;
@@ -391,8 +437,10 @@ export function useAgentPanelController({
         [targetId],
         discovered.existing.model_config,
         discovered.preset.model_config,
+        discovered.existing.dsh ?? null,
       );
       const baselines = createPanelBaselines(targetId, detected, discovered);
+      const dshForm = dshFormFor(targetId, detected, discovered);
       activeFlowRef.current = candidate;
       candidateFlowRef.current = null;
       publish({
@@ -414,6 +462,8 @@ export function useAgentPanelController({
           error: validateAgentConfig(baselines.form, targetId),
           hasLocalDraft: false,
         },
+        dshDraft: dshForm?.draft ?? null,
+        dshBaseline: dshForm?.baseline ?? null,
         preview: null,
         result: null,
         issue: null,
@@ -658,7 +708,9 @@ export function useAgentPanelController({
         [targetId],
         discovered.existing.model_config,
         discovered.preset.model_config,
+        discovered.existing.dsh ?? null,
       );
+      const dshForm = dshFormFor(targetId, detected, discovered);
       const latest = snapshotRef.current;
       const latestDirty = snapshotDirty(latest);
       const externalChanged = !sameExternalSnapshot(
@@ -692,6 +744,8 @@ export function useAgentPanelController({
               error: validateAgentConfig(baselines.form, targetId),
               hasLocalDraft: false,
             },
+            dshDraft: dshForm?.draft ?? null,
+            dshBaseline: dshForm?.baseline ?? null,
           };
         }
         if (!externalChanged) {
@@ -792,7 +846,9 @@ export function useAgentPanelController({
         [targetId],
         discovered.existing.model_config,
         discovered.preset.model_config,
+        discovered.existing.dsh ?? null,
       );
+      const dshForm = dshFormFor(targetId, detected, discovered);
       activeFlowRef.current = candidate;
       candidateFlowRef.current = null;
       refreshPendingRef.current = false;
@@ -813,6 +869,8 @@ export function useAgentPanelController({
           error: validateAgentConfig(baselines.form, targetId),
           hasLocalDraft: false,
         },
+        dshDraft: dshForm?.draft ?? null,
+        dshBaseline: dshForm?.baseline ?? null,
         preview: null,
         phase: { kind: "editing", refresh: { kind: "idle" } },
       }));
@@ -866,10 +924,17 @@ export function useAgentPanelController({
     snapshot.ownerApi === api && snapshot.ownerTarget === targetId;
   const visible = ownerIsCurrent ? snapshot : emptySnapshot(api, targetId);
   const dirty = snapshotDirty(visible);
-  const operations = panelOperationAvailability(
+  const rawOperations = panelOperationAvailability(
     visible.phase,
     ownerIsCurrent && activeFlowRef.current !== null,
   );
+  // dsh keeps its route outside the shared v1 document, so v1 import/export
+  // has nothing to carry for it.
+  const operations =
+    targetId === "dsh"
+      ? { ...rawOperations, export: false, import: false }
+      : rawOperations;
+  const dshErrors = dshErrorsFor(visible.dshDraft, visible.detection);
 
   useEffect(() => {
     reportDirty(dirty);
@@ -891,6 +956,8 @@ export function useAgentPanelController({
     dirty,
     operations,
     draftState: visible.draftState,
+    dshDraft: visible.dshDraft,
+    dshErrors,
     setConfig: (config) => {
       if (
         auxiliaryOperationRef.current !== null ||
@@ -912,6 +979,23 @@ export function useAgentPanelController({
               error: validateAgentConfig(config, targetId),
               hasLocalDraft: false,
             },
+      }));
+    },
+    setDshDraft: (dshDraft) => {
+      if (
+        auxiliaryOperationRef.current !== null ||
+        !panelOperationAvailability(
+          snapshotRef.current.phase,
+          activeFlowRef.current !== null,
+        ).edit
+      )
+        return;
+      commitSnapshot((current) => ({
+        ...current,
+        dshDraft,
+        preview: null,
+        result: null,
+        issue: null,
       }));
     },
     setDraftState: (draftState) => {
@@ -949,6 +1033,8 @@ export function useAgentPanelController({
           source: null,
           formBaseline: null,
           externalBaseline: null,
+          dshDraft: null,
+          dshBaseline: null,
           draftState: { error: "", hasLocalDraft: false },
           preview: null,
           result: null,
@@ -964,6 +1050,9 @@ export function useAgentPanelController({
       commitSnapshot((latest) => ({
         ...latest,
         config: latest.formBaseline,
+        dshDraft: latest.dshBaseline
+          ? dshDraftFromConfig(latest.dshBaseline)
+          : null,
         draftState: {
           error: latest.formBaseline
             ? validateAgentConfig(latest.formBaseline, targetId)
@@ -1003,11 +1092,19 @@ export function useAgentPanelController({
         [targetId],
         candidate.discovery.existing.model_config,
         candidate.discovery.preset.model_config,
+        candidate.discovery.existing.dsh ?? null,
+      );
+      const dshForm = dshFormFor(
+        targetId,
+        candidate.detection,
+        candidate.discovery,
       );
       commitSnapshot((latest) => ({
         ...latest,
         config: baselines.form,
         formBaseline: baselines.form,
+        dshDraft: dshForm?.draft ?? null,
+        dshBaseline: dshForm?.baseline ?? null,
         externalBaseline: baselines.external,
         source: initialized.sources[targetId],
         draftState: {
@@ -1041,6 +1138,17 @@ export function useAgentPanelController({
         }));
         return;
       }
+      const dshConfig = current.dshDraft
+        ? buildDshConfig(current.dshDraft)
+        : null;
+      if (
+        dshConfig &&
+        dshErrorsFor(current.dshDraft, current.detection).length > 0
+      ) {
+        // The form already renders every reason; never send a route the
+        // manager is bound to reject.
+        return;
+      }
       const generation = generationRef.current;
       const discovery = current.discovery;
       const config = current.config;
@@ -1054,13 +1162,24 @@ export function useAgentPanelController({
       }));
       try {
         retryPendingFlows(pendingDestroyRef);
-        const value = await api.previewAgents(
-          [targetId],
-          owner.id,
-          discovery.catalog_token,
-          config,
-          { [targetId]: target.mode },
-        );
+        // The shared-v1 Agents keep their exact call shape; only a dsh route
+        // adds its argument (and no mode, because dsh has no rebuild path).
+        const value = dshConfig
+          ? await api.previewAgents(
+              [targetId],
+              owner.id,
+              discovery.catalog_token,
+              config,
+              {},
+              dshConfig,
+            )
+          : await api.previewAgents(
+              [targetId],
+              owner.id,
+              discovery.catalog_token,
+              config,
+              { [targetId]: target.mode },
+            );
         if (
           generation !== generationRef.current ||
           snapshotRef.current.phase.kind !== "preview-loading" ||
@@ -1169,16 +1288,31 @@ export function useAgentPanelController({
       }));
       try {
         retryPendingFlows(pendingDestroyRef);
-        const value = await api.writeAgents(
-          [targetId],
-          owner.id,
-          discovery.catalog_token,
-          config,
-          preview.revision_token,
-          approvals.managedOverwrite,
-          approvals.codexAuthChange,
-          approvals.rebuild,
-        );
+        const dshConfig = current.dshDraft
+          ? buildDshConfig(current.dshDraft)
+          : null;
+        const value = dshConfig
+          ? await api.writeAgents(
+              [targetId],
+              owner.id,
+              discovery.catalog_token,
+              config,
+              preview.revision_token,
+              approvals.managedOverwrite,
+              approvals.codexAuthChange,
+              approvals.rebuild,
+              dshConfig,
+            )
+          : await api.writeAgents(
+              [targetId],
+              owner.id,
+              discovery.catalog_token,
+              config,
+              preview.revision_token,
+              approvals.managedOverwrite,
+              approvals.codexAuthChange,
+              approvals.rebuild,
+            );
         if (activeFlowRef.current === owner) activeFlowRef.current = null;
         if (
           generation !== generationRef.current ||
@@ -1215,6 +1349,9 @@ export function useAgentPanelController({
           ...latest,
           config,
           formBaseline: config,
+          dshBaseline: latest.dshDraft
+            ? buildDshConfig(latest.dshDraft)
+            : latest.dshBaseline,
           draftState: { error: "", hasLocalDraft: false },
           preview: null,
           result: value,
@@ -1229,6 +1366,7 @@ export function useAgentPanelController({
       }
     },
     importConfig: async (file) => {
+      if (targetId === "dsh") return;
       const current = snapshotRef.current;
       const owner = activeFlowRef.current;
       if (
@@ -1309,6 +1447,7 @@ export function useAgentPanelController({
       }
     },
     exportConfig: async () => {
+      if (targetId === "dsh") return;
       const current = snapshotRef.current;
       const owner = activeFlowRef.current;
       if (

@@ -22,6 +22,8 @@ import {
 import {
   discoveryFor,
   cleanupPreviewFor,
+  dshPreviewFor,
+  fixtureDshConfig,
   fixtureAbsentStatus,
   fixtureConfigs,
   fixtureCredentialAbsent,
@@ -333,16 +335,33 @@ export function createMockDesktopApi(
       }
       const flowId = nextFlowId(`flow-${agents[0] ?? "all"}`);
       activeFlows.add(flowId);
-      return discoveryFor(flowId, existingConfigFor(agents), {});
+      return discoveryFor(
+        flowId,
+        existingConfigFor(agents),
+        {},
+        {
+          dsh: agents.includes("dsh") ? fixtureDshConfig : null,
+        },
+      );
     },
-    renderAgentConfig: async (_agents, flowId, _catalog, modelConfig) => {
+    renderAgentConfig: async (_agents, flowId, _catalog, modelConfig, dsh) => {
       assertActiveFlow(flowId);
       return {
         model_config: structuredClone(modelConfig),
-        fragments: previewFor(modelConfig).fragments,
+        fragments: [
+          ...previewFor(modelConfig).fragments,
+          ...(dsh ? dshPreviewFor(dsh).fragments : []),
+        ],
       };
     },
-    previewAgents: async (agents, flowId, _catalog, modelConfig) => {
+    previewAgents: async (
+      agents,
+      flowId,
+      _catalog,
+      modelConfig,
+      _modes,
+      dsh,
+    ) => {
       assertActiveFlow(flowId);
       if (currentScenario() === "preview-stale") {
         throw mockCommandError("AGENT_PREVIEW_REVISION_MISMATCH");
@@ -350,16 +369,23 @@ export function createMockDesktopApi(
       if (currentScenario() === "protocol-error") {
         throw mockCommandError("AGENT_PREVIEW_FAILED");
       }
+      const dshPreview = dsh ? dshPreviewFor(dsh) : null;
       return previewFor(structuredClone(modelConfig), {
-        files: agents.map((agent) => ({
-          agent,
-          mode: "merge" as const,
-          path: `/mock/${agent}/config`,
-          role: "settings",
-          format: agent === "codex" ? "toml" : "json",
-          operation: "replace",
-          backup_required: true,
-        })),
+        ...(dshPreview ? { fragments: [...dshPreview.fragments] } : {}),
+        files: [
+          ...agents
+            .filter((agent) => agent !== "dsh")
+            .map((agent) => ({
+              agent,
+              mode: "merge" as const,
+              path: `/mock/${agent}/config`,
+              role: "settings",
+              format: agent === "codex" ? "toml" : "json",
+              operation: "replace" as const,
+              backup_required: true,
+            })),
+          ...(dshPreview ? dshPreview.files : []),
+        ],
       });
     },
     writeAgents: async (

@@ -64,20 +64,53 @@ vi.mock("./AgentCleanupPanel", () => ({
 }));
 
 const detection: AgentDetection = {
-  agents: ["claude", "opencode", "codex"].map((agent) => ({
-    agent: agent as "claude" | "opencode" | "codex",
-    name: agent,
-    detected: true,
-    command: `/safe/bin/${agent}`,
-    path: `/safe/${agent}/config`,
-    format: agent === "codex" ? "toml" : "json",
-    exists: true,
-    writable: true,
-    configured: true,
-    invalid: false,
-    recovery: { eligible: false, files: [] },
-    cleanup: { managed: true, available: true, reason: null },
-  })),
+  agents: [
+    ...["claude", "opencode", "codex"].map((agent) => ({
+      agent: agent as "claude" | "opencode" | "codex",
+      name: agent,
+      detected: true,
+      command: `/safe/bin/${agent}`,
+      path: `/safe/${agent}/config`,
+      format: agent === "codex" ? "toml" : "json",
+      exists: true,
+      writable: true,
+      configured: true,
+      invalid: false,
+      recovery: { eligible: false, files: [] },
+      cleanup: { managed: true, available: true, reason: null },
+    })),
+    {
+      agent: "dsh",
+      name: "dsh",
+      detected: true,
+      command: "",
+      path: "/safe/.dsh",
+      auth_path: "/safe/.dsh/.credentials.yaml",
+      format: "yaml",
+      exists: true,
+      writable: true,
+      configured: true,
+      invalid: false,
+      recovery: { eligible: false, files: [] },
+      cleanup: { managed: true, available: true, reason: null },
+      dsh: {
+        home: "/safe/.dsh",
+        credentials_path: "/safe/.dsh/.credentials.yaml",
+        home_patch_path: "/safe/.dsh/cordis.patch.yml",
+        home_patch_overrides: false,
+        profiles: [
+          {
+            name: "desktop",
+            patch_path: "/safe/.dsh/profiles/desktop/cordis.patch.yml",
+            exists: true,
+            writable: true,
+            configured: true,
+            invalid: false,
+          },
+        ],
+      },
+    },
+  ],
 };
 
 function setup() {

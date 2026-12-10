@@ -855,7 +855,7 @@ pub async fn agent_catalog_probe(
     };
     let params = json!({
         "owner": "desktop",
-        "agents": ["claude", "opencode", "codex"],
+        "agents": ["claude", "opencode", "codex", "dsh"],
         "probe": true,
     });
     let result: ManagerCatalogProbeResult = match state

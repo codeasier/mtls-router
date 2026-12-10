@@ -11,6 +11,7 @@ import {
   AgentConfigFields,
   type AgentConfigFieldsHandle,
 } from "./AgentConfigFields";
+import { AgentDshFields } from "./AgentDshFields";
 import { AgentPreviewPane } from "./AgentPreviewPane";
 import {
   agentNames,
@@ -190,6 +191,11 @@ export function AgentPanel({
   }
 
   function generatePreview() {
+    // dsh drafts live in the controller; there is no local form to sync.
+    if (target === "dsh") {
+      void controller.generatePreview();
+      return;
+    }
     if (!synchronizeFields()) return;
     void controller.generatePreview();
   }
@@ -207,8 +213,23 @@ export function AgentPanel({
     setResetToken((value) => value + 1);
   }
 
+  const dshFields =
+    target === "dsh" && controller.dshDraft && controller.discovery ? (
+      <AgentDshFields
+        draft={controller.dshDraft}
+        errors={controller.dshErrors}
+        state={targetState?.dsh}
+        models={controller.discovery.models}
+        details={controller.discovery.model_details}
+        disabled={!controller.operations.edit}
+        onChange={controller.setDshDraft}
+      />
+    ) : null;
+
   const fields =
-    controller.target && controller.discovery && controller.config ? (
+    target === "dsh" ? (
+      dshFields
+    ) : controller.target && controller.discovery && controller.config ? (
       <AgentConfigFields
         ref={fieldsRef}
         target={controller.target}

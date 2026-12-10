@@ -15,6 +15,7 @@ import { agentNames } from "./agentPresentation";
 import { useI18n } from "./i18n";
 import {
   sanitizeSensitiveText,
+  SHARED_AGENT_IDS,
   type AgentId,
   type AgentModelsResult,
   type JsonObject,
@@ -533,9 +534,14 @@ export function validateSingleTargetConfig(
   config: ModelConfig,
   target: AgentId,
 ) {
+  // dsh keeps its managed route outside the shared v1 document, so a dsh
+  // target must carry no v1 section at all.
+  if (target === "dsh") {
+    return SHARED_AGENT_IDS.every((agent) => config[agent] === undefined);
+  }
   return (
     config[target] !== undefined &&
-    (["claude", "opencode", "codex"] as AgentId[]).every(
+    SHARED_AGENT_IDS.every(
       (agent) => agent === target || config[agent] === undefined,
     )
   );

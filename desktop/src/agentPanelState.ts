@@ -5,6 +5,7 @@ import {
   type AgentMode,
   type AgentModelsResult,
   type AgentState,
+  type DshConfig,
   type ModelConfig,
 } from "./ipc";
 
@@ -57,6 +58,8 @@ export interface WriteApprovals {
 
 export interface PanelBaselines {
   form: ModelConfig;
+  /** dsh route form; `null` for the shared-v1 Agents. */
+  dsh: DshConfig | null;
   external: string;
 }
 
@@ -94,10 +97,12 @@ export function createPanelBaselines(
     [agent],
     discovery.existing.model_config,
     discovery.preset.model_config,
+    discovery.existing.dsh ?? null,
   );
 
   return {
     form: normalizedConfig(initialized.config),
+    dsh: initialized.dsh,
     external: createExternalSnapshot(agent, detection, discovery),
   };
 }
@@ -123,7 +128,12 @@ export function createExternalSnapshot(
   return JSON.stringify(
     normalize({
       agent,
-      existing: discovery.existing.model_config[agent] ?? null,
+      existing:
+        agent === "dsh"
+          ? null
+          : (discovery.existing.model_config[agent] ?? null),
+      existingDsh: agent === "dsh" ? (discovery.existing.dsh ?? null) : null,
+      dshDetection: agent === "dsh" ? (state?.dsh ?? null) : null,
       unavailableModels: [
         ...(discovery.existing.unavailable_models[agent] ?? []),
       ].sort(),
