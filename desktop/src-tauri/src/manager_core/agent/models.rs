@@ -20,6 +20,9 @@ pub struct ModelsExisting {
     pub model_config: Vec<u8>,
     pub unavailable_models: HashMap<String, Vec<String>>,
     pub drifted_agents: Vec<String>,
+    /// Last applied dsh route, carried out of band because dsh has no shared
+    /// v1 section.
+    pub dsh: Option<super::dsh::DshConfig>,
 }
 
 impl ModelsExisting {
@@ -28,6 +31,7 @@ impl ModelsExisting {
             model_config: b"{}".to_vec(),
             unavailable_models: HashMap::new(),
             drifted_agents: Vec::new(),
+            dsh: None,
         }
     }
 }
@@ -73,6 +77,32 @@ pub fn discover_existing(
     };
     let (last_applied, _, _, _) = read_sidecar(signer, state_dir, generation)?;
     for kind in selected {
+        if *kind == Agent::Dsh {
+            // dsh is never read back from disk: only what this manager last
+            // applied is reported, and a changed file is reported as drift.
+            if let Some(applied) = last_applied.agents.get(&Agent::Dsh) {
+                if applied_revisions_match(signer, applied) {
+                    if let Some(config) = decode_dsh_section(&applied.model_config) {
+                        let ids: Vec<String> = config
+                            .models()
+                            .into_iter()
+                            .map(|model| model.id.clone())
+                            .collect();
+                        let missing = unavailable(&ids, &available);
+                        if !missing.is_empty() {
+                            existing
+                                .unavailable_models
+                                .insert("dsh".to_owned(), missing);
+                        } else {
+                            existing.dsh = Some(config);
+                        }
+                    }
+                } else {
+                    existing.drifted_agents.push("dsh".to_owned());
+                }
+            }
+            continue;
+        }
         let Some(state) = by_kind.get(kind) else {
             continue;
         };
@@ -133,6 +163,8 @@ pub fn discover_preset(
     };
     for kind in selected {
         match kind {
+            // dsh has no shared v1 preset; its contribution travels out of band.
+            Agent::Dsh => {}
             Agent::Claude => {
                 if let Some(section) = &preset.claude {
                     let ids = preset_model_ids(*kind, section);
@@ -202,6 +234,7 @@ fn set_config_section(config: &mut Config, kind: Agent, section: Section) {
 
 fn preset_model_ids(kind: Agent, section: &dyn std::any::Any) -> Vec<String> {
     match kind {
+        Agent::Dsh => Vec::new(),
         Agent::Claude => section
             .downcast_ref::<ClaudeConfig>()
             .map(claude_model_ids)
@@ -251,6 +284,27 @@ fn applied_revisions_match(signer: &TokenSigner, section: &LastAppliedAgent) -> 
     })
 }
 
+/// Model ids a last-applied section references, in stable order.
+/// Model ids a written dsh route references. dsh sections are Rust-only, so
+/// they are decoded directly instead of through the shared v1 structure.
+pub fn applied_dsh_model_ids(section: &super::modelconfig::JsonValue) -> Vec<String> {
+    decode_dsh_section(section)
+        .map(|config| {
+            config
+                .models()
+                .into_iter()
+                .map(|model| model.id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn applied_model_ids(kind: Agent, section: &super::modelconfig::JsonValue) -> Vec<String> {
+    decode_applied_section(kind, section)
+        .map(|(_, ids)| ids)
+        .unwrap_or_default()
+}
+
 fn decode_applied_section(
     kind: Agent,
     section: &super::modelconfig::JsonValue,
@@ -265,6 +319,8 @@ fn decode_applied_section(
     let raw = super::modelconfig::canonical_value(&document).ok()?;
     let structural = decode_structural(&raw).ok()?;
     match kind {
+        // dsh sections are Rust-only and decoded separately.
+        Agent::Dsh => None,
         Agent::Claude => {
             let section = structural.claude?;
             let ids = claude_model_ids(&section);
@@ -285,8 +341,17 @@ fn decode_applied_section(
     }
 }
 
+/// Last applied dsh route recorded in the sidecar.
+fn decode_dsh_section(raw: &super::modelconfig::JsonValue) -> Option<super::dsh::DshConfig> {
+    let bytes = super::modelconfig::canonical_value(raw).ok()?;
+    let config: super::dsh::DshConfig = serde_json::from_slice(&bytes).ok()?;
+    config.validate().ok()?;
+    Some(config)
+}
+
 fn typed_current_section(kind: Agent, state: &State) -> Option<(Section, Vec<String>)> {
     match kind {
+        Agent::Dsh => None,
         Agent::Claude => current_claude(&state.path),
         Agent::OpenCode => current_opencode(&state.path, state.format),
         Agent::Codex => current_codex(&state.path),
@@ -396,16 +461,26 @@ fn current_opencode(path: &str, format: Format) -> Option<(Section, Vec<String>)
     }
     let root = decode_object(&content)?;
     let default_ref = root.get("model").and_then(Value::as_str)?;
-    if !default_ref.starts_with("mtls-router/") {
-        return None;
-    }
+    let (_, default_model) = super::types::managed_model_ref(default_ref)?;
     let providers = root.get("provider").and_then(Value::as_object)?;
-    let provider = providers.get("mtls-router").and_then(Value::as_object)?;
-    let models = provider.get("models").and_then(Value::as_object)?;
+    // Models may live in several managed provider blocks when the catalog
+    // splits them by protocol.
+    let mut models = Map::new();
+    for id in super::types::managed_provider_ids() {
+        let Some(provider) = providers.get(&id).and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(block) = provider.get("models").and_then(Value::as_object) else {
+            continue;
+        };
+        for (model, raw) in block {
+            models.insert(model.clone(), raw.clone());
+        }
+    }
     if models.is_empty() {
         return None;
     }
-    let default_model = default_ref.trim_start_matches("mtls-router/");
+    let default_model = default_model.to_owned();
     let mut projected = Map::new();
     let mut ids = Vec::new();
     for (id, raw) in models {
@@ -440,7 +515,7 @@ fn current_opencode(path: &str, format: Format) -> Option<(Section, Vec<String>)
         projected.insert(id.clone(), Value::Object(entry));
         ids.push(id.clone());
     }
-    if !projected.contains_key(default_model) {
+    if !projected.contains_key(&default_model) {
         return None;
     }
     let document = serde_json::to_vec(&json!({
@@ -455,7 +530,10 @@ fn current_opencode(path: &str, format: Format) -> Option<(Section, Vec<String>)
 fn current_codex(path: &str) -> Option<(Section, Vec<String>)> {
     let content = read_config(std::path::Path::new(path)).ok()?;
     let values = decode_toml(&content)?;
-    if values.get("model_provider").and_then(toml::Value::as_str) != Some("mtls-router") {
+    if !matches!(
+        values.get("model_provider").and_then(toml::Value::as_str),
+        Some(super::types::PROVIDER_ID) | Some(super::types::LEGACY_PROVIDER_ID)
+    ) {
         return None;
     }
     let id = values

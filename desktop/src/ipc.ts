@@ -32,6 +32,7 @@ export const COMMANDS = {
   openLogLocation: "open_log_location",
   agentDetect: "agent_detect",
   agentModels: "agent_models",
+  agentCatalogProbe: "agent_catalog_probe",
   agentRender: "agent_render",
   agentPreview: "agent_preview",
   agentWrite: "agent_write",
@@ -627,7 +628,16 @@ export interface APIKeyUsage {
   by_model: APIKeyUsageModel[];
 }
 
-export type AgentId = "claude" | "opencode" | "codex";
+export type AgentId = "claude" | "opencode" | "codex" | "dsh";
+
+/** Agents that contribute a section to the shared v1 `ModelConfig` document. */
+export type SharedAgentId = Exclude<AgentId, "dsh">;
+
+export const SHARED_AGENT_IDS: readonly SharedAgentId[] = [
+  "claude",
+  "opencode",
+  "codex",
+];
 export type AgentMode = "merge" | "rebuild";
 export type AgentModes = Partial<Record<AgentId, AgentMode>>;
 export type NativeLanguage = "zh-CN" | "en";
@@ -694,20 +704,138 @@ export interface ModelConfig {
   codex?: CodexConfig;
 }
 
+export interface ThinkingRange {
+  min: number;
+  max: number;
+}
+
+/** Read-only catalog capability detail for one model. */
+export interface ModelDetails {
+  id: string;
+  context_window?: number;
+  max_output?: number;
+  context_length?: number;
+  max_completion_tokens?: number;
+  vision?: boolean;
+  pdf?: boolean;
+  audio_input?: boolean;
+  video_input?: boolean;
+  image_output?: boolean;
+  audio_output?: boolean;
+  search?: boolean;
+  tools?: boolean;
+  reasoning?: boolean;
+  thinking_format?: string;
+  thinking_can_disable?: boolean;
+  thinking_range?: ThinkingRange;
+  thinking_levels?: string[];
+  protocols?: string[];
+  recommended_protocol?: string;
+}
+
+export interface CatalogDrift {
+  id: string;
+  fields: string[];
+}
+
+export interface CatalogUpdate {
+  baseline: string;
+  drifted?: CatalogDrift[];
+  missing?: string[];
+  added?: string[];
+}
+
+/**
+ * Read-only catalog probe: one `/v1/models` fetch, no write-capable flow, and
+ * no state write. `unconfirmed` means the catalog could not be fetched.
+ */
+export interface AgentCatalogProbeResult {
+  status: "ok" | "unconfirmed";
+  models?: string[];
+  model_details?: ModelDetails[];
+  catalog_update?: CatalogUpdate;
+}
+
+export type DshInputModality = "text" | "image";
+
+/**
+ * dsh route model entry. This is Rust-only: it never becomes part of the
+ * shared v1 `ModelConfig` document.
+ */
+export interface DshModelConfig {
+  id: string;
+  name?: string;
+  context_window: number;
+  max_tokens: number;
+  input: DshInputModality[];
+}
+
+/** Managed dsh route: one provider entry written into every selected profile. */
+/** dsh request: the manager derives the managed routes from the catalog. */
+export interface DshConfig {
+  profiles: string[];
+  api_key_env: string;
+  models: DshModelConfig[];
+}
+
+/** One managed provider entry inside a profile patch. */
+export interface DshRouteConfig {
+  route_key: string;
+  api: string;
+  models: DshModelConfig[];
+}
+
+/** Last applied dsh configuration, read back from the sidecar. */
+export interface DshAppliedConfig {
+  profiles: string[];
+  api_key_env: string;
+  routes: DshRouteConfig[];
+}
+
+export interface DshProfileState {
+  name: string;
+  patch_path: string;
+  exists: boolean;
+  writable: boolean;
+  configured: boolean;
+  invalid: boolean;
+  reasons?: string[];
+}
+
+export interface DshState {
+  home: string;
+  credentials_path: string;
+  home_patch_path: string;
+  home_patch_overrides: boolean;
+  profiles?: DshProfileState[];
+}
+
 export type InitializationSource = "existing" | "preset" | "empty";
 
 export function initializeAgentConfig(
   agents: AgentId[],
   existing: Partial<ModelConfig>,
   preset: Partial<ModelConfig>,
-): { config: ModelConfig; sources: Record<AgentId, InitializationSource> } {
+  existingDsh?: DshAppliedConfig | null,
+): {
+  config: ModelConfig;
+  sources: Record<AgentId, InitializationSource>;
+  dsh: DshAppliedConfig | null;
+} {
   const config: ModelConfig = { version: 1 };
   const sources: Record<AgentId, InitializationSource> = {
     claude: "empty",
     opencode: "empty",
     codex: "empty",
+    dsh: "empty",
   };
   for (const agent of agents) {
+    // dsh keeps its route outside the shared v1 document, so it never
+    // contributes a section to `config`.
+    if (agent === "dsh") {
+      sources.dsh = existingDsh ? "existing" : "empty";
+      continue;
+    }
     sources[agent] = existing[agent]
       ? "existing"
       : preset[agent]
@@ -733,7 +861,11 @@ export function initializeAgentConfig(
         existing.codex ?? preset.codex ?? { model: "" },
       );
   }
-  return { config, sources };
+  return {
+    config,
+    sources,
+    dsh: existingDsh ? structuredClone(existingDsh) : null,
+  };
 }
 
 export interface AgentRecoveryFileState {
@@ -765,6 +897,8 @@ export interface AgentState {
   migratable?: boolean;
   recovery: AgentRecoveryState;
   cleanup: AgentCleanupState;
+  /** Rust-only dsh detail: profiles, credentials document, home patch. */
+  dsh?: DshState;
 }
 
 export interface AgentCleanupState {
@@ -779,6 +913,8 @@ export interface AgentDetection {
 export interface AgentModelsResult {
   flow_id: string;
   models: string[];
+  model_details?: ModelDetails[];
+  catalog_update?: CatalogUpdate;
   catalog_token: string;
   router_base_url: string;
   api_base_url: string;
@@ -786,6 +922,8 @@ export interface AgentModelsResult {
     model_config: Partial<ModelConfig>;
     unavailable_models: Partial<Record<AgentId, string[]>>;
     drifted_agents: AgentId[];
+    /** Last applied dsh route, read back from the sidecar only. */
+    dsh?: DshAppliedConfig | null;
   };
   preset: {
     model_config: Partial<ModelConfig>;
@@ -1039,11 +1177,13 @@ export interface DesktopApi {
   openLogLocation(): Promise<void>;
   detectAgents(): Promise<AgentDetection>;
   discoverModels(agents: AgentId[]): Promise<AgentModelsResult>;
+  probeAgentCatalog(): Promise<AgentCatalogProbeResult>;
   renderAgentConfig(
     agents: AgentId[],
     flowId: string,
     catalogToken: string,
     modelConfig: ModelConfig,
+    dsh?: DshConfig | null,
   ): Promise<{ model_config: ModelConfig; fragments: AgentFragment[] }>;
   previewAgents(
     agents: AgentId[],
@@ -1051,6 +1191,7 @@ export interface DesktopApi {
     catalogToken: string,
     modelConfig: ModelConfig,
     modes: AgentModes,
+    dsh?: DshConfig | null,
   ): Promise<AgentPreview>;
   writeAgents(
     agents: AgentId[],
@@ -1061,6 +1202,7 @@ export interface DesktopApi {
     approveManagedOverwrite: boolean,
     approveCodexAuthChange: boolean,
     approveRebuild: AgentId[],
+    dsh?: DshConfig | null,
   ): Promise<AgentWriteResult>;
   previewAgentCleanup(agent: AgentId): Promise<AgentCleanupPreview>;
   writeAgentCleanup(
@@ -1254,16 +1396,18 @@ export function createDesktopApi(
     detectAgents: () => invoke(COMMANDS.agentDetect),
     discoverModels: (agents) =>
       invoke(COMMANDS.agentModels, { request: { agents } }),
-    renderAgentConfig: (agents, flowId, catalogToken, modelConfig) =>
+    probeAgentCatalog: () => invoke(COMMANDS.agentCatalogProbe),
+    renderAgentConfig: (agents, flowId, catalogToken, modelConfig, dsh) =>
       invoke(COMMANDS.agentRender, {
         request: {
           agents,
           flow_id: flowId,
           catalog_token: catalogToken,
           model_config: modelConfig,
+          ...(dsh ? { dsh } : {}),
         },
       }),
-    previewAgents: (agents, flowId, catalogToken, modelConfig, modes) =>
+    previewAgents: (agents, flowId, catalogToken, modelConfig, modes, dsh) =>
       invoke(COMMANDS.agentPreview, {
         request: {
           agents,
@@ -1271,6 +1415,7 @@ export function createDesktopApi(
           catalog_token: catalogToken,
           model_config: modelConfig,
           modes,
+          ...(dsh ? { dsh } : {}),
         },
       }),
     writeAgents: (
@@ -1282,6 +1427,7 @@ export function createDesktopApi(
       approveManagedOverwrite,
       approveCodexAuthChange,
       approveRebuild,
+      dsh,
     ) =>
       invoke(COMMANDS.agentWrite, {
         request: {
@@ -1293,6 +1439,7 @@ export function createDesktopApi(
           approve_managed_overwrite: approveManagedOverwrite,
           approve_codex_auth_change: approveCodexAuthChange,
           approve_rebuild: approveRebuild,
+          ...(dsh ? { dsh } : {}),
         },
       }),
     previewAgentCleanup: (agent) =>

@@ -2,8 +2,8 @@ use std::time::{Duration, Instant};
 
 use crate::manager_core::httpget;
 
+use super::details::{parse_catalog, Catalog};
 use super::error::{auth_failed, discovery_failed, response_invalid, CatalogError};
-use super::parse::parse;
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub const MAX_BODY_BYTES: usize = 1 << 20;
@@ -55,6 +55,15 @@ impl Client {
         deadline: Instant,
         request: Request,
     ) -> Result<Vec<String>, CatalogError> {
+        Ok(self.fetch_catalog(transport, deadline, request)?.models)
+    }
+
+    pub fn fetch_catalog(
+        &self,
+        transport: &mut dyn httpget::HttpTransport,
+        deadline: Instant,
+        request: Request,
+    ) -> Result<Catalog, CatalogError> {
         httpget::parse_exact_http_url(&request.url, "/v1/models")
             .map_err(|_| discovery_failed())?;
         let response = transport
@@ -73,6 +82,6 @@ impl Client {
         if response.body.len() > MAX_BODY_BYTES {
             return Err(response_invalid());
         }
-        parse(&response.body, self.simplify)
+        parse_catalog(&response.body, self.simplify)
     }
 }

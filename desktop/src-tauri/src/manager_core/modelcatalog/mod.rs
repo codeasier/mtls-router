@@ -5,11 +5,16 @@
 //! Frozen against Go `internal/manager/modelcatalog`.
 
 mod client;
+mod details;
 mod error;
 mod parse;
 mod simplify;
 
 pub use client::{Client, Request, MAX_BODY_BYTES, REQUEST_TIMEOUT};
+pub use details::{
+    parse_catalog, parse_details, Catalog, ModelDetails, ThinkingRange, MAX_DETAIL_LIST,
+    MAX_DETAIL_STRING_BYTES, MAX_DETAIL_TOKENS,
+};
 pub use error::{code_of, CatalogError};
 pub use parse::{parse, MAX_MODELS};
 #[cfg(test)]

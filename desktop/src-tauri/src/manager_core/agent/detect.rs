@@ -6,15 +6,15 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::modelconfig::{self, Agent, JsonNumber, JsonValue};
-use super::paths::{claude_paths, codex_paths, opencode_paths, Paths};
+use super::paths::{claude_paths, codex_paths, dsh_paths, opencode_paths, DshPaths, Paths};
 use super::recovery::{
     finalize_recovery, has_blocking_file_reason, has_legacy_invalid_file_reason,
     inspect_recovery_target, path_writable,
 };
 use super::toml::{decode_toml, loopback_router_url, toml_string, toml_table};
 use super::types::{
-    append_reason, is_managed_provider_display_name, CleanupState, Format, RecoveryReason, State,
-    MAX_CONFIG_SIZE,
+    append_reason, is_managed_provider_display_name, CleanupState, DshProfileState, DshState,
+    Format, RecoveryReason, State, MAX_CONFIG_SIZE,
 };
 use super::url::{valid_api_value, valid_router_base_url};
 
@@ -22,6 +22,11 @@ use super::url::{valid_api_value, valid_router_base_url};
 pub struct Detector {
     pub home_dir: Option<PathBuf>,
     pub getenv: fn(&str) -> String,
+    /// Whether detection reports the Rust-only dsh target.
+    ///
+    /// Off by default: the desktop Agent list must grow to four targets in the
+    /// same change that starts reporting dsh.
+    pub dsh_enabled: bool,
 }
 
 impl Default for Detector {
@@ -29,15 +34,36 @@ impl Default for Detector {
         Self {
             home_dir: None,
             getenv: |key| std::env::var(key).unwrap_or_default(),
+            dsh_enabled: false,
         }
     }
 }
 
 impl Detector {
+    /// Production detector that also reports the dsh target.
+    ///
+    /// The desktop Agent list must already know four targets before this is
+    /// used, otherwise `completeAgentDetection` rejects the detection.
+    pub fn with_dsh() -> Self {
+        Self {
+            dsh_enabled: true,
+            ..Self::default()
+        }
+    }
+
     pub fn isolated(home: impl Into<PathBuf>) -> Self {
         Self {
             home_dir: Some(home.into()),
             getenv: |_| String::new(),
+            dsh_enabled: false,
+        }
+    }
+
+    /// Isolated detector that also reports the dsh target.
+    pub fn isolated_with_dsh(home: impl Into<PathBuf>) -> Self {
+        Self {
+            dsh_enabled: true,
+            ..Self::isolated(home)
         }
     }
 
@@ -77,7 +103,11 @@ impl Detector {
         );
         opencode_state.path_overridden = !opencode_override.is_empty();
         let codex_state = inspect_codex(&codex);
-        Ok(vec![claude_state, opencode_state, codex_state])
+        let mut states = vec![claude_state, opencode_state, codex_state];
+        if self.dsh_enabled {
+            states.push(inspect_dsh(&dsh_paths(&home, &getenv("DSH_HOME"))));
+        }
+        Ok(states)
     }
 
     pub fn target_states(&self) -> Result<HashMap<Agent, State>, String> {
@@ -99,7 +129,7 @@ impl Detector {
         } else {
             Format::Json
         };
-        Ok(HashMap::from([
+        let mut states = HashMap::from([
             (
                 Agent::Claude,
                 path_state(Agent::Claude, claude.config_path, None, Format::Json),
@@ -117,7 +147,14 @@ impl Detector {
                     Format::Toml,
                 ),
             ),
-        ]))
+        ]);
+        if self.dsh_enabled {
+            states.insert(
+                Agent::Dsh,
+                inspect_dsh(&dsh_paths(&home, &getenv("DSH_HOME"))),
+            );
+        }
+        Ok(states)
     }
 }
 
@@ -140,6 +177,7 @@ fn path_state(agent: Agent, path: PathBuf, auth_path: Option<PathBuf>, format: F
         recovery: Default::default(),
         cleanup: CleanupState::default(),
         path_overridden: false,
+        dsh: None,
     }
 }
 
@@ -250,7 +288,133 @@ fn base_state(kind: Agent, name: &str, paths: &Paths, format: Format) -> State {
         },
         cleanup: CleanupState::default(),
         path_overridden: false,
+        dsh: None,
     }
+}
+
+/// Detection for the Rust-only dsh target.
+///
+/// `configured` means "a pi-ai route exists and the credentials document
+/// declares at least one reference". It never proves the route is the one this
+/// manager wrote: ownership lives in the sidecar and is reported through
+/// `cleanup.managed`.
+fn inspect_dsh(paths: &DshPaths) -> State {
+    let credentials = inspect_recovery_target("auth", &paths.credentials_path, Format::Yaml);
+    let credentials_exists = credentials.exists;
+    let mut writable = path_writable(&paths.credentials_path);
+    let mut invalid = false;
+    let mut files = vec![credentials];
+    let mut profiles: Vec<DshProfileState> = Vec::new();
+    let mut any_route = false;
+
+    for profile in &paths.profiles {
+        let file = inspect_recovery_target("config", &profile.patch_path, Format::Yaml);
+        let profile_writable = path_writable(&profile.patch_path);
+        writable = writable && profile_writable;
+        let mut state = DshProfileState {
+            name: profile.name.clone(),
+            patch_path: profile.patch_path.to_string_lossy().into_owned(),
+            exists: file.exists,
+            writable: profile_writable,
+            configured: false,
+            invalid: false,
+            reasons: file.reasons.clone(),
+        };
+        let file_index = files.len();
+        files.push(file);
+        if state.exists && state.reasons.is_empty() {
+            match read_recovery_config(&profile.patch_path) {
+                Ok(content) => {
+                    let document = String::from_utf8_lossy(&content).into_owned();
+                    match super::dsh::route_keys(&document) {
+                        Ok(routes) => {
+                            state.configured = !routes.is_empty();
+                            any_route = any_route || state.configured;
+                        }
+                        Err(_) => {
+                            state.invalid = true;
+                            invalid = true;
+                            append_reason(
+                                &mut files[file_index].reasons,
+                                RecoveryReason::UnsupportedStructure,
+                            );
+                        }
+                    }
+                }
+                Err(reason) => {
+                    state.invalid = true;
+                    invalid = true;
+                    append_reason(&mut files[file_index].reasons, reason);
+                }
+            }
+        }
+        profiles.push(state);
+    }
+
+    let mut has_refs = false;
+    if credentials_exists && files[0].reasons.is_empty() {
+        match read_recovery_config(&paths.credentials_path) {
+            Ok(content) => {
+                let document = String::from_utf8_lossy(&content).into_owned();
+                match super::dsh::ref_names(&document) {
+                    Ok(names) => has_refs = !names.is_empty(),
+                    Err(_) => {
+                        invalid = true;
+                        append_reason(&mut files[0].reasons, RecoveryReason::UnsupportedStructure);
+                    }
+                }
+            }
+            Err(reason) => {
+                invalid = true;
+                append_reason(&mut files[0].reasons, reason);
+            }
+        }
+    }
+
+    // An unreadable or unparsable home patch cannot be proven harmless, so it
+    // is treated as overriding: dsh itself refuses profile edits then.
+    let home_patch_overrides = if paths.home_patch_path.exists() {
+        match read_recovery_config(&paths.home_patch_path) {
+            Ok(content) => {
+                let document = String::from_utf8_lossy(&content).into_owned();
+                super::dsh::entry_overrides(&document).unwrap_or(true)
+            }
+            Err(_) => true,
+        }
+    } else {
+        false
+    };
+
+    let mut state = State {
+        agent: Agent::Dsh,
+        name: "dsh".to_owned(),
+        detected: paths.home.is_dir(),
+        command: String::new(),
+        path: paths.home.to_string_lossy().into_owned(),
+        auth_path: paths.credentials_path.to_string_lossy().into_owned(),
+        format: Format::Yaml,
+        exists: credentials_exists,
+        writable: writable && !home_patch_overrides,
+        configured: any_route && has_refs,
+        invalid,
+        migratable: false,
+        recovery: super::types::RecoveryState {
+            eligible: false,
+            reasons: Vec::new(),
+            files,
+        },
+        cleanup: CleanupState::default(),
+        path_overridden: false,
+        dsh: Some(DshState {
+            home: paths.home.to_string_lossy().into_owned(),
+            credentials_path: paths.credentials_path.to_string_lossy().into_owned(),
+            home_patch_path: paths.home_patch_path.to_string_lossy().into_owned(),
+            home_patch_overrides,
+            profiles,
+        }),
+    };
+    finalize_recovery(&mut state);
+    state
 }
 
 fn inspect_claude(root: &Map<String, Value>) -> (bool, bool) {
@@ -286,7 +450,13 @@ fn inspect_opencode(root: &Map<String, Value>) -> (bool, bool) {
     let Some(providers) = provider_raw.as_object() else {
         return (false, true);
     };
-    let Some(router) = providers.get("mtls-router").and_then(Value::as_object) else {
+    let Some(root_model) = raw_string(root.get("model")) else {
+        return (false, false);
+    };
+    let Some((provider_id, id)) = super::types::managed_model_ref(&root_model) else {
+        return (false, false);
+    };
+    let Some(router) = providers.get(provider_id).and_then(Value::as_object) else {
         return (false, false);
     };
     let Some(options) = router.get("options").and_then(Value::as_object) else {
@@ -301,8 +471,8 @@ fn inspect_opencode(root: &Map<String, Value>) -> (bool, bool) {
     let Some(name) = raw_string(router.get("name")) else {
         return (false, false);
     };
-    if !json_string_equals(router.get("npm"), "@ai-sdk/openai-compatible")
-        || !is_managed_provider_display_name(&name)
+    if !is_managed_provider_display_name(&name)
+        || !managed_npm_matches(provider_id, router.get("npm"))
     {
         return (false, false);
     }
@@ -312,13 +482,38 @@ fn inspect_opencode(root: &Map<String, Value>) -> (bool, bool) {
     if models.is_empty() {
         return (false, false);
     }
-    let Some(root_model) = raw_string(root.get("model")) else {
-        return (false, false);
-    };
-    let Some(id) = root_model.strip_prefix("mtls-router/") else {
-        return (false, false);
-    };
     (models.contains_key(id), false)
+}
+
+/// A managed provider block must use the npm package its id implies: the bare
+/// id may carry any route's package (single-protocol config), a suffixed id
+/// only its own.
+fn managed_npm_matches(provider_id: &str, npm: Option<&Value>) -> bool {
+    let Some(npm) = npm.and_then(Value::as_str) else {
+        return false;
+    };
+    if provider_id == super::types::LEGACY_PROVIDER_ID {
+        return npm == "@ai-sdk/openai-compatible";
+    }
+    if provider_id == super::types::PROVIDER_ID {
+        return super::types::PROTOCOL_ROUTES
+            .iter()
+            .any(|route| route.npm == npm);
+    }
+    let suffix = provider_id
+        .strip_prefix(super::types::PROVIDER_ID)
+        .unwrap_or_default();
+    super::types::PROTOCOL_ROUTES.iter().any(|route| {
+        (route.suffix == suffix
+            || matches!(
+                (route.key, suffix),
+                ("openai-chat", "OpenAIChat")
+                    | ("openai-resp", "OpenAIResponses")
+                    | ("anthropic-msg", "AnthropicMessages")
+                    | ("google", "Google")
+            ))
+            && route.npm == npm
+    })
 }
 
 fn inspect_codex(paths: &Paths) -> State {
@@ -376,7 +571,13 @@ fn inspect_codex(paths: &Paths) -> State {
         return state;
     };
     state.migratable = exact_historical_codex(&values, &auth_root);
-    let provider = toml_table(&values, &["model_providers", "mtls-router"]);
+    let provider =
+        toml_table(&values, &["model_providers", super::types::PROVIDER_ID]).or_else(|| {
+            toml_table(
+                &values,
+                &["model_providers", super::types::LEGACY_PROVIDER_ID],
+            )
+        });
     let model = toml_string(values.get("model"));
     let store = toml_string(values.get("cli_auth_credentials_store"));
     let provider_name = provider
@@ -394,9 +595,10 @@ fn inspect_codex(paths: &Paths) -> State {
                 .and_then(toml::Value::as_str)
                 .is_some_and(valid_api_value)
     });
-    state.configured = values.get("model_provider").and_then(toml::Value::as_str)
-        == Some("mtls-router")
-        && model.as_ref().is_some_and(|value| !value.is_empty())
+    state.configured = matches!(
+        values.get("model_provider").and_then(toml::Value::as_str),
+        Some(super::types::PROVIDER_ID) | Some(super::types::LEGACY_PROVIDER_ID)
+    ) && model.as_ref().is_some_and(|value| !value.is_empty())
         && store.as_deref() == Some("file")
         && provider_ok
         && auth_configured

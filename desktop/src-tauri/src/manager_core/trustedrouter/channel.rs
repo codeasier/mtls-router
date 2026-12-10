@@ -50,10 +50,22 @@ impl Channel {
         api_key: &str,
         deadline: Instant,
     ) -> Result<Vec<String>, ProtocolError> {
+        Ok(self
+            .fetch_catalog(listener, trusted, api_key, deadline)?
+            .models)
+    }
+
+    pub fn fetch_catalog(
+        &self,
+        listener: &Listener,
+        trusted: &Discovery,
+        api_key: &str,
+        deadline: Instant,
+    ) -> Result<modelcatalog::Catalog, ProtocolError> {
         let mut transport = self.bind(listener, trusted, deadline)?;
         let url = format!("{}/models", listener.api_base_url);
         modelcatalog::Client::new(self.simplify)
-            .fetch_with(
+            .fetch_catalog(
                 &mut transport,
                 deadline,
                 modelcatalog::Request {

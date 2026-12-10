@@ -1,12 +1,13 @@
 import type { Translator } from "./i18n";
 import type { AgentDetection, AgentId, AgentMode, AgentState } from "./ipc";
 
-export const agentOrder: AgentId[] = ["claude", "opencode", "codex"];
+export const agentOrder: AgentId[] = ["claude", "opencode", "codex", "dsh"];
 
 export const agentNames: Record<AgentId, string> = {
   claude: "Claude Code",
   opencode: "OpenCode",
   codex: "Codex",
+  dsh: "dsh",
 };
 
 export interface AgentTarget {
@@ -25,7 +26,11 @@ export function configurationPresentation(
   if (agent.invalid) {
     return {
       state: "invalid",
-      action: agent.recovery.eligible ? "rebuild" : "disabled",
+      // dsh has no rebuild path: recovery is never eligible for it.
+      action:
+        agent.agent !== "dsh" && agent.recovery.eligible
+          ? "rebuild"
+          : "disabled",
     };
   }
   if (!agent.writable) return { state: "readonly", action: "disabled" };
@@ -67,6 +72,18 @@ export function AgentLogo({ agent }: { agent: AgentId }) {
         focusable="false"
       >
         <path d="M22 24H2V0h20zM17 4.8H7v14.4h10z" />
+      </svg>
+    );
+  }
+  if (agent === "dsh") {
+    return (
+      <svg
+        aria-hidden="true"
+        className="agent-logo agent-logo--dsh"
+        viewBox="0 0 24 24"
+        focusable="false"
+      >
+        <path d="M3 4h18v3H3zm0 6.5h18v3H3zM3 17h18v3H3z" />
       </svg>
     );
   }

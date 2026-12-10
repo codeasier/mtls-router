@@ -12,20 +12,53 @@ import type { AgentDetection, AgentModelsResult } from "./ipc";
 import { createMockApi } from "./test/api";
 
 const detection: AgentDetection = {
-  agents: ["claude", "opencode", "codex"].map((agent) => ({
-    agent: agent as "claude" | "opencode" | "codex",
-    name: agent,
-    detected: true,
-    command: `/safe/bin/${agent}`,
-    path: `/safe/${agent}/config`,
-    format: agent === "codex" ? "toml" : "json",
-    exists: true,
-    writable: true,
-    configured: true,
-    invalid: false,
-    recovery: { eligible: false, files: [] },
-    cleanup: { managed: true, available: true, reason: null },
-  })),
+  agents: [
+    ...["claude", "opencode", "codex"].map((agent) => ({
+      agent: agent as "claude" | "opencode" | "codex",
+      name: agent,
+      detected: true,
+      command: `/safe/bin/${agent}`,
+      path: `/safe/${agent}/config`,
+      format: agent === "codex" ? "toml" : "json",
+      exists: true,
+      writable: true,
+      configured: true,
+      invalid: false,
+      recovery: { eligible: false, files: [] },
+      cleanup: { managed: true, available: true, reason: null },
+    })),
+    {
+      agent: "dsh",
+      name: "dsh",
+      detected: true,
+      command: "",
+      path: "/safe/.dsh",
+      auth_path: "/safe/.dsh/.credentials.yaml",
+      format: "yaml",
+      exists: true,
+      writable: true,
+      configured: true,
+      invalid: false,
+      recovery: { eligible: false, files: [] },
+      cleanup: { managed: true, available: true, reason: null },
+      dsh: {
+        home: "/safe/.dsh",
+        credentials_path: "/safe/.dsh/.credentials.yaml",
+        home_patch_path: "/safe/.dsh/cordis.patch.yml",
+        home_patch_overrides: false,
+        profiles: [
+          {
+            name: "desktop",
+            patch_path: "/safe/.dsh/profiles/desktop/cordis.patch.yml",
+            exists: true,
+            writable: true,
+            configured: true,
+            invalid: false,
+          },
+        ],
+      },
+    },
+  ],
 };
 
 const agentDiscovery: AgentModelsResult = {
@@ -58,17 +91,22 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+/** Model-first flow: pick a model, then apply it to Claude Code. */
 async function openDirtyAgent(api: ReturnType<typeof createMockApi>) {
   fireEvent.click(screen.getByRole("button", { name: "Agent 配置" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "编辑 Claude Code 配置" }),
-  );
-  fireEvent.change(await screen.findByLabelText("主模型"), {
-    target: { value: "model-b" },
-  });
+  await screen.findByText("router 模型目录");
+  fireEvent.click(screen.getByRole("checkbox", { name: /model-b/ }));
+  fireEvent.click(screen.getByRole("button", { name: "选 Agent" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Claude Code/ }));
   await waitFor(() =>
     expect(api.setAgentDraftDirty).toHaveBeenLastCalledWith(true),
   );
+}
+
+async function openAgentsStep() {
+  fireEvent.click(screen.getByRole("button", { name: "Agent 配置" }));
+  await screen.findByText("router 模型目录");
+  fireEvent.click(screen.getByRole("button", { name: "选 Agent" }));
 }
 
 describe("App navigation", () => {
@@ -120,6 +158,9 @@ describe("App navigation", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Agent 检测失败",
     );
+    expect(
+      screen.getByRole("list", { name: "Agent 配置向导步骤" }),
+    ).toBeVisible();
   });
 
   it("opens runtime logs from startup failure diagnostics", async () => {
@@ -222,9 +263,6 @@ describe("App navigation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Agent 配置" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: "编辑 Claude Code 配置" }),
-    );
-    fireEvent.click(
       await screen.findByRole("button", { name: "前往 API 密钥" }),
     );
 
@@ -302,13 +340,16 @@ describe("App navigation", () => {
     render(<App api={api} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Agent 配置" }));
+    await screen.findByText("router 模型目录");
+    fireEvent.click(screen.getByRole("checkbox", { name: /model-a/ }));
+    fireEvent.click(screen.getByRole("button", { name: "选 Agent" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: "生成 Claude Code 配置" }),
+      await screen.findByRole("checkbox", { name: /Claude Code/ }),
     );
-    fireEvent.change(await screen.findByLabelText("主模型"), {
-      target: { value: "model-a" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "生成写入预览" }));
+    fireEvent.click(await screen.findByRole("button", { name: "配置" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "生成写入预览" }),
+    );
     fireEvent.click(
       await screen.findByRole("button", { name: "写入所选 Agent" }),
     );
@@ -377,7 +418,7 @@ describe("App navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
 
     expect(
-      screen.getByRole("heading", { level: 2, name: "Claude Code" }),
+      screen.getByRole("list", { name: "Agent 配置向导步骤" }),
     ).toBeVisible();
     expect(settings).toHaveFocus();
 
@@ -433,12 +474,9 @@ describe("App navigation", () => {
     });
     render(<App api={api} />);
     fireEvent.click(screen.getByRole("button", { name: "Agent 配置" }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "编辑 Claude Code 配置" }),
-    );
-    await screen.findByLabelText("主模型");
+    await screen.findByText("router 模型目录");
     await waitFor(() =>
-      expect(api.setAgentDraftDirty).toHaveBeenLastCalledWith(true),
+      expect(api.setAgentDraftDirty).toHaveBeenLastCalledWith(false),
     );
 
     act(() => quitRequest.current?.());
@@ -459,7 +497,7 @@ describe("App navigation", () => {
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Claude Code" }),
+      screen.getByRole("list", { name: "Agent 配置向导步骤" }),
     ).toBeVisible();
   });
 
@@ -479,10 +517,8 @@ describe("App navigation", () => {
       }),
     });
     render(<App api={api} />);
-    fireEvent.click(screen.getByRole("button", { name: "Agent 配置" }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "编辑 Claude Code 配置" }),
-    );
+    await openDirtyAgent(api);
+    fireEvent.click(await screen.findByRole("button", { name: "配置" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "生成写入预览" }),
     );
@@ -490,17 +526,17 @@ describe("App navigation", () => {
       expect(api.setAgentDraftDirty).toHaveBeenLastCalledWith(true),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "返回 Agent 概览" }));
+    // The wizard steps are not navigable while an operation runs.
     expect(
-      screen.getByText("Agent 配置操作正在进行。请等待操作完成后再离开。"),
-    ).toHaveAttribute("role", "status");
+      screen.queryByRole("button", { name: "选 Agent" }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "系统设置" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(
       screen.getByText("Agent 配置操作正在进行。请等待操作完成后再离开。"),
     ).toHaveAttribute("role", "status");
     expect(
-      screen.getByRole("heading", { level: 2, name: "Claude Code" }),
+      screen.getByRole("list", { name: "Agent 配置向导步骤" }),
     ).toBeVisible();
 
     act(() => quitRequest.current?.());
@@ -539,7 +575,7 @@ describe("App navigation", () => {
       previewAgentCleanup: vi.fn(() => pendingCleanup.promise),
     });
     render(<App api={api} />);
-    fireEvent.click(screen.getByRole("button", { name: "Agent 配置" }));
+    await openAgentsStep();
     fireEvent.click(
       await screen.findByRole("button", {
         name: "清理 OpenCode 托管配置",

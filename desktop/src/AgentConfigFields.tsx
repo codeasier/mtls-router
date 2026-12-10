@@ -14,13 +14,22 @@ import type { AgentTarget } from "./agentPresentation";
 import { agentNames } from "./agentPresentation";
 import { useI18n } from "./i18n";
 import {
+  capabilityProvenance,
+  deriveClaudeCapabilities,
+  deriveCodexCapabilities,
+  deriveOpenCodeModel,
+  detailsFor,
+} from "./agentModelDerivation";
+import {
   sanitizeSensitiveText,
+  SHARED_AGENT_IDS,
   type AgentId,
   type AgentModelsResult,
   type JsonObject,
   type ModelConfig,
   type ModelSelection,
   type OpenCodeModelConfig,
+  ModelDetails,
 } from "./ipc";
 
 const roleNames = ["haiku", "sonnet", "opus"] as const;
@@ -345,16 +354,46 @@ function Catalog({
   );
 }
 
+/** Shows whether a capability field came from the catalog, the user, or nowhere. */
+function CapabilityHints({
+  items,
+}: {
+  items: Array<{ label: string; current: unknown; derived: unknown }>;
+}) {
+  const { t } = useI18n();
+  const visible = items.filter(
+    (item) => item.current !== undefined || item.derived !== undefined,
+  );
+  if (visible.length === 0) return null;
+  return (
+    <p className="capability-hints">
+      {visible.map((item) => {
+        const state = capabilityProvenance(item.current, item.derived);
+        return (
+          <span
+            key={item.label}
+            className={`capability-hint capability-hint--${state}`}
+          >
+            {item.label}: {t(`agents.capability.${state}`)}
+          </span>
+        );
+      })}
+    </p>
+  );
+}
+
 function OpenCodeSettings({
   model,
   settings,
   resetToken,
+  details,
   update,
   onFieldError,
 }: {
   model: string;
   settings: OpenCodeModelConfig;
   resetToken: number;
+  details?: ModelDetails;
   update(value: OpenCodeModelConfig): void;
   onFieldError(field: string, error?: string): void;
 }) {
@@ -495,6 +534,29 @@ function OpenCodeSettings({
           })
         }
       />
+      <CapabilityHints
+        items={(() => {
+          const derived = deriveOpenCodeModel(details);
+          return [
+            { label: "limit", current: settings.limit, derived: derived.limit },
+            {
+              label: "modalities",
+              current: settings.modalities,
+              derived: derived.modalities,
+            },
+            {
+              label: "reasoning",
+              current: settings.reasoning,
+              derived: derived.reasoning,
+            },
+            {
+              label: "tool_call",
+              current: settings.tool_call,
+              derived: derived.tool_call,
+            },
+          ];
+        })()}
+      />
       <div className="typed-grid">
         <ObjectField
           label={t("agents.optionsJson")}
@@ -533,22 +595,21 @@ export function validateSingleTargetConfig(
   config: ModelConfig,
   target: AgentId,
 ) {
+  // dsh keeps its managed route outside the shared v1 document, so a dsh
+  // target must carry no v1 section at all.
+  if (target === "dsh") {
+    return SHARED_AGENT_IDS.every((agent) => config[agent] === undefined);
+  }
   return (
     config[target] !== undefined &&
-    (["claude", "opencode", "codex"] as AgentId[]).every(
+    SHARED_AGENT_IDS.every(
       (agent) => agent === target || config[agent] === undefined,
     )
   );
 }
 
-function configError(
-  config: ModelConfig,
-  target: AgentId,
-  extra: string,
-  objectFieldErrors: Record<string, string>,
-) {
-  if (!validateSingleTargetConfig(config, target))
-    return "/: single_agent_required";
+/** Field-level checks for one Agent section; no cross-section rules. */
+function sectionError(config: ModelConfig, target: AgentId) {
   if (target === "claude" && config.claude) {
     if (!config.claude.primary.model) return "/claude/primary/model: required";
     for (const role of [
@@ -569,6 +630,59 @@ function configError(
     return "/opencode/default_model: required";
   if (target === "codex" && config.codex && !config.codex.model)
     return "/codex/model: required";
+  return "";
+}
+
+/**
+ * A configuration belongs to exactly the selected Agents: every selected
+ * shared Agent has a section, no unselected Agent has one, and dsh never
+ * contributes a section.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function validateConfigSections(
+  config: ModelConfig,
+  targets: AgentId[],
+) {
+  const shared = targets.filter((agent) => agent !== "dsh");
+  for (const agent of SHARED_AGENT_IDS) {
+    if ((config[agent] !== undefined) !== shared.includes(agent)) {
+      return `/${agent}: agent_section_mismatch`;
+    }
+  }
+  return "";
+}
+
+/** Whole-document validation for a multi-Agent selection. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function validateConfigForTargets(
+  config: ModelConfig,
+  targets: AgentId[],
+) {
+  const sections = validateConfigSections(config, targets);
+  if (sections) return sections;
+  for (const agent of targets) {
+    if (agent === "dsh") continue;
+    const error = sectionError(config, agent);
+    if (error) return error;
+  }
+  return "";
+}
+
+function configError(
+  config: ModelConfig,
+  target: AgentId,
+  extra: string,
+  objectFieldErrors: Record<string, string>,
+  selectedAgents?: AgentId[],
+) {
+  if (selectedAgents) {
+    const sections = validateConfigSections(config, selectedAgents);
+    if (sections) return sections;
+  } else if (!validateSingleTargetConfig(config, target)) {
+    return "/: single_agent_required";
+  }
+  const section = sectionError(config, target);
+  if (section) return section;
   const parsed = parseExtra(extra);
   if (parsed.error) return `/${target}/extra${parsed.error}`;
   const objectError = Object.entries(objectFieldErrors)[0];
@@ -632,6 +746,15 @@ export interface AgentConfigFieldsProps {
   resetToken: number;
   beforeFields?: ReactNode;
   afterFields?: ReactNode;
+  /** The wizard owns model selection; hide the shared catalog rail. */
+  hideCatalog?: boolean;
+  /** Models come from step 1, so the per-Agent model picker is read-only. */
+  hideModelPicker?: boolean;
+  /** Agents this document belongs to; enables multi-Agent section validation. */
+  selectedAgents?: AgentId[];
+  /** Catalog details used to mark derived, manual, and unknown capabilities. */
+  capabilityDetails?: ModelDetails[];
+  primaryModel?: string | null;
   onChange(config: ModelConfig): void;
   onDraftStateChange(state: AgentConfigDraftState): void;
 }
@@ -648,6 +771,11 @@ export const AgentConfigFields = forwardRef<
     resetToken,
     beforeFields,
     afterFields,
+    hideCatalog = false,
+    hideModelPicker = false,
+    selectedAgents,
+    capabilityDetails = [],
+    primaryModel = null,
     onChange,
     onDraftStateChange,
   },
@@ -666,7 +794,13 @@ export const AgentConfigFields = forwardRef<
   const objectFieldErrorsRef = useRef(objectFieldErrors);
   const previousResetToken = useRef(resetToken);
   const reportDraftState = useEffectEvent(onDraftStateChange);
-  const invalid = configError(config, target.agent, extra, objectFieldErrors);
+  const invalid = configError(
+    config,
+    target.agent,
+    extra,
+    objectFieldErrors,
+    selectedAgents,
+  );
 
   useEffect(() => {
     configRef.current = config;
@@ -691,6 +825,7 @@ export const AgentConfigFields = forwardRef<
       target.agent,
       currentExtra,
       currentObjectErrors,
+      selectedAgents,
     );
     return {
       config: error
@@ -760,17 +895,19 @@ export const AgentConfigFields = forwardRef<
 
   return (
     <>
-      <aside className="catalog-rail">
-        <p className="overline">{t("agents.commonCatalog")}</p>
-        <strong>
-          {t("agents.modelCount", { count: discovery.models.length })}
-        </strong>
-        <Catalog
-          models={discovery.models}
-          search={search}
-          setSearch={setSearch}
-        />
-      </aside>
+      {!hideCatalog && (
+        <aside className="catalog-rail">
+          <p className="overline">{t("agents.commonCatalog")}</p>
+          <strong>
+            {t("agents.modelCount", { count: discovery.models.length })}
+          </strong>
+          <Catalog
+            models={discovery.models}
+            search={search}
+            setSearch={setSearch}
+          />
+        </aside>
+      )}
       <div className="config-panels">
         {beforeFields}
         <fieldset
@@ -815,6 +952,25 @@ export const AgentConfigFields = forwardRef<
                   }
                 />
               </div>
+              <CapabilityHints
+                items={(() => {
+                  const derived = deriveClaudeCapabilities(
+                    detailsFor(capabilityDetails, primaryModel ?? ""),
+                  );
+                  return [
+                    {
+                      label: "context_window",
+                      current: config.claude!.context_window,
+                      derived: derived.context_window,
+                    },
+                    {
+                      label: "max_output_tokens",
+                      current: config.claude!.max_output_tokens,
+                      derived: derived.max_output_tokens,
+                    },
+                  ];
+                })()}
+              />
               {roleNames.map((role) => (
                 <div className="role-row" key={role}>
                   <label>
@@ -913,48 +1069,50 @@ export const AgentConfigFields = forwardRef<
           {target.agent === "opencode" && config.opencode && (
             <section className="model-agent-panel">
               <h3>OpenCode</h3>
-              <div
-                className="catalog-list"
-                role="group"
-                aria-label={t("agents.opencodeModels")}
-              >
-                {discovery.models
-                  .filter((model) =>
-                    model
-                      .toLocaleLowerCase()
-                      .includes(search.toLocaleLowerCase()),
-                  )
-                  .map((model) => (
-                    <label
-                      key={model}
-                      className={
-                        config.opencode!.models[model]
-                          ? "catalog-model is-selected"
-                          : "catalog-model"
-                      }
-                    >
-                      <input
-                        type="checkbox"
-                        checked={Boolean(config.opencode!.models[model])}
-                        onChange={() => {
-                          const models = { ...config.opencode!.models };
-                          if (models[model]) delete models[model];
-                          else models[model] = {};
-                          const default_model = models[
-                            config.opencode!.default_model
-                          ]
-                            ? config.opencode!.default_model
-                            : "";
-                          emitConfig({
-                            ...config,
-                            opencode: { models, default_model },
-                          });
-                        }}
-                      />
-                      <code>{safe(model)}</code>
-                    </label>
-                  ))}
-              </div>
+              {!hideModelPicker && (
+                <div
+                  className="catalog-list"
+                  role="group"
+                  aria-label={t("agents.opencodeModels")}
+                >
+                  {discovery.models
+                    .filter((model) =>
+                      model
+                        .toLocaleLowerCase()
+                        .includes(search.toLocaleLowerCase()),
+                    )
+                    .map((model) => (
+                      <label
+                        key={model}
+                        className={
+                          config.opencode!.models[model]
+                            ? "catalog-model is-selected"
+                            : "catalog-model"
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(config.opencode!.models[model])}
+                          onChange={() => {
+                            const models = { ...config.opencode!.models };
+                            if (models[model]) delete models[model];
+                            else models[model] = {};
+                            const default_model = models[
+                              config.opencode!.default_model
+                            ]
+                              ? config.opencode!.default_model
+                              : "";
+                            emitConfig({
+                              ...config,
+                              opencode: { models, default_model },
+                            });
+                          }}
+                        />
+                        <code>{safe(model)}</code>
+                      </label>
+                    ))}
+                </div>
+              )}
               <label className="option-field">
                 <span>{t("agents.defaultModel")}</span>
                 <AgentSelect
@@ -982,6 +1140,7 @@ export const AgentConfigFields = forwardRef<
                     model={model}
                     settings={settings}
                     resetToken={resetToken}
+                    details={detailsFor(capabilityDetails, model)}
                     onFieldError={(field, error) =>
                       setObjectFieldError(`${model}/${field}`, error)
                     }
@@ -1115,6 +1274,20 @@ export const AgentConfigFields = forwardRef<
                   }
                 />
               </div>
+              <CapabilityHints
+                items={(() => {
+                  const derived = deriveCodexCapabilities(
+                    detailsFor(capabilityDetails, primaryModel ?? ""),
+                  );
+                  return [
+                    {
+                      label: "context_window",
+                      current: config.codex!.context_window,
+                      derived: derived.context_window,
+                    },
+                  ];
+                })()}
+              />
               <ExtraEditor agent="codex" value={extra} onChange={updateExtra} />
             </section>
           )}

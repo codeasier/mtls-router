@@ -38,6 +38,9 @@ impl std::error::Error for TokenError {}
 pub struct CatalogClaims {
     pub version: i64,
     pub models: Vec<String>,
+    /// Recommended protocol per model id, taken from the catalog details at
+    /// discovery time so preview and write group providers identically.
+    pub protocols: std::collections::BTreeMap<String, String>,
     pub agents: Vec<Agent>,
     pub owner: String,
     pub router_base_url: String,
@@ -350,6 +353,11 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
 fn normalize_catalog_claims(mut claims: CatalogClaims) -> CatalogClaims {
     claims.models = normalize_strings(claims.models);
     claims.agents = normalize_agents(claims.agents);
+    let models: std::collections::HashSet<&str> =
+        claims.models.iter().map(String::as_str).collect();
+    claims
+        .protocols
+        .retain(|model, _| models.contains(model.as_str()));
     claims
 }
 
@@ -412,6 +420,17 @@ fn validate_catalog_claims(claims: &CatalogClaims) -> Result<(), TokenError> {
             return Err(TokenError::Invalid);
         }
     }
+    if claims.protocols.len() > MAX_CATALOG_TOKEN_MODELS {
+        return Err(TokenError::Invalid);
+    }
+    for (model, protocol) in &claims.protocols {
+        if !claims.models.iter().any(|value| value == model)
+            || !valid_token_field(model)
+            || !valid_token_field(protocol)
+        {
+            return Err(TokenError::Invalid);
+        }
+    }
     Ok(())
 }
 
@@ -419,7 +438,7 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
     if claims.version != TOKEN_VERSION
         || claims.canonicalization != CANONICALIZATION_JCS1
         || claims.agent_plans.is_empty()
-        || claims.agent_plans.len() > 3
+        || claims.agent_plans.len() > 4
         || claims.canonical_config.is_empty()
         || claims.files.len() > 16
     {
@@ -441,13 +460,13 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
         return Err(TokenError::Invalid);
     }
     let mut planned = HashMap::new();
-    let mut files_by_agent: HashMap<Agent, HashMap<String, RevisionFile>> = HashMap::new();
+    let mut files_by_agent: HashMap<Agent, Vec<RevisionFile>> = HashMap::new();
     for plan in &claims.agent_plans {
         if planned.contains_key(&plan.agent) || (plan.mode != "merge" && plan.mode != "rebuild") {
             return Err(TokenError::Invalid);
         }
         planned.insert(plan.agent, true);
-        files_by_agent.insert(plan.agent, HashMap::new());
+        files_by_agent.insert(plan.agent, Vec::new());
     }
     let mut seen_files = HashMap::new();
     for file in &claims.files {
@@ -460,7 +479,10 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
         if !planned.contains_key(&file.agent)
             || seen_files.contains_key(&identity)
             || (file.role != "config" && file.role != "auth")
-            || (file.format != "json" && file.format != "jsonc" && file.format != "toml")
+            || (file.format != "json"
+                && file.format != "jsonc"
+                && file.format != "toml"
+                && file.format != "yaml")
             || (file.operation != "create" && file.operation != "replace")
             || !valid_token_field(&file.source_path)
             || !valid_token_field(&file.target_path)
@@ -479,16 +501,21 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
             return Err(TokenError::Invalid);
         }
         seen_files.insert(identity, true);
-        let slots = files_by_agent
+        let files = files_by_agent
             .get_mut(&file.agent)
             .ok_or(TokenError::Invalid)?;
-        if slots.contains_key(&file.role) {
+        let duplicate_role = files.iter().any(|existing| existing.role == file.role);
+        if duplicate_role && file.agent != Agent::Dsh {
             return Err(TokenError::Invalid);
         }
-        slots.insert(file.role.clone(), file.clone());
+        if duplicate_role && file.role != "config" {
+            return Err(TokenError::Invalid);
+        }
+        files.push(file.clone());
     }
     for (agent, files) in &files_by_agent {
-        let config = files.get("config");
+        let config = files.iter().find(|file| file.role == "config");
+        let auth = files.iter().find(|file| file.role == "auth");
         match agent {
             Agent::Claude => {
                 if config.is_none()
@@ -509,7 +536,6 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
                 }
             }
             Agent::Codex => {
-                let auth = files.get("auth");
                 if config.is_none()
                     || auth.is_none()
                     || files.len() != 2
@@ -525,6 +551,20 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
                             file.companion_exists != config.source_revision.exists
                         })
                     })
+                {
+                    return Err(TokenError::Invalid);
+                }
+            }
+            Agent::Dsh => {
+                let config_count = files.iter().filter(|file| file.role == "config").count();
+                let auth_count = files.iter().filter(|file| file.role == "auth").count();
+                if config_count == 0
+                    || auth_count != 1
+                    || files.len() != config_count + auth_count
+                    || files.len() > crate::manager_core::agent::dsh::dsh_max_files()
+                    || files
+                        .iter()
+                        .any(|file| file.format != "yaml" || file.companion_exists)
                 {
                     return Err(TokenError::Invalid);
                 }
@@ -634,6 +674,13 @@ fn catalog_to_value(claims: &CatalogClaims) -> JsonValue {
                 .collect(),
         ),
     );
+    if !claims.protocols.is_empty() {
+        let mut protocols = HashMap::new();
+        for (model, protocol) in &claims.protocols {
+            protocols.insert(model.clone(), JsonValue::String(protocol.clone()));
+        }
+        object.insert("protocols".to_owned(), JsonValue::Object(protocols));
+    }
     object.insert("owner".to_owned(), JsonValue::String(claims.owner.clone()));
     object.insert(
         "router_base_url".to_owned(),
@@ -676,11 +723,13 @@ fn catalog_from_value(value: &JsonValue) -> Result<CatalogClaims, TokenError> {
             "simplify",
             "canonicalization",
             "key_generation",
+            "protocols",
         ],
     )?;
     Ok(CatalogClaims {
         version: required_int(object, "version")?,
         models: required_string_array(object, "models")?,
+        protocols: optional_string_map(object, "protocols")?,
         agents: required_agents(object, "agents")?,
         owner: required_string(object, "owner")?,
         router_base_url: required_string(object, "router_base_url")?,
@@ -1137,6 +1186,24 @@ fn required_bool(object: &HashMap<String, JsonValue>, key: &str) -> Result<bool,
         .get(key)
         .and_then(JsonValue::as_bool)
         .ok_or(TokenError::Invalid)
+}
+
+fn optional_string_map(
+    object: &HashMap<String, JsonValue>,
+    key: &str,
+) -> Result<std::collections::BTreeMap<String, String>, TokenError> {
+    match object.get(key) {
+        None => Ok(Default::default()),
+        Some(value) => {
+            let entries = value.as_object().ok_or(TokenError::Invalid)?;
+            let mut map = std::collections::BTreeMap::new();
+            for (model, protocol) in entries {
+                let protocol = protocol.as_str().ok_or(TokenError::Invalid)?;
+                map.insert(model.clone(), protocol.to_owned());
+            }
+            Ok(map)
+        }
+    }
 }
 
 fn optional_bool(object: &HashMap<String, JsonValue>, key: &str) -> Result<bool, TokenError> {

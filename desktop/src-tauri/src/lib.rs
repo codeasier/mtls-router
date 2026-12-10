@@ -312,6 +312,7 @@ fn build_app() -> tauri::Result<tauri::App<tauri::Wry>> {
             commands::open_log_location,
             commands::agent_detect,
             commands::agent_models,
+            commands::agent_catalog_probe,
             commands::agent_render,
             commands::agent_preview,
             commands::agent_write,

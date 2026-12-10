@@ -11,7 +11,9 @@ use super::plan::{
     FileRevision, JournalScope, Operation, PlannedFile, PlannedRevisionGuard, WritePlan,
 };
 use super::recovery::{contains_recovery_reason, inspect_recovery_target};
-use super::render::{cleanup_claude, cleanup_codex_auth, cleanup_codex_config, cleanup_opencode};
+use super::render::{
+    cleanup_claude, cleanup_codex_auth, cleanup_codex_config, cleanup_opencode, CleanupTransform,
+};
 use super::revision::read_keyed_revision;
 use super::sidecar::{
     read_sidecar, sidecar_path, LastAppliedAgent, LastAppliedFile, LastAppliedState,
@@ -71,6 +73,7 @@ pub fn build_cleanup_plan(
             catalog: super::modelconfig::CatalogClaims {
                 version: 1,
                 models: vec!["unused".into()],
+                protocols: Default::default(),
                 agents: vec![kind],
                 owner: "desktop".into(),
                 router_base_url: "http://127.0.0.1:1".into(),
@@ -191,7 +194,34 @@ fn sidecar_canonical(state: &LastAppliedState) -> Result<Vec<u8>, OperationError
     })
 }
 
-fn decode_cleanup_model_config(kind: Agent, raw: &JsonValue) -> Result<Config, OperationError> {
+/// Last applied configuration recorded in the sidecar.
+enum SavedModel {
+    Shared(Config),
+    Dsh(super::dsh::DshConfig),
+}
+
+fn decode_cleanup_model_config(kind: Agent, raw: &JsonValue) -> Result<SavedModel, OperationError> {
+    if kind == Agent::Dsh {
+        let bytes = canonical_value(raw).map_err(|_| {
+            OperationError::new(
+                ErrorCode::ModelStateInvalid,
+                "saved Agent model state is invalid",
+            )
+        })?;
+        let config: super::dsh::DshConfig = serde_json::from_slice(&bytes).map_err(|_| {
+            OperationError::new(
+                ErrorCode::ModelStateInvalid,
+                "saved Agent model state is invalid",
+            )
+        })?;
+        config.validate().map_err(|_| {
+            OperationError::new(
+                ErrorCode::ModelStateInvalid,
+                "saved Agent model state is invalid",
+            )
+        })?;
+        return Ok(SavedModel::Dsh(config));
+    }
     let document = canonical_value(&JsonValue::object([
         ("version".into(), JsonValue::Number(JsonNumber("1".into()))),
         (kind.as_str().to_owned(), raw.clone()),
@@ -202,12 +232,14 @@ fn decode_cleanup_model_config(kind: Agent, raw: &JsonValue) -> Result<Config, O
             "saved Agent model state is invalid",
         )
     })?;
-    decode_structural(&document).map_err(|_| {
-        OperationError::new(
-            ErrorCode::ModelStateInvalid,
-            "saved Agent model state is invalid",
-        )
-    })
+    decode_structural(&document)
+        .map(SavedModel::Shared)
+        .map_err(|_| {
+            OperationError::new(
+                ErrorCode::ModelStateInvalid,
+                "saved Agent model state is invalid",
+            )
+        })
 }
 
 fn cleanup_file_plan(
@@ -215,7 +247,7 @@ fn cleanup_file_plan(
     kind: Agent,
     recorded: &LastAppliedFile,
     section: &LastAppliedAgent,
-    saved: &Config,
+    saved: &SavedModel,
 ) -> Result<(PlannedFile, Vec<String>, bool), OperationError> {
     let format = cleanup_file_format(kind, recorded);
     let safety = inspect_recovery_target(&recorded.role, Path::new(&recorded.path), format);
@@ -308,6 +340,72 @@ fn cleanup_file_plan(
     }
     super::preview::ensure_writable(&recorded.path)?;
     let transform = match kind {
+        Agent::Dsh => {
+            let SavedModel::Dsh(config) = saved else {
+                return Err(OperationError::new(
+                    ErrorCode::ModelStateInvalid,
+                    "saved Agent model state is invalid",
+                ));
+            };
+            let text = String::from_utf8(content.clone()).map_err(|_| {
+                OperationError::new(
+                    ErrorCode::ConfigInvalid,
+                    "dsh managed configuration is not valid UTF-8",
+                )
+            })?;
+            let (cleaned, owned) = if recorded.role == "auth" {
+                (
+                    super::dsh::remove_ref(&text, &config.api_key_env),
+                    format!("refs.{}", config.api_key_env),
+                )
+            } else {
+                let mut document = text.clone();
+                let mut keys = config.route_keys();
+                for key in super::dsh::MANAGED_ROUTE_KEYS
+                    .iter()
+                    .chain(super::dsh::LEGACY_ROUTE_KEYS.iter())
+                {
+                    if !keys.iter().any(|value| value == key) {
+                        keys.push((*key).to_owned());
+                    }
+                }
+                let mut removed = Vec::new();
+                for key in &keys {
+                    let next = super::dsh::remove_route(&document, key).map_err(|error| {
+                        OperationError::new(
+                            ErrorCode::ConfigInvalid,
+                            "dsh managed configuration cannot be cleaned",
+                        )
+                        .with_details(&recorded.path, error.rule())
+                    })?;
+                    if next != document {
+                        removed.push(format!("config.providers.{key}"));
+                        document = next;
+                    }
+                }
+                let owned = removed.join(",");
+                (Ok(document), owned)
+            };
+            let cleaned = cleaned.map_err(|error| {
+                OperationError::new(
+                    ErrorCode::ConfigInvalid,
+                    "dsh managed configuration cannot be cleaned",
+                )
+                .with_details(&recorded.path, error.rule())
+            })?;
+            // Nothing removed means the managed route is already gone: the
+            // caller then skips the file instead of rewriting it.
+            let removed_paths = if cleaned == text {
+                Vec::new()
+            } else {
+                vec![owned]
+            };
+            CleanupTransform {
+                content: cleaned.into_bytes(),
+                delete: false,
+                removed_paths,
+            }
+        }
         Agent::Claude => {
             let root = decode_object(&content).ok_or_else(|| {
                 OperationError::new(
@@ -340,6 +438,12 @@ fn cleanup_file_plan(
             )?
         }
         Agent::Codex if recorded.role == "config" => {
+            let SavedModel::Shared(saved) = saved else {
+                return Err(OperationError::new(
+                    ErrorCode::ModelStateInvalid,
+                    "saved Agent model state is invalid",
+                ));
+            };
             let saved = saved.codex.as_ref().ok_or_else(|| {
                 OperationError::new(
                     ErrorCode::ConfigInvalid,
@@ -371,7 +475,10 @@ fn cleanup_file_plan(
         source_path: recorded.path.clone(),
         target_path: recorded.path.clone(),
         operation,
-        contains_api_key: kind != Agent::Codex || recorded.role == "auth",
+        contains_api_key: match kind {
+            Agent::Dsh => recorded.role == "auth",
+            _ => kind != Agent::Codex || recorded.role == "auth",
+        },
         preserves: Vec::new(),
         warning: String::new(),
         source_revision: revision.clone(),
@@ -399,6 +506,9 @@ fn cleanup_file_plan(
 }
 
 fn cleanup_file_format(kind: Agent, recorded: &LastAppliedFile) -> Format {
+    if kind == Agent::Dsh {
+        return Format::Yaml;
+    }
     if kind == Agent::Codex && recorded.role == "config" {
         return Format::Toml;
     }
@@ -536,4 +646,144 @@ pub fn acquire_cleanup_preview_lock(
             )
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::dsh::{DshConfig, DshModel};
+    use super::*;
+    use std::fs;
+
+    const PATCH: &str = "# keep\n- id: other-entry\n  config:\n    providers:\n      keep-route:\n        api: openai-responses\n- id: llm-pi-ai\n  config:\n    providers:\n      keep-route:\n        api: openai-responses\n      codeasier-router:\n        apiKeyEnv: \"CODEASIER_KEY\"\n        api: \"openai-responses\"\n        baseURL: \"http://127.0.0.1:19099/v1\"\n        models:\n          - id: \"model-a\"\n            contextWindow: 1000\n            maxTokens: 100\n            input:\n              - \"text\"\n";
+
+    const CREDENTIALS: &str = "version: 1\nrefs:\n  OTHER_KEY: other-value\n  CODEASIER_KEY: \"secret\"\nrecords:\n  scope/id:\n    tag: value\n";
+
+    fn config() -> DshConfig {
+        DshConfig {
+            profiles: vec!["desktop".into()],
+            api_key_env: "CODEASIER_KEY".into(),
+            routes: vec![crate::manager_core::agent::dsh::DshRoute {
+                route_key: "codeasier-router".into(),
+                api: "openai-responses".into(),
+                models: vec![DshModel {
+                    id: "model-a".into(),
+                    name: None,
+                    context_window: 1000,
+                    max_tokens: 100,
+                    input: vec!["text".into()],
+                }],
+            }],
+        }
+    }
+
+    fn temp_file(name: &str, content: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mtls-dsh-cleanup-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        fs::write(&path, content).unwrap();
+        path
+    }
+
+    fn recorded(signer: &TokenSigner, path: &std::path::Path, role: &str) -> LastAppliedFile {
+        let (revision, _, _) = read_keyed_revision(
+            signer,
+            path,
+            super::super::plan::REVISION_CONTEXT_AGENT_FILE,
+        )
+        .expect("revision");
+        LastAppliedFile {
+            role: role.to_owned(),
+            path: path.to_string_lossy().into_owned(),
+            revision_mac: revision.token_value(),
+        }
+    }
+
+    #[test]
+    fn dsh_cleanup_removes_only_the_managed_route() {
+        let signer = TokenSigner::new(&[5u8; 32], "generation").unwrap();
+        let patch = temp_file("cordis.patch.yml", PATCH);
+        let file = recorded(&signer, &patch, "config");
+        let (planned, removed, drifted) = cleanup_file_plan(
+            &signer,
+            Agent::Dsh,
+            &file,
+            &LastAppliedAgent::default(),
+            &SavedModel::Dsh(config()),
+        )
+        .expect("cleanup plan");
+        assert!(!drifted);
+        assert_eq!(
+            removed,
+            vec!["config.providers.codeasier-router".to_owned()]
+        );
+        assert_eq!(planned.operation, Operation::Replace);
+        assert!(planned.backup_required);
+        assert!(!planned.contains_api_key);
+        let rendered = match planned.render.as_ref().expect("render") {
+            FileRender::Static(content) => String::from_utf8(content.clone()).unwrap(),
+            _ => panic!("cleanup renders static content"),
+        };
+        assert!(!rendered.contains("codeasier-router"));
+        assert!(!rendered.contains("model-a"));
+        assert!(rendered.contains("keep-route"));
+        assert!(rendered.contains("- id: other-entry"));
+        assert!(rendered.contains("# keep"));
+    }
+
+    #[test]
+    fn dsh_cleanup_removes_only_the_managed_reference() {
+        let signer = TokenSigner::new(&[5u8; 32], "generation").unwrap();
+        let credentials = temp_file(".credentials.yaml", CREDENTIALS);
+        let file = recorded(&signer, &credentials, "auth");
+        let (planned, removed, _) = cleanup_file_plan(
+            &signer,
+            Agent::Dsh,
+            &file,
+            &LastAppliedAgent::default(),
+            &SavedModel::Dsh(config()),
+        )
+        .expect("cleanup plan");
+        assert_eq!(removed, vec!["refs.CODEASIER_KEY".to_owned()]);
+        assert!(planned.contains_api_key);
+        let rendered = match planned.render.as_ref().expect("render") {
+            FileRender::Static(content) => String::from_utf8(content.clone()).unwrap(),
+            _ => panic!("cleanup renders static content"),
+        };
+        assert!(!rendered.contains("CODEASIER_KEY"));
+        assert!(rendered.contains("OTHER_KEY: other-value"));
+        assert!(rendered.contains("records:"));
+        assert!(rendered.contains("version: 1"));
+    }
+
+    #[test]
+    fn dsh_cleanup_skips_files_without_managed_content() {
+        let signer = TokenSigner::new(&[5u8; 32], "generation").unwrap();
+        let patch = temp_file(
+            "cordis.patch.yml",
+            "- id: llm-pi-ai\n  config:\n    providers:\n      keep-route:\n        api: openai-responses\n",
+        );
+        let file = recorded(&signer, &patch, "config");
+        let (_, removed, _) = cleanup_file_plan(
+            &signer,
+            Agent::Dsh,
+            &file,
+            &LastAppliedAgent::default(),
+            &SavedModel::Dsh(config()),
+        )
+        .expect("cleanup plan");
+        assert!(removed.is_empty());
+    }
+
+    #[test]
+    fn dsh_saved_state_must_decode() {
+        // A sidecar section that is not a dsh route document is rejected
+        // instead of being cleaned with guessed values.
+        assert!(
+            decode_cleanup_model_config(Agent::Dsh, &JsonValue::String("nonsense".into())).is_err()
+        );
+        assert!(decode_cleanup_model_config(Agent::Dsh, &JsonValue::Null).is_err());
+    }
 }

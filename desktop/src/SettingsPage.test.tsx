@@ -289,6 +289,8 @@ describe("SettingsPage", () => {
     expect(screen.queryByText(/个人设备身份/)).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "历史更新" }));
     const history = await screen.findByRole("dialog", { name: "历史更新" });
+    // The dialog opens on the newest entry; the assertion targets v0.6.1.
+    fireEvent.click(within(history).getByRole("button", { name: /v0\.6\.1/ }));
     expect(
       within(history).getByText(/桌面更新在安装前后都可核对/),
     ).toBeVisible();

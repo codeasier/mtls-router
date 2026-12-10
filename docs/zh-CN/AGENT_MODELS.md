@@ -124,13 +124,13 @@ Fable 所有权是有条件且基于精确路径的。启用时，manager 拥有
 
 `models` 包含一个或多个明确选择的目录 ID，`default_model` 必须是其中之一。每个模型的 typed option 包括显示名称、reasoning、attachment、tool call、temperature、context/input/output limit、输入/输出 modality、interleaved reasoning 和受限 provider `options` object。模型还可包含 typed top-level `variants`。Variant 名称可扩展，但必须非空、不含控制字符且不超过 128 个 UTF-8 byte；每个名称映射到一个递归有界的 provider option object，并接受相同的受保护凭据与连接路径检查。系统继续接受 legacy `extra.variants` 输入，但同时在两个位置定义 `variants` 属于 field conflict，会被拒绝。除此之外，`extra` 只接受 pinned opencode schema 允许的字段，且不能与 typed 或 manager-owned 路径冲突。
 
-只有显示 `name` 默认等于模型 ID。其他未设置可选字段会省略，而不是猜测。Manager 拥有 `provider.mtls-router` 和已取得所有权的根 `model`，同时保留其他 provider、`small_model` 和无关根设置。Typed variants 精确渲染到 `provider.mtls-router.models.<id>.variants`，并在 discovery 时从该 managed top-level model field 投影；任意 provider extra 不会被提取到规范配置。JSONC normalization 可能移除注释和格式，预览会明确显示。
+只有显示 `name` 默认等于模型 ID。其他未设置可选字段会省略，而不是猜测。Manager 拥有 `provider.cRouter*` 这些 provider 块和已取得所有权的根 `model`，同时保留其他 provider、`small_model` 和无关根设置。Typed variants 精确渲染到 `provider.<受管 id>.models.<id>.variants`，并在 discovery 时从该 managed top-level model field 投影；任意 provider extra 不会被提取到规范配置。JSONC normalization 可能移除注释和格式，预览会明确显示。
 
 ### Codex
 
 `model` 选择一个目录 ID。可选 typed field 为 `reasoning_effort`、`reasoning_summary`、`verbosity`、`context_window` 和 `auto_compact_token_limit`。v1 唯一允许的 `extra` key 是 `model_auto_compact_token_limit_scope`，值为 `total` 或 `body_after_prefix`。未设置可选 key 会省略；如果之前由 manager 所有，则会移除。
 
-专用 provider 为 `model_providers.mtls-router`，使用 `wire_api = "responses"` 和可信 loopback `/v1` URL。Codex CLI 与 IDE 共享认证。切换到 `cli_auth_credentials_store = "file"`，并采用官方 `auth_mode = "apikey"` 加 `OPENAI_API_KEY` 文件认证前，预览会单独要求批准。不会删除 OS keyring 凭据。
+专用 provider 为 `model_providers.cRouter`，使用 `wire_api = "responses"` 和可信 loopback `/v1` URL。Codex CLI 与 IDE 共享认证。切换到 `cli_auth_credentials_store = "file"`，并采用官方 `auth_mode = "apikey"` 加 `OPENAI_API_KEY` 文件认证前，预览会单独要求批准。不会删除 OS keyring 凭据。
 
 ## 检测、失败与刷新
 
@@ -149,8 +149,8 @@ Preset 模型不可用是唯一不导致 discovery 整体失败的情况：它�
 清理绝不会只根据 provider 名称推断所有权。它会校验 sidecar、加载已保存的 Agent model section，只读取其中记录的绝对文件路径，并根据已保存配置和当前结构收窄旧版本中过宽的所有权记录：
 
 - **Claude Code：**只删除已记录的 `env.*` 路径；根 `env` object 为空时移除它。
-- **opencode：**在验证 object 结构后删除 `provider.mtls-router`。只有 sidecar 拥有根 `model` 且当前字符串以精确 ASCII `mtls-router/` 开头时才删除该字段。正常写入后来保留的用户默认 model 不会被新认领。
-- **Codex：**从 `config.toml` 删除 `model_providers.mtls-router`、必需的 `model_provider`、`model`、`cli_auth_credentials_store`，以及仅由已保存 Codex model config 表明曾生成的可选根字段；从 `auth.json` 删除 `auth_mode` 和 `OPENAI_API_KEY`。其他 auth metadata 会保留；OS keyring 凭据不会删除，也不会重建先前写入时被替换的 competing auth 字段。Config/auth 文件对始终属于同一个事务。
+- **opencode：**在验证 object 结构后删除全部受管 provider 块：`provider.cRouter`、各协议路由的 `provider.cRouter<Route>`，以及旧版 `provider.mtls-router`。只有 sidecar 拥有根 `model` 且当前字符串是受管 `<provider>/<model>` 引用时才删除该字段。正常写入后来保留的用户默认 model 不会被新认领。
+- **Codex：**从 `config.toml` 删除 `model_providers.cRouter` 与旧版 `model_providers.mtls-router`、必需的 `model_provider`、`model`、`cli_auth_credentials_store`，以及仅由已保存 Codex model config 表明曾生成的可选根字段；从 `auth.json` 删除 `auth_mode` 和 `OPENAI_API_KEY`。其他 auth metadata 会保留；OS keyring 凭据不会删除，也不会重建先前写入时被替换的 competing auth 字段。Config/auth 文件对始终属于同一个事务。
 
 Preview 只返回路径名称和文件/state 影响，绝不返回当前值或内容。它不会创建任何持久文件系统状态：不创建文件、目录、备份、事务 journal 或协调 lock。对于已托管状态，它只打开并校验已经存在的私有事务 lock；lock 缺失或不安全时会 fail closed，绝不补建。Cleanup 专用 HMAC token 会绑定 Agent、每个源/目标路径及 keyed revision、`replace`/`delete` 操作、精确备份要求/来源、已排序删除路径、整文件漂移标志，以及 sidecar revision/operation。已缺失的记录文件会绑定为 absent、无需备份的 delete observation。Token 有意不包含 router、目录、API key 或规范 model claims。
 
@@ -169,7 +169,7 @@ Preview 只返回路径名称和文件/state 影响，绝不返回当前值或�
 完整纯托管输出如下：
 
 - **Claude Code：**一个根 object 只包含 `env` 的 `settings.json`。无条件 key 为 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_MODEL`、`ANTHROPIC_CUSTOM_MODEL_OPTION`、Haiku/Sonnet/Opus 的 `ANTHROPIC_DEFAULT_*_MODEL` key、`ENABLE_TOOL_SEARCH` 和 `DISABLE_AUTOUPDATER`。只有实际选择时才会添加显示名称 key（`ANTHROPIC_CUSTOM_MODEL_OPTION_NAME` 和 `ANTHROPIC_DEFAULT_*_MODEL_NAME` key）、Fable model/name key、`CLAUDE_CODE_MAX_CONTEXT_TOKENS`、`CLAUDE_CODE_MAX_OUTPUT_TOKENS` 和允许的 description extra。
-- **opencode：**一个根 object 只包含 `model` 和 `provider.mtls-router` 的 strict JSON。Provider 精确只包含 `npm`、`name`、`options` 和 `models`；`npm` 为 `"@ai-sdk/openai-compatible"`，`name` 为 `"mtls-router"`，`options` 只包含 `baseURL` 和 `apiKey`，`models` 包含精确选择的 definition。已批准 `.jsonc` 路径会原地替换为 strict JSON；重建绝不会执行正常 sibling `opencode.json` 迁移。
+- **opencode：**一个根 object 只包含 `model` 与受管 `provider` 块的 strict JSON。模型按目录建议协议分组：每种协议各写一个以协议命名的块（`cRouterChat`、`cRouterResp`、`cRouterMsg`、`cRouterGemini`），以便每块使用自己的 `npm` 与 `baseURL`。每个块精确只包含 `npm`、`name`、`options` 和 `models`；`name` 为 `"CodeasierRouter"`，`options` 只包含 `baseURL` 和 `apiKey`，`models` 包含精确选择的 definition。根 `model` 为 `<受管 provider id>/<默认模型>`。写入覆盖旧版 `provider.mtls-router` 时会在同一事务中迁移掉它。已批准 `.jsonc` 路径会原地替换为 strict JSON；重建绝不会执行正常 sibling `opencode.json` 迁移。
 - **Codex：**完整集合始终同时包含 `config.toml` 和 `auth.json`，即使只有一个文件 malformed。`config.toml` 只包含 `model_provider = "mtls-router"`、所选 `model`、`cli_auth_credentials_store = "file"`、已选择的可选模型设置，以及精确包含 `name`、`wire_api = "responses"`、`requires_openai_auth = true` 和 `base_url` 的 `model_providers.mtls-router`。`auth.json` 精确只包含 `auth_mode: "apikey"` 与 `OPENAI_API_KEY`。缺失伴随文件会创建；每个现有伴随文件都会替换，因此有效伴随 metadata 会丢失。
 
 Preview 不创建文件、目录、journal 或备份。它显示脱敏托管片段、每个受影响的精确路径、创建或替换操作，以及计划的 sibling 备份 pattern。Write 要求已签名 preview revision 和精确的 `approve_rebuild` 集合；省略 mode 默认使用 merge，缺失、额外或重复的重建批准都会被拒绝。不存在自动恢复、解析绕过、`force`、全局覆盖，也不会在 merge 失败后 fallback 到 rebuild。

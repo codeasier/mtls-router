@@ -110,7 +110,7 @@ pub fn execute_plan(
                 Ok(path) => {
                     file.backup_path = path.to_string_lossy().into_owned();
                     created_backups.push(file.backup_path.clone());
-                    if file.scope == JournalScope::ManagerState {
+                    if file.scope == JournalScope::ManagerState && file.role == "state" {
                         result.state_backup = Some(super::plan::FileWriteStatus {
                             path: file.backup_path.clone(),
                             operation: Operation::Backup,
@@ -905,6 +905,9 @@ fn append_rollback_backup(
 }
 
 fn mark_planned_file_replaced(result: &mut WriteResult, file: &PlannedFile) {
+    if file.scope == JournalScope::ManagerState && file.role != "state" {
+        return;
+    }
     if file.scope == JournalScope::ManagerState {
         if let Some(state) = result.state_change.as_mut() {
             state.operation = file.operation;

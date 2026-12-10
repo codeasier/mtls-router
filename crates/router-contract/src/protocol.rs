@@ -267,6 +267,29 @@ pub struct AgentModelsParams {
     pub owner: RouterOwner,
     pub agents: Vec<String>,
     pub api_key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub probe: bool,
+}
+
+/// Rust-only dsh route configuration. Never part of the shared `model_config`
+/// v1 document: the frozen Go manager has no dsh target at all.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DshModelParams {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub context_window: u64,
+    pub max_tokens: u64,
+    pub input: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DshParams {
+    pub profiles: Vec<String>,
+    pub api_key_env: String,
+    pub models: Vec<DshModelParams>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -277,6 +300,8 @@ pub struct AgentConfigParams {
     pub modes: std::collections::HashMap<String, String>,
     pub catalog_token: String,
     pub model_config: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsh: Option<DshParams>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -293,6 +318,8 @@ pub struct AgentWriteParams {
     pub approve_managed_overwrite: Option<bool>,
     pub approve_codex_auth_change: Option<bool>,
     pub api_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsh: Option<DshParams>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -476,5 +503,62 @@ mod tests {
         assert!(!encoded.contains("api_key"));
         assert!(!encoded.contains("PEM"));
         assert!(!encoded.contains("request_body"));
+    }
+
+    #[test]
+    fn dsh_is_an_additive_optional_field_on_agent_config_and_write() {
+        let base_config = json!({
+            "agents": ["claude"],
+            "catalog_token": "token",
+            "model_config": { "version": 1 },
+        });
+        // Absent field behaves exactly as before: no dsh, no error.
+        let params: AgentConfigParams = serde_json::from_value(base_config.clone()).unwrap();
+        assert!(params.dsh.is_none());
+        assert_eq!(params.agents, vec!["claude".to_owned()]);
+
+        let base_write = json!({
+            "agents": ["dsh"],
+            "catalog_token": "token",
+            "model_config": { "version": 1 },
+            "revision_token": "revision",
+            "approve_managed_overwrite": false,
+            "approve_codex_auth_change": false,
+            "approve_rebuild": [],
+            "api_key": "redacted-test-key",
+        });
+        let write: AgentWriteParams = serde_json::from_value(base_write.clone()).unwrap();
+        assert!(write.dsh.is_none());
+
+        // Present field round-trips on both sides.
+        // Routes are derived by the manager from the catalog protocols, so the
+        // request carries only profiles, the shared reference, and the models.
+        let dsh = json!({
+            "profiles": ["desktop"],
+            "api_key_env": "CODEASIER_ROUTER_API_KEY",
+            "models": [{
+                "id": "model-a",
+                "context_window": 1000,
+                "max_tokens": 100,
+                "input": ["text"],
+            }],
+        });
+        let mut with_dsh = base_config.clone();
+        with_dsh["dsh"] = dsh.clone();
+        let params: AgentConfigParams = serde_json::from_value(with_dsh).unwrap();
+        let encoded = serde_json::to_value(&params).unwrap();
+        assert_eq!(encoded["dsh"], dsh);
+
+        let mut write_with_dsh = base_write;
+        write_with_dsh["dsh"] = dsh.clone();
+        let write: AgentWriteParams = serde_json::from_value(write_with_dsh).unwrap();
+        assert_eq!(serde_json::to_value(&write).unwrap()["dsh"], dsh);
+
+        // Unknown fields stay rejected, and dsh stays bounded.
+        let mut unknown = dsh.clone();
+        unknown["surprise"] = json!(true);
+        let mut payload = base_config;
+        payload["dsh"] = unknown;
+        assert!(serde_json::from_value::<AgentConfigParams>(payload).is_err());
     }
 }

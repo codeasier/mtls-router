@@ -153,6 +153,14 @@ pub enum FileRender {
         root: Option<Map<String, Value>>,
     },
     CodexAuthFragment,
+    /// Merge a managed route into an existing dsh profile patch.
+    DshPatch {
+        document: String,
+    },
+    /// Merge the managed credential reference into the dsh credentials document.
+    DshCredentials {
+        document: String,
+    },
     Static(Vec<u8>),
 }
 
@@ -180,12 +188,14 @@ impl FileRender {
             } => merge_opencode(
                 root,
                 input.config.opencode.as_ref().ok_or_else(missing_section)?,
+                &input.protocols,
                 &input.api_base_url,
                 key,
                 *own_root_model,
             ),
             Self::OpenCodeFragment => render_opencode_fragment(
                 input.config.opencode.as_ref().ok_or_else(missing_section)?,
+                &input.protocols,
                 &input.api_base_url,
                 key,
             ),
@@ -206,9 +216,28 @@ impl FileRender {
             ),
             Self::CodexAuth { root } => render_codex_auth_fragment(key, root.as_ref()),
             Self::CodexAuthFragment => render_codex_auth_fragment(key, None),
+            Self::DshPatch { document } => {
+                let config = input.dsh.as_ref().ok_or_else(missing_section)?;
+                apply_dsh_routes(document, config, &input.router_base_url)
+                    .map(String::into_bytes)
+                    .map_err(|_| dsh_render_failed())
+            }
+            Self::DshCredentials { document } => {
+                let config = input.dsh.as_ref().ok_or_else(missing_section)?;
+                super::dsh::upsert_ref(document, &config.api_key_env, key)
+                    .map(String::into_bytes)
+                    .map_err(|_| dsh_render_failed())
+            }
             Self::Static(content) => Ok(content.clone()),
         }
     }
+}
+
+fn dsh_render_failed() -> OperationError {
+    OperationError::new(
+        ErrorCode::ModelConfigInvalid,
+        "dsh configuration could not be rendered",
+    )
 }
 
 fn missing_section() -> OperationError {
@@ -426,6 +455,7 @@ pub struct PreviewRequest {
     pub modes: HashMap<Agent, ConfigMode>,
     pub catalog_token: String,
     pub model_config: Vec<u8>,
+    pub dsh: Option<super::dsh::DshRequest>,
 }
 
 #[derive(Clone, Debug)]
@@ -439,6 +469,9 @@ pub struct WriteRequest {
     pub model_config: Vec<u8>,
     pub approve_managed_overwrite: bool,
     pub approve_codex_auth_change: bool,
+    pub dsh: Option<super::dsh::DshRequest>,
+    /// Catalog snapshot in effect at write time, recorded as the drift baseline.
+    pub baseline_details: Vec<crate::manager_core::modelcatalog::ModelDetails>,
 }
 
 #[derive(Clone, Debug)]
@@ -501,6 +534,7 @@ pub fn agent_name(kind: Agent) -> &'static str {
         Agent::Claude => "Claude Code",
         Agent::OpenCode => "opencode",
         Agent::Codex => "Codex",
+        Agent::Dsh => "dsh",
     }
 }
 
@@ -583,10 +617,37 @@ pub fn different_path(source: &str, target: &str) -> String {
 pub fn managed_namespace(kind: Agent, role: &str) -> &'static str {
     match kind {
         Agent::Claude => "/env",
-        Agent::OpenCode => "/provider/mtls-router",
+        Agent::OpenCode => "/provider/cRouter",
         Agent::Codex if role == "auth" => "/auth",
-        Agent::Codex => "model_providers.mtls-router",
+        Agent::Codex => "model_providers.cRouter",
+        Agent::Dsh if role == "auth" => "/refs",
+        Agent::Dsh => "/config/providers",
     }
+}
+
+/// Upsert every managed route into a profile patch and migrate away the route
+/// keys earlier writes left behind.
+pub fn apply_dsh_routes(
+    document: &str,
+    config: &super::dsh::DshConfig,
+    router_base_url: &str,
+) -> Result<String, super::dsh::DshEditError> {
+    let mut result = document.to_owned();
+    for route in &config.routes {
+        let base_url = super::dsh::base_url_for(router_base_url, &route.api)
+            .map_err(|_| super::dsh::DshEditError::new("base_url"))?;
+        result = super::dsh::upsert_route(&result, route, &config.api_key_env, &base_url)?;
+    }
+    let current = config.route_keys();
+    for key in super::dsh::MANAGED_ROUTE_KEYS
+        .iter()
+        .chain(super::dsh::LEGACY_ROUTE_KEYS.iter())
+    {
+        if !current.iter().any(|value| value == key) {
+            result = super::dsh::remove_route(&result, key)?;
+        }
+    }
+    Ok(result)
 }
 
 pub fn plan_file<'a>(files: &'a [PlannedFile], kind: Agent, role: &str) -> Option<&'a PlannedFile> {
@@ -679,7 +740,7 @@ pub fn result_for_plan(transaction_id: String, plan: &WritePlan) -> WriteResult 
     if let Some(file) = plan
         .files
         .iter()
-        .find(|file| file.scope == JournalScope::ManagerState)
+        .find(|file| file.scope == JournalScope::ManagerState && file.role == "state")
     {
         result.state_change = Some(FileWriteStatus {
             path: file.target_path.clone(),

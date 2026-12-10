@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
@@ -10,8 +10,9 @@ use super::modelconfig::{
 };
 use super::toml::{encode_toml, toml_table};
 use super::types::{
-    is_managed_provider_display_name, Format, OperationError, State, MAX_RENDER_SIZE,
-    PROVIDER_DISPLAY_NAME, REDACTED_API_KEY,
+    is_managed_provider_display_name, managed_model_ref, managed_provider_ids, protocol_route,
+    provider_id_for, Format, OperationError, ProtocolRoute, State, LEGACY_PROVIDER_ID,
+    MAX_RENDER_SIZE, PROTOCOL_ROUTES, PROVIDER_DISPLAY_NAME, PROVIDER_ID, REDACTED_API_KEY,
 };
 use super::url::{api_url, safe_display_path, valid_api_value};
 use crate::protocol::ErrorCode;
@@ -64,6 +65,10 @@ pub struct RenderInput {
     pub api_base_url: String,
     pub key: String,
     pub own_root_model: bool,
+    /// Rust-only dsh route configuration; never part of the shared v1 `Config`.
+    pub dsh: Option<super::dsh::DshConfig>,
+    /// Recommended protocol per model id, from the catalog token.
+    pub protocols: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for RenderInput {
@@ -79,6 +84,8 @@ impl Default for RenderInput {
             api_base_url: String::new(),
             key: REDACTED_API_KEY.to_owned(),
             own_root_model: false,
+            dsh: None,
+            protocols: Default::default(),
         }
     }
 }
@@ -108,6 +115,53 @@ pub fn render_fragments(
             ));
         }
         let rendered = match kind {
+            Agent::Dsh => {
+                let config = input.dsh.as_ref().ok_or_else(render_failed)?;
+                let detail = state.dsh.as_ref().ok_or_else(render_failed)?;
+                if detail.home_patch_overrides {
+                    return Err(OperationError::new(
+                        ErrorCode::ConfigInvalid,
+                        "dsh profile patches are overridden by the home patch",
+                    ));
+                }
+                let mut rendered = Vec::with_capacity(config.profiles.len() + 1);
+                for profile in &config.profiles {
+                    let path = detail
+                        .profiles
+                        .iter()
+                        .find(|candidate| &candidate.name == profile)
+                        .map(|candidate| candidate.patch_path.clone())
+                        .ok_or_else(|| {
+                            OperationError::new(
+                                ErrorCode::ConfigInvalid,
+                                "a selected dsh profile is not installed",
+                            )
+                        })?;
+                    let document = read_dsh_document(&path)?;
+                    let content =
+                        super::plan::apply_dsh_routes(&document, config, &input.router_base_url)
+                            .map_err(|error| dsh_edit_failed(&path, error))?;
+                    rendered.push(Fragment {
+                        agent: *kind,
+                        role: "config".into(),
+                        path,
+                        format: Format::Yaml,
+                        content,
+                    });
+                }
+                let path = detail.credentials_path.clone();
+                let document = read_dsh_document(&path)?;
+                let content = super::dsh::upsert_ref(&document, &config.api_key_env, &input.key)
+                    .map_err(|error| dsh_edit_failed(&path, error))?;
+                rendered.push(Fragment {
+                    agent: *kind,
+                    role: "auth".into(),
+                    path,
+                    format: Format::Yaml,
+                    content,
+                });
+                rendered
+            }
             Agent::Claude => {
                 let content = render_claude_fragment(
                     input.config.claude.as_ref().ok_or_else(render_failed)?,
@@ -125,6 +179,7 @@ pub fn render_fragments(
             Agent::OpenCode => {
                 let content = render_opencode_fragment(
                     input.config.opencode.as_ref().ok_or_else(render_failed)?,
+                    &input.protocols,
                     &input.api_base_url,
                     &input.key,
                 )?;
@@ -301,21 +356,102 @@ fn claude_model_value(selection: &Model) -> String {
     }
 }
 
+/// Group the configured models by their recommended protocol. One protocol
+/// keeps the bare provider id; several protocols get one block per route.
+fn opencode_groups(
+    config: &OpenCodeConfig,
+    protocols: &std::collections::BTreeMap<String, String>,
+) -> Vec<(ProtocolRoute, Vec<String>)> {
+    let mut groups: Vec<(ProtocolRoute, Vec<String>)> = Vec::new();
+    for id in config.models.keys() {
+        let route = protocol_route(protocols.get(id).map(String::as_str).unwrap_or(""));
+        match groups
+            .iter_mut()
+            .find(|(existing, _)| existing.key == route.key)
+        {
+            Some((_, ids)) => ids.push(id.clone()),
+            None => groups.push((route, vec![id.clone()])),
+        }
+    }
+    for (_, ids) in groups.iter_mut() {
+        ids.sort();
+    }
+    groups
+}
+
+fn route_base_url(route: ProtocolRoute, api_base_url: &str) -> String {
+    if route.base_path == "/v1" {
+        return api_base_url.to_owned();
+    }
+    let origin = api_base_url.strip_suffix("/v1").unwrap_or(api_base_url);
+    format!("{origin}{}", route.base_path)
+}
+
+fn opencode_provider_block(
+    route: ProtocolRoute,
+    models: Map<String, Value>,
+    api_base_url: &str,
+    key: &str,
+) -> Value {
+    json!({
+        "npm": route.npm,
+        "name": PROVIDER_DISPLAY_NAME,
+        "options": { "baseURL": route_base_url(route, api_base_url), "apiKey": key },
+        "models": Value::Object(models),
+    })
+}
+
+/// Provider blocks for the configured models plus the root model reference.
+pub fn opencode_providers(
+    config: &OpenCodeConfig,
+    protocols: &std::collections::BTreeMap<String, String>,
+    api_base_url: &str,
+    key: &str,
+) -> (Map<String, Value>, String) {
+    let groups = opencode_groups(config, protocols);
+    let mut providers = Map::new();
+    let mut ids = std::collections::HashMap::new();
+    for (route, model_ids) in &groups {
+        let provider_id = provider_id_for(*route);
+        let mut models = Map::new();
+        for id in model_ids {
+            if let Some(entry) = opencode_model_entry(config, id) {
+                models.insert(id.clone(), entry);
+            }
+        }
+        providers.insert(
+            provider_id.clone(),
+            opencode_provider_block(*route, models, api_base_url, key),
+        );
+        for id in model_ids {
+            ids.insert(id.clone(), provider_id.clone());
+        }
+    }
+    let default_model = config.default_model.clone();
+    let provider_id = ids
+        .get(&default_model)
+        .cloned()
+        .unwrap_or_else(|| provider_id_for(PROTOCOL_ROUTES[0]));
+    (providers, format!("{provider_id}/{default_model}"))
+}
+
 pub fn render_opencode_fragment(
     config: &OpenCodeConfig,
+    protocols: &std::collections::BTreeMap<String, String>,
     api_base_url: &str,
     key: &str,
 ) -> Result<Vec<u8>, OperationError> {
-    let provider = opencode_provider(config, api_base_url, key);
+    let (providers, root_ref) = opencode_providers(config, protocols, api_base_url, key);
     marshal_indented_json(&json!({
-        "model": format!("mtls-router/{}", config.default_model),
-        "provider": { "mtls-router": provider },
+        "model": root_ref,
+        "provider": Value::Object(providers),
     }))
 }
 
 pub fn merge_opencode(
     root: &Map<String, Value>,
     config: &OpenCodeConfig,
+    protocols: &std::collections::BTreeMap<String, String>,
     api_base_url: &str,
     key: &str,
     own_root_model: bool,
@@ -330,98 +466,95 @@ pub fn merge_opencode(
         })?,
         _ => Map::new(),
     };
-    providers.insert(
-        "mtls-router".into(),
-        opencode_provider(config, api_base_url, key),
-    );
+    // Every provider id this manager may have written is ours to replace,
+    // including the legacy one and any block from an earlier protocol split.
+    for id in managed_provider_ids() {
+        providers.remove(&id);
+    }
+    let (groups, root_ref) = opencode_providers(config, protocols, api_base_url, key);
+    for (id, block) in groups {
+        providers.insert(id, block);
+    }
     result.insert("provider".into(), Value::Object(providers));
-    if own_root_model || !result.contains_key("model") {
-        result.insert(
-            "model".into(),
-            Value::String(format!("mtls-router/{}", config.default_model)),
-        );
+    let stale_managed_ref = result
+        .get("model")
+        .and_then(Value::as_str)
+        .and_then(managed_model_ref)
+        .is_some_and(|(_, model)| config.models.contains_key(model));
+    if own_root_model || !result.contains_key("model") || stale_managed_ref {
+        result.insert("model".into(), Value::String(root_ref));
     }
     marshal_object(&result)
 }
 
-fn opencode_provider(config: &OpenCodeConfig, api_base_url: &str, key: &str) -> Value {
-    let mut models = Map::new();
-    for (id, model) in &config.models {
-        let mut entry = Map::from_iter([(
-            "name".into(),
-            Value::String(model.name.clone().unwrap_or_else(|| id.clone())),
-        )]);
-        insert_bool(&mut entry, "reasoning", model.reasoning);
-        insert_bool(&mut entry, "attachment", model.attachment);
-        insert_bool(&mut entry, "tool_call", model.tool_call);
-        insert_bool(&mut entry, "temperature", model.temperature);
-        if let Some(limit) = &model.limit {
-            let mut object = Map::from_iter([
-                ("context".into(), json!(limit.context)),
-                ("output".into(), json!(limit.output)),
-            ]);
-            if let Some(input) = limit.input {
-                object.insert("input".into(), json!(input));
-            }
-            entry.insert("limit".into(), Value::Object(object));
+fn opencode_model_entry(config: &OpenCodeConfig, id: &str) -> Option<Value> {
+    let model = config.models.get(id)?;
+    let mut entry = Map::from_iter([(
+        "name".into(),
+        Value::String(model.name.clone().unwrap_or_else(|| id.to_owned())),
+    )]);
+    insert_bool(&mut entry, "reasoning", model.reasoning);
+    insert_bool(&mut entry, "attachment", model.attachment);
+    insert_bool(&mut entry, "tool_call", model.tool_call);
+    insert_bool(&mut entry, "temperature", model.temperature);
+    if let Some(limit) = &model.limit {
+        let mut object = Map::from_iter([
+            ("context".into(), json!(limit.context)),
+            ("output".into(), json!(limit.output)),
+        ]);
+        if let Some(input) = limit.input {
+            object.insert("input".into(), json!(input));
         }
-        if let Some(modalities) = &model.modalities {
-            let mut object = Map::new();
-            if !modalities.input.is_empty() {
-                object.insert("input".into(), json!(modalities.input));
-            }
-            if !modalities.output.is_empty() {
-                object.insert("output".into(), json!(modalities.output));
-            }
-            entry.insert("modalities".into(), Value::Object(object));
+        entry.insert("limit".into(), Value::Object(object));
+    }
+    if let Some(modalities) = &model.modalities {
+        let mut object = Map::new();
+        if !modalities.input.is_empty() {
+            object.insert("input".into(), json!(modalities.input));
         }
-        if let Some(interleaved) = &model.interleaved {
-            entry.insert(
-                "interleaved".into(),
-                match interleaved {
-                    Interleaved::Enabled => Value::Bool(true),
-                    Interleaved::Field(field) => json!({ "field": field }),
-                },
-            );
+        if !modalities.output.is_empty() {
+            object.insert("output".into(), json!(modalities.output));
         }
-        if let Some(options) = &model.options {
-            entry.insert(
-                "options".into(),
+        entry.insert("modalities".into(), Value::Object(object));
+    }
+    if let Some(interleaved) = &model.interleaved {
+        entry.insert(
+            "interleaved".into(),
+            match interleaved {
+                Interleaved::Enabled => Value::Bool(true),
+                Interleaved::Field(field) => json!({ "field": field }),
+            },
+        );
+    }
+    if let Some(options) = &model.options {
+        entry.insert(
+            "options".into(),
+            json_from_value(&JsonValue::Object(options.clone())),
+        );
+    }
+    if let Some(variants) = &model.variants {
+        let mut object = Map::new();
+        for (name, options) in variants {
+            object.insert(
+                name.clone(),
                 json_from_value(&JsonValue::Object(options.clone())),
             );
         }
-        if let Some(variants) = &model.variants {
-            let mut object = Map::new();
-            for (name, options) in variants {
-                object.insert(
-                    name.clone(),
-                    json_from_value(&JsonValue::Object(options.clone())),
-                );
-            }
-            entry.insert("variants".into(), Value::Object(object));
-        }
-        let merged = if let Some(extra) = &model.extra {
-            let extra_map = extra
-                .iter()
-                .map(|(key, value)| (key.clone(), json_from_model(value)))
-                .collect();
-            let overlay = entry
-                .iter()
-                .map(|(key, value)| (key.clone(), json_from_serde(value)))
-                .collect();
-            let merged = deep_merge(&extra_map, &overlay);
-            json_from_value(&JsonValue::Object(merged))
-        } else {
-            Value::Object(entry)
-        };
-        models.insert(id.clone(), merged);
+        entry.insert("variants".into(), Value::Object(object));
     }
-    json!({
-        "npm": "@ai-sdk/openai-compatible",
-        "name": PROVIDER_DISPLAY_NAME,
-        "options": { "baseURL": api_base_url, "apiKey": key },
-        "models": models,
-    })
+    if let Some(extra) = &model.extra {
+        let extra_map = extra
+            .iter()
+            .map(|(key, value)| (key.clone(), json_from_model(value)))
+            .collect();
+        let overlay = entry
+            .iter()
+            .map(|(key, value)| (key.clone(), json_from_serde(value)))
+            .collect();
+        let merged = deep_merge(&extra_map, &overlay);
+        return Some(json_from_value(&JsonValue::Object(merged)));
+    }
+    Some(Value::Object(entry))
 }
 
 pub fn render_codex_fragment(
@@ -478,10 +611,12 @@ pub fn merge_codex(
     if migrate_historical {
         providers.remove("custom");
     }
+    // The legacy provider id is ours to migrate away.
+    providers.remove(LEGACY_PROVIDER_ID);
     let mut managed = codex_managed_table(config, api_base_url);
     if let Some(toml::Value::Table(managed_providers)) = managed.remove("model_providers") {
-        if let Some(provider) = managed_providers.get("mtls-router") {
-            providers.insert("mtls-router".into(), provider.clone());
+        if let Some(provider) = managed_providers.get(PROVIDER_ID) {
+            providers.insert(PROVIDER_ID.into(), provider.clone());
         }
     }
     root.insert("model_providers".into(), toml::Value::Table(providers));
@@ -509,7 +644,7 @@ pub fn assess_codex_merge(
         historical_migration: exact_historical_codex(config, auth),
         ..CodexMergeAssessment::default()
     };
-    if let Some(provider) = toml_table(config, &["model_providers", "mtls-router"]) {
+    if let Some(provider) = toml_table(config, &["model_providers", PROVIDER_ID]) {
         let name = provider
             .get("name")
             .and_then(toml::Value::as_str)
@@ -571,11 +706,11 @@ fn codex_managed_table(config: &CodexConfig, api_base_url: &str) -> toml::Table 
     provider.insert("requires_openai_auth".into(), toml::Value::Boolean(true));
     provider.insert("base_url".into(), toml::Value::String(api_base_url.into()));
     let mut providers = toml::Table::new();
-    providers.insert("mtls-router".into(), toml::Value::Table(provider));
+    providers.insert(PROVIDER_ID.into(), toml::Value::Table(provider));
     let mut result = toml::Table::new();
     result.insert(
         "model_provider".into(),
-        toml::Value::String("mtls-router".into()),
+        toml::Value::String(PROVIDER_ID.into()),
     );
     result.insert("model".into(), toml::Value::String(config.model.clone()));
     result.insert(
@@ -692,15 +827,18 @@ pub fn cleanup_opencode(
                 "opencode provider field is not an object",
             )
         })?;
-        if let Some(managed) = providers.get("mtls-router") {
+        for id in managed_provider_ids() {
+            let Some(managed) = providers.get(&id) else {
+                continue;
+            };
             if !managed.is_object() {
                 return Err(OperationError::new(
                     ErrorCode::ConfigInvalid,
                     "opencode managed provider is not an object",
                 ));
             }
-            providers.remove("mtls-router");
-            removed.push("provider.mtls-router".into());
+            providers.remove(&id);
+            removed.push(format!("provider.{id}"));
         }
         if providers.is_empty() {
             result.remove("provider");
@@ -712,7 +850,7 @@ pub fn cleanup_opencode(
         if result
             .get("model")
             .and_then(Value::as_str)
-            .is_some_and(|value| value.starts_with("mtls-router/"))
+            .is_some_and(|value| managed_model_ref(value).is_some())
         {
             result.remove("model");
             removed.push("model".into());
@@ -757,15 +895,18 @@ pub fn cleanup_codex_config(
                 "Codex model providers setting is not a table",
             )
         })?;
-        if let Some(provider) = providers.get("mtls-router") {
+        for id in [PROVIDER_ID, LEGACY_PROVIDER_ID] {
+            let Some(provider) = providers.get(id) else {
+                continue;
+            };
             if !provider.is_table() {
                 return Err(OperationError::new(
                     ErrorCode::ConfigInvalid,
                     "Codex managed provider is not a table",
                 ));
             }
-            providers.remove("mtls-router");
-            removed.push("model_providers.mtls-router".into());
+            providers.remove(id);
+            removed.push(format!("model_providers.{id}"));
         }
         if providers.is_empty() {
             root.remove("model_providers");
@@ -866,6 +1007,45 @@ fn json_from_serde(value: &Value) -> JsonValue {
     }
 }
 
+/// Current text of a dsh document; a missing file renders as an empty document
+/// so the first write creates it.
+pub fn read_dsh_document(path: &str) -> Result<String, OperationError> {
+    match super::detect::read_config(Path::new(path)) {
+        Ok(content) => String::from_utf8(content).map_err(|_| {
+            OperationError::new(
+                ErrorCode::ConfigInvalid,
+                "dsh configuration is not valid UTF-8",
+            )
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(_) => Err(OperationError::new(
+            ErrorCode::ConfigInvalid,
+            "dsh configuration cannot be read",
+        )),
+    }
+}
+
+pub fn dsh_edit_failed(path: &str, error: super::dsh::DshEditError) -> OperationError {
+    OperationError::new(
+        ErrorCode::ConfigInvalid,
+        "dsh configuration cannot be edited safely",
+    )
+    .with_details(path, error.rule())
+}
+
+/// Sidecar ownership paths for a managed dsh route.
+pub fn dsh_owned_paths(config: &super::dsh::DshConfig) -> Vec<String> {
+    let mut paths: Vec<String> = config
+        .route_keys()
+        .into_iter()
+        .map(|key| format!("config.providers.{key}"))
+        .collect();
+    paths.push(format!("refs.{}", config.api_key_env));
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
 fn render_failed() -> OperationError {
     OperationError::new(
         ErrorCode::ModelConfigInvalid,
@@ -910,13 +1090,14 @@ pub fn path_only_state(
         recovery: Default::default(),
         cleanup: Default::default(),
         path_overridden: false,
+        dsh: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::detect::decode_object;
-    use super::super::modelconfig::{ClaudeContext, ClaudeRole, Model};
+    use super::super::modelconfig::{ClaudeContext, ClaudeRole, Model, OpenCodeModelConfig};
     use super::*;
 
     fn sample_claude() -> ClaudeConfig {
@@ -980,6 +1161,8 @@ mod tests {
             api_base_url: "http://127.0.0.1:19443/v1".into(),
             key: REDACTED_API_KEY.into(),
             own_root_model: true,
+            dsh: None,
+            protocols: Default::default(),
         };
         let mut states = HashMap::new();
         // Must be absolute on every platform: `safe_display_path` rejects a
@@ -998,5 +1181,179 @@ mod tests {
         assert!(fragments[0].content.contains(REDACTED_API_KEY));
         assert!(fragments[0].content.contains("http://127.0.0.1:19443"));
         assert!(!fragments[0].content.contains("secret-canary"));
+    }
+
+    fn opencode_config(models: &[&str], default_model: &str) -> OpenCodeConfig {
+        OpenCodeConfig {
+            default_model: default_model.to_owned(),
+            models: models
+                .iter()
+                .map(|id| ((*id).to_owned(), OpenCodeModelConfig::default()))
+                .collect(),
+        }
+    }
+
+    fn protocols(entries: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+        entries
+            .iter()
+            .map(|(model, protocol)| ((*model).to_owned(), (*protocol).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn opencode_names_the_provider_after_the_protocol() {
+        let config = opencode_config(&["model-a"], "model-a");
+        let (providers, root) = opencode_providers(
+            &config,
+            &protocols(&[("model-a", "openai-chat")]),
+            "http://127.0.0.1:19099/v1",
+            "secret",
+        );
+        assert!(providers.contains_key("cRouterChat"));
+        assert!(!providers.contains_key("mtls-router"));
+        assert_eq!(root, "cRouterChat/model-a");
+        assert_eq!(
+            providers["cRouterChat"]["npm"],
+            json!("@ai-sdk/openai-compatible")
+        );
+        assert_eq!(
+            providers["cRouterChat"]["options"]["baseURL"],
+            json!("http://127.0.0.1:19099/v1")
+        );
+    }
+
+    #[test]
+    fn opencode_splits_providers_by_recommended_protocol() {
+        let config = opencode_config(&["model-a", "model-b", "model-c"], "model-a");
+        let (providers, root) = opencode_providers(
+            &config,
+            &protocols(&[
+                ("model-a", "openai-chat"),
+                ("model-b", "anthropic-messages"),
+                ("model-c", "google-generative-ai"),
+            ]),
+            "http://127.0.0.1:19099/v1",
+            "secret",
+        );
+        assert_eq!(providers.len(), 3);
+        assert_eq!(root, "cRouterChat/model-a");
+        assert_eq!(
+            providers["cRouterChat"]["npm"],
+            json!("@ai-sdk/openai-compatible")
+        );
+        assert_eq!(providers["cRouterMsg"]["npm"], json!("@ai-sdk/anthropic"));
+        // Gemini uses its own base path.
+        assert_eq!(
+            providers["cRouterGemini"]["options"]["baseURL"],
+            json!("http://127.0.0.1:19099/v1beta")
+        );
+        assert!(providers["cRouterMsg"]["models"]
+            .as_object()
+            .unwrap()
+            .contains_key("model-b"));
+    }
+
+    #[test]
+    fn opencode_merge_migrates_the_legacy_provider_and_root_model() {
+        let root = decode_object(
+            br#"{"model":"mtls-router/model-a","provider":{"mtls-router":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://old/v1","apiKey":"old"},"models":{"model-a":{"name":"model-a"}}},"foreign":{"npm":"x"}},"theme":"dark"}"#,
+        )
+        .expect("root");
+        let config = opencode_config(&["model-a"], "model-a");
+        let merged = merge_opencode(
+            &root,
+            &config,
+            &protocols(&[("model-a", "openai-chat")]),
+            "http://127.0.0.1:19099/v1",
+            "secret",
+            false,
+        )
+        .expect("merge");
+        let value = decode_object(&merged).expect("json");
+        let providers = value["provider"].as_object().expect("providers");
+        assert!(!providers.contains_key("mtls-router"));
+        assert!(providers.contains_key("cRouterChat"));
+        // Foreign providers and unrelated root fields survive.
+        assert!(providers.contains_key("foreign"));
+        assert_eq!(value["theme"], json!("dark"));
+        assert_eq!(value["model"], json!("cRouterChat/model-a"));
+    }
+
+    #[test]
+    fn opencode_merge_keeps_a_foreign_root_model() {
+        let root = decode_object(br#"{"model":"other/model-z","provider":{}}"#).expect("root");
+        let config = opencode_config(&["model-a"], "model-a");
+        let merged = merge_opencode(
+            &root,
+            &config,
+            &Default::default(),
+            "http://127.0.0.1:19099/v1",
+            "secret",
+            false,
+        )
+        .expect("merge");
+        let value = decode_object(&merged).expect("json");
+        assert_eq!(value["model"], json!("other/model-z"));
+    }
+
+    #[test]
+    fn cleanup_removes_every_managed_provider_id() {
+        let root = decode_object(
+            br#"{"model":"cRouterChat/model-a","provider":{"cRouterChat":{"models":{}},"cRouterGemini":{"models":{}},"cRouterOpenAIChat":{"models":{}},"mtls-router":{"models":{}},"foreign":{}}}"#,
+        )
+        .expect("root");
+        let cleaned = cleanup_opencode(&root, true).expect("cleanup");
+        let value = decode_object(&cleaned.content).expect("json");
+        let providers = value["provider"].as_object().expect("providers");
+        assert_eq!(providers.keys().collect::<Vec<_>>(), vec!["foreign"]);
+        assert!(value.get("model").is_none());
+        assert!(cleaned
+            .removed_paths
+            .iter()
+            .any(|path| path == "provider.mtls-router"));
+        assert!(cleaned
+            .removed_paths
+            .iter()
+            .any(|path| path == "provider.cRouterGemini"));
+        // A block from the previous build is migrated away too.
+        assert!(cleaned
+            .removed_paths
+            .iter()
+            .any(|path| path == "provider.cRouterOpenAIChat"));
+    }
+
+    #[test]
+    fn codex_uses_the_crouter_provider_and_migrates_the_legacy_table() {
+        let config = CodexConfig {
+            model: "model-a".into(),
+            reasoning_effort: None,
+            reasoning_summary: None,
+            verbosity: None,
+            context_window: None,
+            auto_compact_token_limit: None,
+            extra: Default::default(),
+        };
+        let table = codex_managed_table(&config, "http://127.0.0.1:19099/v1");
+        assert_eq!(table["model_provider"].as_str(), Some("cRouter"));
+        assert!(table["model_providers"]
+            .as_table()
+            .unwrap()
+            .contains_key("cRouter"));
+
+        let existing = br#"model_provider = "mtls-router"
+model = "model-a"
+
+[model_providers.mtls-router]
+name = "CodeasierRouter"
+
+[model_providers.foreign]
+name = "Other"
+"#;
+        let merged =
+            merge_codex(existing, &config, "http://127.0.0.1:19099/v1", &[], false).expect("merge");
+        let text = String::from_utf8(merged).expect("utf8");
+        assert!(text.contains("model_provider = \"cRouter\""));
+        assert!(!text.contains("mtls-router"));
+        assert!(text.contains("[model_providers.foreign]"));
     }
 }

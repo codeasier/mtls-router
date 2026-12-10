@@ -12,13 +12,14 @@ use serde_json::{json, Value};
 use crate::protocol::{
     deadline, APIKeyUsageModel, APIKeyUsageParams, APIKeyUsageProviderQuota, APIKeyUsageQuota,
     APIKeyUsageResult, APIKeyUsageSummary, AgentCleanupParams, AgentCleanupWriteParams,
-    AgentConfigParams, AgentModelsParams, AgentWriteParams, DiagnosticsResult, ErrorCode,
-    ForceTerminateOccupantParams, ManagerInfoResult, Method, ProtocolError, Request, Response,
-    RouterHealthResult, RouterLogsParams, RouterLogsResult, RouterOwner, RouterStartParams,
-    RouterStatusResult, RouterVersionResult,
+    AgentConfigParams, AgentModelsParams, AgentWriteParams, DiagnosticsResult, DshParams,
+    ErrorCode, ForceTerminateOccupantParams, ManagerInfoResult, Method, ProtocolError, Request,
+    Response, RouterHealthResult, RouterLogsParams, RouterLogsResult, RouterOwner,
+    RouterStartParams, RouterStatusResult, RouterVersionResult,
 };
 use crate::redaction::{bound_text, sanitize_text, MAX_DIAGNOSTICS_SIZE};
 
+use super::agent::dsh::{DshModel, DshRequest};
 use super::agent::{
     isolated_service, validate_refreshed_models, AgentService, ConfigMode, PreviewRequest,
     TrustedCatalog, WriteRequest,
@@ -669,6 +670,19 @@ impl<B: Backend> Manager<B> {
             ));
         };
         let catalog = trusted.fetch(request.owner.as_str(), &request.api_key)?;
+        if request.probe {
+            let mut response = json!({ "models": catalog.models });
+            if !catalog.details.is_empty() {
+                if let Ok(details) = serde_json::to_value(&catalog.details) {
+                    response["model_details"] = details;
+                }
+            }
+            let probe = self.agent.catalog_probe(&catalog.models, &catalog.details);
+            if let Ok(value) = serde_json::to_value(&probe) {
+                response["catalog_update"] = value;
+            }
+            return Ok(response);
+        }
         let result = self
             .agent
             .discover_models(
@@ -677,6 +691,7 @@ impl<B: Backend> Manager<B> {
                 crate::manager_core::agent::modelconfig::CatalogClaims {
                     version: 0,
                     models: catalog.models.clone(),
+                    protocols: recommended_protocols(&catalog.details),
                     agents: selected.clone(),
                     owner: request.owner.as_str().to_owned(),
                     router_base_url: catalog.binding.router_base_url.clone(),
@@ -696,7 +711,7 @@ impl<B: Backend> Manager<B> {
                 json!({"code": "MODEL_NOT_AVAILABLE", "models": models}),
             );
         }
-        Ok(json!({
+        let mut response = json!({
             "models": catalog.models,
             "catalog_token": result.catalog_token,
             "router_base_url": catalog.binding.router_base_url,
@@ -705,12 +720,19 @@ impl<B: Backend> Manager<B> {
                 "model_config": serde_json::from_slice::<Value>(&result.existing.model_config).unwrap_or(json!({})),
                 "unavailable_models": result.existing.unavailable_models,
                 "drifted_agents": result.existing.drifted_agents,
+                "dsh": result.existing.dsh,
             },
             "preset": {
                 "model_config": serde_json::from_slice::<Value>(&result.preset.model_config).unwrap_or(json!({})),
                 "unavailable_agents": unavailable_preset,
             },
-        }))
+        });
+        if !catalog.details.is_empty() {
+            if let Ok(details) = serde_json::to_value(&catalog.details) {
+                response["model_details"] = details;
+            }
+        }
+        Ok(response)
     }
 
     fn agent_render(&self, params: &Value) -> Result<Value, ProtocolError> {
@@ -727,9 +749,10 @@ impl<B: Backend> Manager<B> {
         )?;
         let raw = serde_json::to_vec(&request.model_config)
             .map_err(|_| invalid_params("model_config must be a bounded JSON object"))?;
+        let dsh = dsh_config(request.dsh.as_ref())?;
         let result = self
             .agent
-            .render(&selected, &request.catalog_token, &raw, None)
+            .render(&selected, &request.catalog_token, &raw, dsh, None)
             .map_err(map_agent_error)?;
         Ok(json!({
             "model_config": serde_json::from_slice::<Value>(&result.model_config).unwrap_or(json!({})),
@@ -761,6 +784,7 @@ impl<B: Backend> Manager<B> {
                     modes,
                     catalog_token: request.catalog_token,
                     model_config: raw,
+                    dsh: dsh_config(request.dsh.as_ref())?,
                 },
                 None,
             )
@@ -798,7 +822,7 @@ impl<B: Backend> Manager<B> {
         let approved = approved_agents(&request.approve_rebuild)?;
         let raw = serde_json::to_vec(&request.model_config)
             .map_err(|_| invalid_params("model_config must be a bounded JSON object"))?;
-        let write_request = WriteRequest {
+        let mut write_request = WriteRequest {
             agents: selected.clone(),
             modes,
             approve_rebuild: approved,
@@ -808,6 +832,8 @@ impl<B: Backend> Manager<B> {
             model_config: raw.clone(),
             approve_managed_overwrite: request.approve_managed_overwrite.unwrap_or(false),
             approve_codex_auth_change: request.approve_codex_auth_change.unwrap_or(false),
+            dsh: dsh_config(request.dsh.as_ref())?,
+            baseline_details: Vec::new(),
         };
         self.agent
             .validate_preview(&write_request, None)
@@ -829,7 +855,9 @@ impl<B: Backend> Manager<B> {
                 protocol_version: binding.protocol_version,
             },
         )?;
-        validate_refreshed_models(&selected, &raw, &refreshed).map_err(map_agent_error)?;
+        validate_refreshed_models(&selected, &raw, &refreshed.models).map_err(map_agent_error)?;
+        // The catalog snapshot in effect at write time becomes the drift baseline.
+        write_request.baseline_details = refreshed.details;
         let result = self
             .agent
             .write(write_request, None)
@@ -927,6 +955,36 @@ fn map_usage(snapshot: &crate::manager_core::apikeyusage::Snapshot) -> APIKeyUsa
             })
             .collect(),
     }
+}
+
+/// Convert the wire dsh parameters into the Rust-only route configuration.
+fn dsh_config(params: Option<&DshParams>) -> Result<Option<DshRequest>, ProtocolError> {
+    let Some(params) = params else {
+        return Ok(None);
+    };
+    let request = DshRequest {
+        profiles: params.profiles.clone(),
+        api_key_env: params.api_key_env.clone(),
+        models: params
+            .models
+            .iter()
+            .map(|model| DshModel {
+                id: model.id.clone(),
+                name: model.name.clone(),
+                context_window: model.context_window,
+                max_tokens: model.max_tokens,
+                input: model.input.clone(),
+            })
+            .collect(),
+    };
+    // Routes are derived from the catalog protocols inside the service, so only
+    // the request shape is checked here.
+    if request.profiles.is_empty() || request.models.is_empty() {
+        return Err(invalid_params(
+            "dsh configuration is invalid: empty selection",
+        ));
+    }
+    Ok(Some(request))
 }
 
 fn parse_agents(
@@ -1213,4 +1271,24 @@ pub fn health(status: impl Into<String>) -> HealthInfo {
     HealthInfo {
         status: status.into(),
     }
+}
+
+/// Recommended protocol per model id, carried in the catalog token so preview
+/// and write group providers identically without another router round trip.
+fn recommended_protocols(
+    details: &[crate::manager_core::ModelDetails],
+) -> std::collections::BTreeMap<String, String> {
+    let mut protocols = std::collections::BTreeMap::new();
+    for detail in details {
+        let protocol = detail.recommended_protocol.clone().or_else(|| {
+            detail
+                .protocols
+                .as_ref()
+                .and_then(|values| values.first().cloned())
+        });
+        if let Some(protocol) = protocol {
+            protocols.insert(detail.id.clone(), protocol);
+        }
+    }
+    protocols
 }

@@ -1,7 +1,8 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { AgentPreviewPane, validateRebuildPreview } from "./AgentPreviewPane";
+import { AgentPreviewPane } from "./AgentPreviewPane";
+import { validatePreviewForTargets } from "./agentWizardState";
 import type { AgentPreview, ModelConfig } from "./ipc";
 import { renderWithI18n } from "./test/render";
 
@@ -29,7 +30,10 @@ function preview(revision: string): AgentPreview {
 }
 
 const props = {
-  target: { agent: "claude", mode: "merge" } as const,
+  targets: [{ agent: "claude", mode: "merge" }] as {
+    agent: "claude";
+    mode: "merge";
+  }[],
   result: null,
   busy: false,
   onGenerate: vi.fn(),
@@ -78,7 +82,7 @@ describe("AgentPreviewPane", () => {
       ],
     };
 
-    expect(validateRebuildPreview(candidate, target)).toBe(false);
+    expect(validatePreviewForTargets(candidate, [target])).toBe(false);
   });
 
   it("fails closed for cross-Agent metadata and Agent-tagged state effects", () => {
@@ -133,7 +137,7 @@ describe("AgentPreviewPane", () => {
     ];
 
     invalid.forEach((candidate) =>
-      expect(validateRebuildPreview(candidate, target)).toBe(false),
+      expect(validatePreviewForTargets(candidate, [target])).toBe(false),
     );
   });
 
@@ -266,10 +270,12 @@ describe("AgentPreviewPane", () => {
     renderWithI18n(
       <AgentPreviewPane
         {...props}
-        target={{
-          agent: "opencode",
-          mode: "rebuild",
-        }}
+        targets={[
+          {
+            agent: "opencode",
+            mode: "rebuild",
+          },
+        ]}
         preview={rebuildPreview}
         onWrite={onWrite}
       />,

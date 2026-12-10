@@ -82,13 +82,13 @@ Rust 桌面运行时是 `installation.json` 的唯一所有者。稳定 installa
 
 ## 配置 Agent
 
-Agent 总览始终以独立卡片展示 Claude Code、OpenCode 和 Codex。每张卡片只显示配置文件是否存在、是否可写、是否有效、是否已配置以及恢复资格。检测只返回元数据，绝不返回已保存的 API key 明文，也不在 `PATH` 中查找或依赖 Agent CLI 命令。检测遵循 `CLAUDE_CONFIG_DIR`、`OPENCODE_CONFIG` 和 `CODEX_HOME`。
+Agent 向导第 2 步始终以独立卡片展示 Claude Code、OpenCode、Codex 和 dsh。每张卡片只显示配置文件是否存在、是否可写、是否有效、是否已配置以及恢复资格，并提供独立的清理入口。检测只返回元数据，绝不返回已保存的 API key 明文，也不在 `PATH` 中查找或依赖 Agent CLI 命令。检测遵循 `CLAUDE_CONFIG_DIR`、`OPENCODE_CONFIG`、`CODEX_HOME` 和 `DSH_HOME`。
 
 只要目标路径可写，每个受支持 Agent 都始终可以进入配置管理。每张卡片只会为对应的一个 Agent 打开持续面板；写入成功后编辑器仍然可用，可以反复维护配置。桌面端不会安装、启动或调用 Agent CLI，也不会在同一面板中选择或批量处理多个 Agent。
 
 当 `agent.detect` 确认该 Agent 存在有效的 last-applied sidecar 条目且 Agent 写入可用时，卡片还会提供**清理 CodeasierRouter 配置**。清理按单个 Agent 执行，不是批量操作；它不使用 router、模型目录、model flow 或全局 API key。所有权缺失、无效或因未解决事务恢复而受阻时，自动清理会安全失败，不会根据配置外观猜测所有权；应保留文件和备份，并且只在解决事务状态后手工处理托管字段。
 
-清理会先显示无 key 审阅，其中包含精确托管路径名称、文件 `replace` 或 `delete` 影响、计划备份及其敏感性，以及 last-applied sidecar 变化。它只删除由 sidecar 和当前结构共同证明的所有权：Claude 的托管 `env.*` key；OpenCode 的 `provider.mtls-router`，以及在该根字段受管且当前值仍使用精确 `mtls-router/` 前缀时的根 `model`；Codex 的 `model_providers.mtls-router`、必需托管 model/auth-store 根字段、仅由已保存 Codex model config 表明曾生成的可选根字段，以及 `auth.json` 中的 `auth_mode` 和 `OPENAI_API_KEY`。其他 provider、设置和认证 metadata 会保留。Codex OS keyring 凭据不会删除，先前配置写入时被替换的 auth 字段也不会重建。
+清理会先显示无 key 审阅，其中包含精确托管路径名称、文件 `replace` 或 `delete` 影响、计划备份及其敏感性，以及 last-applied sidecar 变化。它只删除由 sidecar 和当前结构共同证明的所有权：Claude 的托管 `env.*` key；OpenCode 的 `provider.cRouter`、各协议块 `provider.cRouter<Route>`、旧版 `provider.mtls-router`，以及在该根字段受管且当前值仍是受管 `<provider>/<model>` 引用时的根 `model`；Codex 的 `model_providers.cRouter` 与旧版 `model_providers.mtls-router`、必需托管 model/auth-store 根字段、仅由已保存 Codex model config 表明曾生成的可选根字段，以及 `auth.json` 中的 `auth_mode` 和 `OPENAI_API_KEY`。其他 provider、设置和认证 metadata 会保留。Codex OS keyring 凭据不会删除，先前配置写入时被替换的 auth 字段也不会重建。
 
 即使只改变了无关字段，整文件 revision 漂移也需要单独确认。已记录但已经不存在的 Agent 目标会视为已清理并要求该确认；不会为它创建备份或执行修改，其他目标和 sidecar 仍会继续纳入事务。其他目标读取错误仍会 fail closed。已签名 cleanup preview 会在写入前和 journal 前重新校验；已缺失目标还会在每次修改前，以及 sidecar 变更后、commit 前立即再次校验。目标重新出现时返回 `PREVIEW_STALE`，回滚先前变更并保留 sidecar 所有权。修改前，每个受影响的现有 Agent 目标和 manager sidecar 都会创建并验证私有备份，然后在同一个 journal 事务中变更，sidecar 始终最后处理。所有 Agent 文件备份都标记为敏感，因为保留的用户字段可能含凭据；manager sidecar 备份不敏感。现存文件的语义根已经为空，或删除托管字段后变空时，都会先备份再删除；否则会用保留后的内容替换。移除最后一个 Agent 条目时会删除最终 sidecar。操作失败或中断时，rollback 和启动恢复会一起恢复 Agent 文件与 sidecar。
 
@@ -96,30 +96,49 @@ Agent 总览始终以独立卡片展示 Claude Code、OpenCode 和 Codex。每�
 
 正常**合并**会保留受支持的无关配置。**备份并重建**是独立的破坏性恢复操作，只会为符合条件的语法无效文件显示。它会用纯托管输出替换完整的已批准 Agent 文件集；无关设置、注释、格式以及有效伴随文件中的元数据都会丢失。备份可能包含 API key。继续前必须确认这些损失并保护每个备份。
 
-Agent 配置采用以下单 Agent 流程：
+Agent 配置采用模型优先的单页向导（选模型 → 选 Agent → 配置 → 预览 → 写入 → 结果）：
 
-1. 打开卡片。面板始终重新执行 `agent.detect`，只读取凭据摘要；存在 key 且目标可编辑时，再为该 Agent 调用 `agent.models`。有效且可写的 Agent 使用**合并**；无效 Agent 只有在检测标记为符合条件时才能使用**备份并重建**，其他无效配置必须手工修复。
-2. Rust 会加载由 API 密钥页面管理的全局 API key，并通过可信本地 router 仅为该 Agent 发现 manager 经过认证和构建过滤的模型目录。总览既不加载模型，也不使用凭据。初次或完整 reload discovery 没有 key、认证失败或目录不可用时，面板会保持打开，只展示安全检测 metadata 和恢复操作，不展示字段级配置。该边界是因为 render 和 preview 都需要由已认证 `agent.models` discovery 签发的 catalog token。后台刷新失败时则保留已有草稿与 active flow，提示无法验证外部状态，并继续允许仍然安全的操作。Webview 绝不会收到 key。
-3. 默认会排除包含 ASCII `/` 的有效模型 ID；使用 `SIMPLIFY=False` 构建的 release 会保留它们。该过滤目录是目标 Agent、导入配置、preset、预览和刷新的权威依据。这是不可变的 manager 构建策略，不是运行时偏好，也不是对 proxy 路由支持的限制。桌面端绝不会选择第一个模型、按模型名称或能力推断选择，也不会替换模型。可见的构建 preset 只有在 manager 根据该目录验证该 section 的全部精确 ID 后，才能提供该 section 作为可编辑初始值。
-4. 目标 Agent 采用 `existing > preset > empty` 初始化；界面会标明其 section 来自 existing 配置还是推荐 preset，并为不可用的完整 preset section 列出缺失 base ID。配置 Agent 原生选择：Claude 主模型/角色继承以及可选显示名称和 Standard/1M context、OpenCode 模型子集/默认/选项，或一个 Codex 模型/选项。Claude 提供本地化的**启用 Fable**控件。空 Claude 表单默认禁用 Fable；启用时创建 inherit-primary 选择，并显示与现有角色相同的继承/显式模型、显示名称和 Standard/1M 控件；禁用时删除完整 Fable 选择及其 metadata。Existing Claude 作为完整 section 优先于 preset Claude，因此不会把 preset Fable 合并进省略 Fable 的 existing Claude section。Preset 值始终可编辑且不代表任何批准。未设置的可选字段保持省略。可以导入或导出无 key 的规范 model config；导入会完整替换当前表单，而不是与 existing 或 preset 值合并，并在导出、预览与写入中精确保留已启用或省略的 Fable。
-5. 生成精确的结构化预览，审查脱敏片段以及每个创建、替换、保留、迁移、漂移批准、状态和备份操作。预览规范化后的 model config 会成为写入输入。正常 merge 在未设置显式 `OPENCODE_CONFIG` 时，会把标准 `~/.config/opencode/opencode.jsonc` 迁移到 sibling `opencode.json`；已有 sibling 会构成迁移冲突。显式 `.jsonc` override 会原地规范化。Rebuild 则在已批准 JSON 或 JSONC 路径原地替换为 strict JSON，不执行 sibling 迁移。Codex rebuild 始终替换 `config.toml` 和 `auth.json`，创建缺失的伴随文件并丢弃有效伴随 metadata；该文件对中每个现有文件都必须备份。
-6. 批准并写入。托管漂移和 Codex 认证变更仍需显式批准。Rebuild 需要单独的破坏性确认，并且必须与单 Agent 预览精确一致。创建任何写入产物前，Rust 会重新加载已保存的全局 key，manager 会刷新目录。事务成功会立即显示，然后面板重新执行 detection、凭据摘要和模型发现，用新 flow 加载实际文件。重载失败不会改变写入成功结论；重试会完整执行加载流程。结果可以关闭，无需离开面板。
+1. 进入向导即执行 `agent.detect` 并只读取凭据摘要；存在 key 时为全部四个 Agent 调用一次 `agent.models`，得到共享模型目录、目录详情与基线比对。没有 key、认证失败或目录不可用时，向导只展示安全检测 metadata 与恢复入口，不暴露字段级配置；这是因为 render 与 preview 都需要由已认证 `agent.models` discovery 签发的 catalog token。Webview 绝不会收到 key。
+2. 选模型：在目录中多选模型，并指定一个**主模型**。主模型填充 Codex 的单模型槽、Claude `primary` 与 OpenCode `default_model`；其余所选模型进入 OpenCode `models` 与 dsh route。每个模型展示目录给出的上下文窗口、输出上限、输入模态、推理与工具能力；目录未提供的项标注「未知」，绝不臆造默认值。
+3. 选 Agent：勾选要应用所选模型的目标，可多选。清理仍是独立入口，不参与写入事务。目标是否可写、是否具备恢复资格由检测决定。
+4. 配置：每个已选 Agent 只暴露其原生字段——Claude 的角色继承与 context/max output、OpenCode 的默认模型与逐模型高级字段、Codex 的选项，以及 dsh 的 profile 多选 + route key + 引用名 + 协议。能力字段由目录推导，但**只填未定义字段**：已填写的值视为用户覆盖，目录刷新或主模型变化都不会回退它；每个字段标注「目录推导 / 手动填写 / 目录未提供」。dsh 的 `api` 在 9router #45 落地前保持手动必填。目标集合变化会按所选 Agent 重新绑定 discovery flow；新 flow 中不存在的模型会从选择中移除并提示。
+5. 生成一次覆盖全部所选 Agent 的结构化预览，审查脱敏片段以及每个创建、替换、保留、迁移、漂移批准、状态与备份操作；预览必须精确属于所选 Agent 集合，跨 Agent 的片段、文件、漂移或碰撞都会让写入 fail-closed。
+6. 批准并写入：一次 `agent.write` 事务覆盖全部所选 Agent。托管漂移与 Codex 认证变更仍需显式批准；rebuild 需要单独的破坏性确认，并且必须与预览精确一致。写入前 Rust 会重新加载已保存的全局 key，manager 会刷新目录。成功后同页显示结果，并重新读取磁盘状态作为新的基线；结果可以关闭，无需离开向导。
 
 可编辑面板打开期间，原生窗口 focus 事件最多每 15 秒检查一次外部文件变化。手动刷新可以绕过该间隔，但所有刷新始终保持 single-flight。Clean 草稿会采用最新配置；未保存草稿绝不会被覆盖：外部状态未变时保留草稿，发生变化时必须选择保留草稿或加载磁盘状态，目标变为不兼容或不可写时则阻止编辑，直到在 active flow 仍有效时导出、放弃草稿或安全恢复。刷新不轮询，也绝不会写 Agent 文件。
 
-导入与导出仍是单 Agent、无 key 的规范 JSON 操作，但都要求有效 active model flow。导入会替换当前草稿并使已有 preview 失效；导出不改变草稿、preview 或 approval 状态。存在冲突时必须先解决冲突才能导入。如果 stale/expired flow 无法重新发现，内存草稿仍然可见，但在恢复有效 flow 前不能执行受 catalog 校验的导出。
+导入与导出是所选 Agent 集合的无 key 规范 JSON 操作，但都要求有效 active model flow。导入会替换当前草稿并使已有 preview 失效；导出不改变草稿、preview 或 approval 状态。存在冲突时必须先解决冲突才能导入。如果 stale/expired flow 无法重新发现，内存草稿仍然可见，但在恢复有效 flow 前不能执行受 catalog 校验的导出。
 
 重建资格要求至少一个文件语法无效，并且完整托管文件集没有其他 blocker。结构有效但不受支持、文件不可读或超限、非普通文件、链接、路径不可写、父目录不可用、存在待恢复事务或禁用写入时，都不符合条件。语法有效和 parser 兼容性问题必须修复，不能重建。重建只应用于打开当前工作流的 Agent；不存在自动恢复、解析绕过、全局强制覆盖，也不会在 merge 失败后 fallback 到 rebuild。
 
-Rebuild 输出有意只包含托管内容：Claude `settings.json` 只包含托管 `env`；opencode strict JSON 只包含根 `model` 和 `provider.mtls-router`；Codex `config.toml` 只包含托管 model/provider 设置，`auth.json` 只包含 `auth_mode` 和 `OPENAI_API_KEY`。精确输出和资格契约见 [Agent 模型配置](AGENT_MODELS.md#破坏性重建恢复)。
+Rebuild 输出有意只包含托管内容：Claude `settings.json` 只包含托管 `env`；opencode strict JSON 只包含根 `model` 与受管 `provider.cRouter*` 块（按目录建议协议每种一个）；Codex `config.toml` 只包含托管 model/provider 设置，`auth.json` 只包含 `auth_mode` 和 `OPENAI_API_KEY`。精确输出和资格契约见 [Agent 模型配置](AGENT_MODELS.md#破坏性重建恢复)。
 
-写入前，manager 会再次确认文件仍与已批准的 revision 一致。`PREVIEW_STALE` 表示目标已变化；此时不会开始写入，必须重新预览。替换现有文件前会创建备份。桌面端只提交一个 Agent，同时保留该 Agent 完整文件集的事务安全：失败时会回滚本事务已经修改的文件，但保留诊断备份。如果无法证明回滚成功，后续 Agent 写入会安全失败。
+写入前，manager 会再次确认文件仍与已批准的 revision 一致。`PREVIEW_STALE` 表示目标已变化；此时不会开始写入，必须重新预览。替换现有文件前会创建备份。桌面端一次事务提交所选的全部 Agent，并保留每个 Agent 完整文件集的事务安全：失败时会回滚本事务已经修改的文件，但保留诊断备份。如果无法证明回滚成功，后续写入会安全失败。
 
 备份保留在原配置旁边，可能包含旧 API key。它们属于敏感恢复产物，应当像原 Agent 文件一样保护、保留或删除。预览只显示计划的 sibling 备份 pattern；创建并逐字节验证备份后，成功结果才显示实际路径。两者都绝不会显示备份内容，失败操作可能只显示错误。存在事务 journal 或未解决恢复时绝不能手工还原；应联系维护者，因为修改目标会导致恢复无法证明其身份。恢复问题解决后，应停止拥有文件的 Agent，保留当前文件，验证原路径及父目录仍是预期当前用户所有且不是链接，再通过同目录私有临时文件加原子替换恢复。对于 Codex，只恢复事务前存在的文件；只有已审查操作能证明伴随文件之前不存在时，才能删除该事务新建的文件，否则应联系维护者。
 
 检测中的 `configured` 仅表示本地托管字段结构完整且内部一致，不证明所选模型当前已获授权。进入面板、手动刷新和节流后的原生 focus 刷新都会使用已保存的全局 key 获取新目录；系统不会轮询或在后台重写 Agent 文件。目录/认证/校验失败、模型消失、未批准漂移或所有权状态无效都会安全失败，不使用静态/cache fallback，也不会部分写入。服务契约、规范 schema、省略、迁移与所有权规则见 [Agent 模型配置](AGENT_MODELS.md)。
 
 对于 Claude，规范配置会分别存储认证 base model ID 和可选精确字段 `context: "1m"`。启用 Fable 会渲染 `ANTHROPIC_DEFAULT_FABLE_MODEL` 及可选的 `ANTHROPIC_DEFAULT_FABLE_MODEL_NAME`；省略 Fable 时不会渲染或认领这两个 key。启用 Fable 要认领已有未托管值时，预览会显示 collision；禁用时只删除能证明之前由 manager 所有的 stale 路径，并保留从未取得所有权的手工 key。Manager 只在渲染 Claude 模型环境变量时追加 `[1m]`；它不会推断 1M 支持，也不会写入 `CLAUDE_CODE_DISABLE_1M_CONTEXT`。运行时拒绝不会触发 fallback 或重写。Fable alias 要求 Claude Code 2.1.170 或更高版本。与此独立，数值 custom-model context override 从 Claude Code 2.1.193 起可直接作用于未知模型名称；更早版本可能忽略它。Preset discovery 本身不会写 Agent 文件或 manager 事务状态，preset 数据在桌面 flow 中只作为不含 key 的模型状态保存。
+
+### dsh
+
+dsh 是第四个 Agent 目标，完全由进程内 Rust manager 管理。它的 route 配置不会进入共享 v1 model 文档、冻结的 Go 实现、`modelcatalog::parse()`、sidecar schema 或协议版本 `4`；只有 additive 的可选 `dsh` 字段随 `agent.config` 与 `agent.write` 传输。它只能通过桌面的进程内 manager 使用。
+
+检测会报告 harness home（`DSH_HOME`，默认 `~/.dsh`）、每个已安装 profile（包含 `package.json` 的 `profiles/<name>`）、harness 凭据文档，以及 home patch 是否定义了 `llm-pi-ai` 配置。不含 `package.json` 的目录不算 profile。
+
+一条受管 route 会写入每个**被选中** profile 的 `cordis.patch.yml`，作为既有 `llm-pi-ai` entry 内的 `config.providers.<route key>` 条目，并在 `$DSH_HOME/.credentials.yaml` 中写入一个引用。未选中的 profile、其他 route、其他 entry、注释、`records` 与其他引用都逐字节保持不变。dsh 没有 rebuild 路径，也不提供 v1 导入/导出。
+
+- route key：字母、数字、`.`、`_`、`-`；必须以字母或数字开头；最长 64 字节；不得与已安装的 pi-ai catalog provider id 冲突。
+- 凭据引用名：POSIX 标识符，最长 64 字节。
+- 协议：`openai-completions`、`openai-responses`、`anthropic-messages`、`google-generative-ai`。在 9router 无法推导协议前（[#45](https://github.com/codeasier/9router/issues/45)），协议保持手动选择。
+- 模型：至少一个；`contextWindow` 与 `maxTokens` 必须为正整数；输入模态为 `text` 与 `image`。能力值来自目录推导，并标注为自动推导、已手动覆盖或目录未提供；目录刷新绝不会回退用户手动输入的值。
+- baseURL 由 router origin 与协议派生：`openai-completions` 与 `openai-responses` 使用 `<origin>/v1`，`anthropic-messages` 使用 `<origin>`，`google-generative-ai` 使用 `<origin>/v1beta`。
+- 一条受管 route 最多选择 11 个 profile：revision token 的 16 文件上限保持冻结，而三个共享 v1 Agent 最多已占用四个文件。
+
+dsh 的启动器 overlay（`--patch` 等）无法静态检查。如果 home patch 或启动器 overlay 覆盖同一 entry，dsh 自身会拒绝 profile 改动；桌面端会显示拒绝原因并且不写入任何内容。home patch 不可读或无法解析时，按"覆盖"处理。
+
+清理只删除每个受管 profile 中的受管 route key 与凭据文档中的受管引用，保留其他 route、entry、record、引用与注释，并且不会删除仅因清理而变空的容器。
 
 ## API key 边界和限制
 

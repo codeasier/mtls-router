@@ -724,10 +724,9 @@ export const en: Record<TranslationKey, string> = {
     "Writing failed, and all changed targets were restored from rollback backups.",
   "agents.error.rollbackFailed":
     "Rollback could not be completed. Agent writes are disabled until recovery is resolved.",
-  "agents.overline": "SELECT / DISCOVER / MODEL ORCHESTRATION / WRITE",
+  "agents.overline": "Pick models / Pick Agents / Configure / Write",
   "agents.heading": "Model configuration workbench",
   "agents.currentStage": "Current stage {stage}",
-  "agents.stage.select": "Select",
   "agents.stage.credential": "Credential",
   "agents.stage.discover": "Discover",
   "agents.stage.configure": "Configure",
@@ -1098,4 +1097,122 @@ export const en: Record<TranslationKey, string> = {
   "images.starterOverline": "DRAFT ONLY",
   "images.generatedAlt": "Generated image",
   "images.referenceAlt": "Reference image",
+  "agents.dsh.homePatchOverride":
+    "The dsh home patch already defines llm-pi-ai configuration, so dsh itself refuses profile edits and nothing can be written here.",
+  "agents.dsh.scopeNote":
+    "Only the selected profiles are rewritten; unselected profiles and other routes stay untouched.",
+  "agents.dsh.overlayNote":
+    "A dsh launcher overlay (--patch and friends) cannot be checked statically; if it overrides the same entry, dsh itself refuses the write.",
+  "agents.wizard.steps": "Agent configuration wizard steps",
+  "agents.capability.derived": "from catalog",
+  "agents.capability.manual": "set by hand",
+  "agents.capability.unknownShort": "unknown",
+  "agents.capability.unknown": "not in catalog; fill in by hand",
+  "agents.stage.models": "Pick models",
+  "agents.stage.agents": "Pick Agents",
+  "agents.wizard.models": "Available models",
+  "agents.wizard.catalogTitle": "Router model catalog",
+  "agents.wizard.searchPlaceholder": "Filter by model name",
+  "agents.wizard.primary": "Primary model",
+  "agents.wizard.context": "Context",
+  "agents.wizard.output": "Max output",
+  "agents.wizard.input": "Input modalities",
+  "agents.wizard.reasoning": "Reasoning",
+  "agents.wizard.protocol": "Protocol",
+  "agents.wizard.tools": "Tools",
+  "agents.wizard.pickModels": "Pick at least one model to continue.",
+  "agents.wizard.applyFor": "Apply the selected models to {agent}",
+  "agents.wizard.apply": "Apply the selected models",
+  "agents.wizard.applyTo":
+    "{count} models will be applied to the selected Agents.",
+  "agents.wizard.droppedModels":
+    "These models left the catalog and were removed from the selection: {models}",
+  "agents.wizard.selectedSummary":
+    "Models: {models}; primary: {primary}; targets: {agents}",
+  "agents.wizard.noPrimary": "unset",
+  "agents.wizard.next": "Next",
+  "agents.wizard.pickAgents": "Check at least one Agent to continue.",
+  "agents.wizard.selectedAgents": "Selected: {agents}",
+  "agents.wizard.back": "Back",
+  "agents.catalog.changes": "{count} catalog changes",
+  "agents.catalog.title": "Router catalog check",
+  "agents.catalog.recheck": "Check again",
+  "agents.catalog.checking": "Checking the router catalog…",
+  "agents.catalog.unconfirmed":
+    "Cannot confirm: the router catalog was not fetched. Configuration and writing are unaffected.",
+  "agents.catalog.undeterminable":
+    "Cannot determine: no usable catalog baseline yet (it is recorded after the first successful write).",
+  "agents.catalog.unchanged": "The router catalog matches the last write.",
+  "agents.catalog.drifted": "Capability changes",
+  "agents.catalog.adopt": "Adopt router values",
+  "agents.catalog.notInDraft": "Not used by the current route",
+  "agents.catalog.adoptNote":
+    "Adopting requires a new preview and write before it takes effect.",
+  "agents.catalog.missing": "Configured but removed by the router",
+  "agents.catalog.missingNote":
+    "Preview or write fails while the model is unavailable; pick another model.",
+  "agents.catalog.added": "Models added by the router",
+  "agents.dsh.profiles": "Target profiles",
+  "agents.dsh.noProfiles": "No profile can be written.",
+  "agents.dsh.profileConfigured": "route present",
+  "agents.dsh.profileEmpty": "no route yet",
+  "agents.dsh.profileInvalid": "unsupported structure",
+  "agents.dsh.profileReadonly": "not writable",
+  "agents.dsh.routeKey": "Route key",
+  "agents.dsh.ref": "Credential reference",
+  "agents.dsh.protocol": "Protocol",
+  "agents.dsh.protocolPlaceholder": "Select a protocol",
+  "agents.dsh.protocolNote":
+    "Protocol stays a manual choice: the catalog cannot derive it yet (9router issue #45).",
+  "agents.dsh.routes": "Managed routes (derived from the catalog protocol)",
+  "agents.dsh.routesNote":
+    "Route keys and protocols are derived from each model's catalog-recommended protocol; nothing to fill in by hand.",
+  "agents.dsh.models": "Models",
+  "agents.dsh.noModels": "At least one model is required.",
+  "agents.dsh.modelName": "Display name",
+  "agents.dsh.contextWindow": "Context window",
+  "agents.dsh.maxTokens": "Output limit",
+  "agents.dsh.input": "Input modalities",
+  "agents.dsh.derived": "derived",
+  "agents.dsh.overridden": "overridden",
+  "agents.dsh.unknown": "not in catalog",
+  "agents.dsh.derivedChanged":
+    "The catalog capability changed; your manual value is kept.",
+  "agents.dsh.removeModel": "Remove",
+  "agents.dsh.addModel": "Add model",
+  "agents.dsh.addModelPlaceholder": "Pick from the catalog",
+  "agents.dsh.error.profiles.required": "Select at least one profile.",
+  "agents.dsh.error.profiles.tooMany":
+    "More profiles are selected than one managed route allows (11).",
+  "agents.dsh.error.profiles.duplicate": "A profile is listed twice.",
+  "agents.dsh.error.profiles.unknown":
+    "The profile does not exist or is not installed.",
+  "agents.dsh.error.profiles.invalid": "The profile name is not usable.",
+  "agents.dsh.error.profiles.unwritable":
+    "The profile is not writable or has an unsupported structure.",
+  "agents.dsh.error.routeKey.required": "The route key is required.",
+  "agents.dsh.error.routeKey.invalid":
+    "A route key may only contain letters, digits, dots, underscores, and dashes, must start with a letter or digit, and is at most 64 bytes.",
+  "agents.dsh.error.routeKey.reserved":
+    "The route key collides with an installed pi-ai catalog provider.",
+  "agents.dsh.error.ref.required": "The credential reference is required.",
+  "agents.dsh.error.ref.invalid":
+    "The credential reference must be a POSIX identifier of at most 64 bytes.",
+  "agents.dsh.error.api.required": "Select a protocol.",
+  "agents.dsh.error.api.unsupported":
+    "The installed dsh build does not support that protocol.",
+  "agents.dsh.error.models.required": "At least one model is required.",
+  "agents.dsh.error.models.tooMany": "Too many models are listed.",
+  "agents.dsh.error.models.duplicateId": "A model id is listed twice.",
+  "agents.dsh.error.models.invalidId": "The model id is not usable.",
+  "agents.dsh.error.models.invalidName":
+    "The model display name is not usable.",
+  "agents.dsh.error.models.contextWindow":
+    "The context window must be a positive integer.",
+  "agents.dsh.error.models.maxTokens":
+    "The output limit must be a positive integer.",
+  "agents.dsh.error.models.input":
+    "Pick at least one input modality; duplicates and unsupported modalities are refused.",
+  "agents.dsh.error.homePatch.override":
+    "The home patch overrides llm-pi-ai, so profiles cannot be written.",
 };
