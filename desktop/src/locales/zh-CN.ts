@@ -1015,6 +1015,9 @@ export const zhCN = {
   "agents.wizard.selectedSummary":
     "模型：{models}；主模型：{primary}；目标：{agents}",
   "agents.wizard.noPrimary": "未指定",
+  "agents.wizard.next": "下一步",
+  "agents.wizard.pickAgents": "勾选至少一个 Agent 后继续。",
+  "agents.wizard.selectedAgents": "已选：{agents}",
   "agents.wizard.back": "上一步",
   "agents.catalog.changes": "{count} 项目录变化",
   "agents.catalog.title": "router 目录核对",

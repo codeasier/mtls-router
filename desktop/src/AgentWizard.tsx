@@ -55,6 +55,39 @@ function phaseMessage(kind: string) {
   return "agents.discovering" as const;
 }
 
+/** Explicit step navigation; the stepper itself stays a progress indicator. */
+function StepFooter({
+  backLabel,
+  nextLabel,
+  nextDisabled,
+  onBack,
+  onNext,
+}: {
+  backLabel?: string;
+  nextLabel: string;
+  nextDisabled: boolean;
+  onBack?: () => void;
+  onNext: () => void;
+}) {
+  return (
+    <div className="agent-wizard__footer">
+      {backLabel && onBack && (
+        <button type="button" className="text-button" onClick={onBack}>
+          {backLabel}
+        </button>
+      )}
+      <button
+        type="button"
+        className="control-button"
+        disabled={nextDisabled}
+        onClick={onNext}
+      >
+        {nextLabel}
+      </button>
+    </div>
+  );
+}
+
 function ReadonlyNotice({
   controller,
   onNavigateToApiKeys,
@@ -260,33 +293,58 @@ export function AgentWizard({
       )}
 
       {editing && controller.step === "models" && (
-        <AgentModelPicker
-          models={controller.models}
-          details={controller.details}
-          selection={controller.selection}
-          disabled={!controller.operations.edit}
-          probe={controller.catalogProbe}
-          droppedModels={controller.droppedModels}
-          onToggle={controller.toggleModel}
-          onPrimary={controller.setPrimary}
-          onProbe={() => void controller.probeCatalog()}
-          onAdopt={controller.adoptCatalogValues}
-        />
+        <>
+          <AgentModelPicker
+            models={controller.models}
+            details={controller.details}
+            selection={controller.selection}
+            disabled={!controller.operations.edit}
+            probe={controller.catalogProbe}
+            droppedModels={controller.droppedModels}
+            onToggle={controller.toggleModel}
+            onPrimary={controller.setPrimary}
+            onProbe={() => void controller.probeCatalog()}
+            onAdopt={controller.adoptCatalogValues}
+          />
+          <StepFooter
+            nextLabel={t("agents.wizard.next")}
+            nextDisabled={controller.selection.models.length === 0}
+            onNext={() => controller.goToStep("agents")}
+          />
+        </>
       )}
 
       {editing && controller.step === "agents" && controller.detection && (
-        <AgentTargetPicker
-          detection={controller.detection}
-          targets={controller.targets}
-          selectionCount={controller.selection.models.length}
-          refreshing={
-            controller.phase.kind === "editing" &&
-            controller.phase.refresh.kind === "checking"
-          }
-          onToggle={controller.toggleTarget}
-          onCleanup={onCleanup}
-          onRefresh={() => void controller.refresh()}
-        />
+        <>
+          <AgentTargetPicker
+            detection={controller.detection}
+            targets={controller.targets}
+            selectionCount={controller.selection.models.length}
+            refreshing={
+              controller.phase.kind === "editing" &&
+              controller.phase.refresh.kind === "checking"
+            }
+            onToggle={controller.toggleTarget}
+            onCleanup={onCleanup}
+            onRefresh={() => void controller.refresh()}
+          />
+          <p className="agent-wizard__hint" role="note">
+            {controller.targets.length === 0
+              ? t("agents.wizard.pickAgents")
+              : t("agents.wizard.selectedAgents", {
+                  agents: controller.targets
+                    .map((agent) => agentNames[agent])
+                    .join(", "),
+                })}
+          </p>
+          <StepFooter
+            backLabel={t("agents.wizard.back")}
+            nextLabel={t("agents.wizard.next")}
+            nextDisabled={controller.targets.length === 0}
+            onBack={() => controller.goToStep("models")}
+            onNext={() => controller.goToStep("configure")}
+          />
+        </>
       )}
 
       {editing && controller.step === "configure" && (

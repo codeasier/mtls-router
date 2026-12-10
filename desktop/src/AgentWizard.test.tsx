@@ -229,6 +229,35 @@ describe("model-first Agent wizard", () => {
     expect(writeAgents.mock.calls[0][4]).toBe("revision");
   });
 
+  it("guides the user forward with an explicit next action", async () => {
+    const { api } = makeApi();
+    await renderWizard(api);
+
+    // Step 1 cannot advance without a model.
+    expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
+    await pickModels(["model-a"]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+    });
+
+    // Step 2 cannot advance without an Agent, and says so.
+    expect(screen.getByText("勾选至少一个 Agent 后继续。")).toBeVisible();
+    expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
+    await applyAgents(["OpenCode"]);
+    await waitFor(() =>
+      expect(screen.getByText(/已选：OpenCode/)).toBeVisible(),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "生成写入预览" }),
+      ).toBeVisible(),
+    );
+  });
+
   it("previews and writes several Agents in one transaction", async () => {
     const { api, discoverModels, previewAgents, writeAgents } = makeApi();
     await renderWizard(api);

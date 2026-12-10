@@ -1129,6 +1129,9 @@ export const en: Record<TranslationKey, string> = {
   "agents.wizard.selectedSummary":
     "Models: {models}; primary: {primary}; targets: {agents}",
   "agents.wizard.noPrimary": "unset",
+  "agents.wizard.next": "Next",
+  "agents.wizard.pickAgents": "Check at least one Agent to continue.",
+  "agents.wizard.selectedAgents": "Selected: {agents}",
   "agents.wizard.back": "Back",
   "agents.catalog.changes": "{count} catalog changes",
   "agents.catalog.title": "Router catalog check",
