@@ -19,8 +19,8 @@ use super::modelconfig::{
     canonical, decode, decode_structural, Agent, CatalogClaims, Config, TokenSigner,
 };
 use super::models::{
-    applied_model_ids, discover_existing, discover_preset, ModelsExisting, ModelsPreset,
-    ModelsResult,
+    applied_dsh_model_ids, applied_model_ids, discover_existing, discover_preset, ModelsExisting,
+    ModelsPreset, ModelsResult,
 };
 use super::plan::{
     AgentPlan, CatalogBinding, ConfigMode, Preview, PreviewRequest, WritePlan, WriteRequest,
@@ -477,6 +477,12 @@ impl AgentService {
                 })?;
             }
         }
+        plan = super::catalog_baseline::append_baseline_plan(
+            signer,
+            &inner.state_dir,
+            plan,
+            &request.baseline_details,
+        )?;
         plan = append_sidecar_plan(
             signer,
             &inner.state_dir,
@@ -524,6 +530,10 @@ impl AgentService {
         };
         let mut configured: Vec<String> = Vec::new();
         for (kind, section) in &applied.agents {
+            if *kind == Agent::Dsh {
+                configured.extend(applied_dsh_model_ids(&section.model_config));
+                continue;
+            }
             configured.extend(applied_model_ids(*kind, &section.model_config));
         }
         let comparison: CatalogComparison =
@@ -1328,6 +1338,7 @@ mod tests {
                     approve_managed_overwrite: preview.managed_config_drift,
                     approve_codex_auth_change: preview.requires_codex_auth_approval,
                     dsh: None,
+                    baseline_details: Vec::new(),
                 },
                 None,
             )
@@ -1485,6 +1496,7 @@ mod dsh_tests {
                     approve_managed_overwrite: preview.managed_config_drift,
                     approve_codex_auth_change: preview.requires_codex_auth_approval,
                     dsh: Some(config.clone()),
+                    baseline_details: Vec::new(),
                 },
                 None,
             )
@@ -1542,6 +1554,115 @@ mod dsh_tests {
         assert!(credentials_text.contains("records:"));
 
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn write_records_the_baseline_and_the_probe_reports_drift() {
+        let (service, home) = isolated_service_with_dsh();
+        let _ = seed(&home);
+        let config = dsh_config();
+        let raw = br#"{"version":1}"#.to_vec();
+        let discovered = service
+            .discover_models(&[Agent::Dsh], &["model-a".into()], catalog_claims(), None)
+            .expect("discover");
+        let preview = service
+            .preview(
+                PreviewRequest {
+                    agents: vec![Agent::Dsh],
+                    modes: HashMap::new(),
+                    catalog_token: discovered.catalog_token.clone(),
+                    model_config: raw.clone(),
+                    dsh: Some(config.clone()),
+                },
+                None,
+            )
+            .expect("preview");
+        let written = service
+            .write(
+                WriteRequest {
+                    agents: vec![Agent::Dsh],
+                    modes: HashMap::new(),
+                    approve_rebuild: Vec::new(),
+                    revision_token: preview.revision_token,
+                    api_key: "secret-key".into(),
+                    catalog_token: discovered.catalog_token.clone(),
+                    model_config: raw.clone(),
+                    approve_managed_overwrite: preview.managed_config_drift,
+                    approve_codex_auth_change: preview.requires_codex_auth_approval,
+                    dsh: Some(config.clone()),
+                    baseline_details: vec![crate::manager_core::modelcatalog::ModelDetails {
+                        id: "model-a".to_owned(),
+                        context_window: Some(1_000),
+                        ..ModelDetails::default()
+                    }],
+                },
+                None,
+            )
+            .expect("write");
+        assert!(written.agents.iter().all(|agent| agent.success));
+        let state_change = written.state_change.as_ref().expect("state change");
+        assert!(
+            state_change.path.ends_with("last-applied-model-config.json"),
+            "the sidecar stays the reported state change: {}",
+            state_change.path
+        );
+
+        // Unchanged catalog: the baseline is present and nothing drifted.
+        let unchanged = service.catalog_probe(
+            &["model-a".to_owned()],
+            &[crate::manager_core::modelcatalog::ModelDetails {
+                id: "model-a".to_owned(),
+                context_window: Some(1_000),
+                ..ModelDetails::default()
+            }],
+        );
+        assert_eq!(unchanged.baseline, "present");
+        assert!(unchanged.drifted.is_empty(), "{:?}", unchanged.drifted);
+        assert!(unchanged.missing.is_empty());
+
+        // Capability change on a configured model is reported.
+        let drifted = service.catalog_probe(
+            &["model-a".to_owned()],
+            &[crate::manager_core::modelcatalog::ModelDetails {
+                id: "model-a".to_owned(),
+                context_window: Some(2_000),
+                ..ModelDetails::default()
+            }],
+        );
+        assert_eq!(drifted.baseline, "present");
+        assert_eq!(drifted.drifted.len(), 1, "{:?}", drifted.drifted);
+        assert_eq!(drifted.drifted[0].id, "model-a");
+        assert_eq!(drifted.drifted[0].fields, ["context_window"]);
+
+        // A configured model that vanished is reported, and a new one is added.
+        let gone = service.catalog_probe(&["other".to_owned()], &[]);
+        assert_eq!(gone.missing, ["model-a"]);
+        assert_eq!(gone.added, ["other"]);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn probing_never_writes_state() {
+        let (service, home) = isolated_service_with_dsh();
+        let _ = seed(&home);
+        let state_dir = home.join("state");
+        std::fs::create_dir_all(&state_dir).expect("state dir");
+        let before = std::fs::read_dir(&state_dir)
+            .expect("read dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect::<Vec<_>>();
+        let probe = service.catalog_probe(&["model-a".to_owned()], &[]);
+        assert_eq!(probe.baseline, "missing");
+        let after = std::fs::read_dir(&state_dir)
+            .expect("read dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            before, after,
+            "probing must not create or remove state files"
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

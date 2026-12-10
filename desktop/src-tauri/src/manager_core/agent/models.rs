@@ -282,6 +282,14 @@ fn applied_revisions_match(signer: &TokenSigner, section: &LastAppliedAgent) -> 
 }
 
 /// Model ids a last-applied section references, in stable order.
+/// Model ids a written dsh route references. dsh sections are Rust-only, so
+/// they are decoded directly instead of through the shared v1 structure.
+pub fn applied_dsh_model_ids(section: &super::modelconfig::JsonValue) -> Vec<String> {
+    decode_dsh_section(section)
+        .map(|config| config.models.into_iter().map(|model| model.id).collect())
+        .unwrap_or_default()
+}
+
 pub fn applied_model_ids(kind: Agent, section: &super::modelconfig::JsonValue) -> Vec<String> {
     decode_applied_section(kind, section)
         .map(|(_, ids)| ids)

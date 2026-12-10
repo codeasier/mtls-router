@@ -31,12 +31,15 @@ pub trait TrustedCatalog: Send + Sync {
             "usage is unavailable",
         ))
     }
+    /// Re-fetch the catalog against a previously issued binding. The full
+    /// snapshot is returned so a write can record the capability baseline
+    /// without a second round trip.
     fn revalidate(
         &self,
         owner: &str,
         api_key: &str,
         binding: &TrustedBinding,
-    ) -> Result<Vec<String>, ProtocolError>;
+    ) -> Result<TrustedModels, ProtocolError>;
 }
 
 #[derive(Clone, Debug, Default)]
@@ -66,7 +69,7 @@ impl TrustedCatalog for StaticCatalog {
         _owner: &str,
         _api_key: &str,
         _binding: &TrustedBinding,
-    ) -> Result<Vec<String>, ProtocolError> {
-        Ok(self.models.models.clone())
+    ) -> Result<TrustedModels, ProtocolError> {
+        Ok(self.models.clone())
     }
 }

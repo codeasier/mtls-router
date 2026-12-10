@@ -11,7 +11,12 @@ use serde::{Deserialize, Serialize};
 
 use super::files::write_atomic;
 use super::modelconfig::TokenSigner;
-use super::types::OperationError;
+use super::plan::{
+    ConfigMode, FileRender, JournalScope, Operation, PlannedFile, WritePlan,
+    REVISION_CONTEXT_SIDECAR,
+};
+use super::revision::read_keyed_revision;
+use super::types::{Format, OperationError};
 use crate::manager_core::modelcatalog::ModelDetails;
 use crate::protocol::ErrorCode;
 
@@ -119,11 +124,10 @@ fn constant_eq(left: &str, right: &str) -> bool {
         == 0
 }
 
-pub fn write_baseline(
+fn baseline_content(
     signer: &TokenSigner,
-    state_dir: &Path,
     models: &[BaselineModel],
-) -> Result<(), OperationError> {
+) -> Result<Vec<u8>, OperationError> {
     let mut sorted = models.to_vec();
     sorted.sort_by(|left, right| left.id.cmp(&right.id));
     let baseline = CatalogBaseline {
@@ -141,7 +145,78 @@ pub fn write_baseline(
     let mut content =
         serde_json::to_vec(&Envelope { mac, payload }).map_err(|_| baseline_failed())?;
     content.push(b'\n');
+    Ok(content)
+}
+
+pub fn write_baseline(
+    signer: &TokenSigner,
+    state_dir: &Path,
+    models: &[BaselineModel],
+) -> Result<(), OperationError> {
+    let content = baseline_content(signer, models)?;
     write_atomic(&baseline_path(state_dir), &content, 0o600, true).map_err(|_| baseline_failed())
+}
+
+/// Append the catalog baseline to a write plan so it commits, backs up, and
+/// rolls back with the Agent files and the sidecar.
+///
+/// The baseline is advisory: an empty catalog snapshot records nothing, and an
+/// unreadable existing baseline leaves it untouched instead of failing a
+/// configuration write. Probing stays read-only either way.
+pub fn append_baseline_plan(
+    signer: &TokenSigner,
+    state_dir: &Path,
+    mut plan: WritePlan,
+    details: &[ModelDetails],
+) -> Result<WritePlan, OperationError> {
+    if details.is_empty() {
+        return Ok(plan);
+    }
+    let models = details
+        .iter()
+        .map(BaselineModel::from_details)
+        .collect::<Vec<_>>();
+    let content = baseline_content(signer, &models)?;
+    let path = baseline_path(state_dir);
+    let Ok((revision, existing, mode)) =
+        read_keyed_revision(signer, &path, REVISION_CONTEXT_SIDECAR)
+    else {
+        return Ok(plan);
+    };
+    let path_text = path.to_string_lossy().into_owned();
+    let operation = if revision.exists {
+        Operation::Replace
+    } else {
+        Operation::Create
+    };
+    plan.files.push(PlannedFile {
+        agent: None,
+        mode: ConfigMode::Merge,
+        format: Format::Json,
+        source_path: path_text.clone(),
+        target_path: path_text.clone(),
+        operation,
+        contains_api_key: false,
+        preserves: Vec::new(),
+        warning: String::new(),
+        source_revision: revision.clone(),
+        target_revision: revision,
+        source_content: existing,
+        source_mode: mode,
+        target_mode: 0o600,
+        backup_required: operation == Operation::Replace,
+        backup_source: path_text.clone(),
+        backup_path: String::new(),
+        restore_from: path_text,
+        render: Some(FileRender::Static(content)),
+        // The sidecar is the reported state change; the baseline rides the same
+        // transaction under its own role.
+        role: "baseline".into(),
+        companion_exists: false,
+        syntax_invalid: false,
+        scope: JournalScope::ManagerState,
+    });
+    Ok(plan)
 }
 
 pub fn read_baseline(signer: &TokenSigner, state_dir: &Path) -> BaselineState {

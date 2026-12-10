@@ -470,6 +470,8 @@ pub struct WriteRequest {
     pub approve_managed_overwrite: bool,
     pub approve_codex_auth_change: bool,
     pub dsh: Option<super::dsh::DshConfig>,
+    /// Catalog snapshot in effect at write time, recorded as the drift baseline.
+    pub baseline_details: Vec<crate::manager_core::modelcatalog::ModelDetails>,
 }
 
 #[derive(Clone, Debug)]
@@ -713,7 +715,7 @@ pub fn result_for_plan(transaction_id: String, plan: &WritePlan) -> WriteResult 
     if let Some(file) = plan
         .files
         .iter()
-        .find(|file| file.scope == JournalScope::ManagerState)
+        .find(|file| file.scope == JournalScope::ManagerState && file.role == "state")
     {
         result.state_change = Some(FileWriteStatus {
             path: file.target_path.clone(),

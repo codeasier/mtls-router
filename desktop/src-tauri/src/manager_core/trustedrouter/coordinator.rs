@@ -92,7 +92,7 @@ impl Coordinator {
         api_key: &str,
         binding: &Binding,
         deadline: Instant,
-    ) -> Result<Vec<String>, ProtocolError> {
+    ) -> Result<CatalogResult, ProtocolError> {
         if binding.router_base_url != self.listener.router_base_url
             || binding.api_base_url != self.listener.api_base_url
             || binding.deployment_id != self.deployment_id
@@ -104,7 +104,7 @@ impl Coordinator {
         if result.binding != *binding {
             return Err(stale_catalog());
         }
-        Ok(result.models)
+        Ok(result)
     }
 
     fn binding(&self) -> Binding {
@@ -213,15 +213,20 @@ impl TrustedCatalog for Coordinator {
         owner: &str,
         api_key: &str,
         binding: &crate::manager_core::agent::TrustedBinding,
-    ) -> Result<Vec<String>, ProtocolError> {
+    ) -> Result<crate::manager_core::agent::TrustedModels, ProtocolError> {
         let owner = parse_owner(owner)?;
-        Coordinator::revalidate(
+        let result = Coordinator::revalidate(
             self,
             owner,
             api_key,
             &Binding::from(binding),
             Instant::now() + Duration::from_secs(30),
-        )
+        )?;
+        Ok(crate::manager_core::agent::TrustedModels {
+            models: result.models,
+            details: result.details,
+            binding: result.binding.into(),
+        })
     }
 }
 

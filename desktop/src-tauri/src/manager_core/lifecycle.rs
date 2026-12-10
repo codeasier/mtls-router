@@ -821,7 +821,7 @@ impl<B: Backend> Manager<B> {
         let approved = approved_agents(&request.approve_rebuild)?;
         let raw = serde_json::to_vec(&request.model_config)
             .map_err(|_| invalid_params("model_config must be a bounded JSON object"))?;
-        let write_request = WriteRequest {
+        let mut write_request = WriteRequest {
             agents: selected.clone(),
             modes,
             approve_rebuild: approved,
@@ -832,6 +832,7 @@ impl<B: Backend> Manager<B> {
             approve_managed_overwrite: request.approve_managed_overwrite.unwrap_or(false),
             approve_codex_auth_change: request.approve_codex_auth_change.unwrap_or(false),
             dsh: dsh_config(request.dsh.as_ref())?,
+            baseline_details: Vec::new(),
         };
         self.agent
             .validate_preview(&write_request, None)
@@ -853,7 +854,9 @@ impl<B: Backend> Manager<B> {
                 protocol_version: binding.protocol_version,
             },
         )?;
-        validate_refreshed_models(&selected, &raw, &refreshed).map_err(map_agent_error)?;
+        validate_refreshed_models(&selected, &raw, &refreshed.models).map_err(map_agent_error)?;
+        // The catalog snapshot in effect at write time becomes the drift baseline.
+        write_request.baseline_details = refreshed.details;
         let result = self
             .agent
             .write(write_request, None)
