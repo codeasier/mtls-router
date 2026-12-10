@@ -1602,7 +1602,9 @@ mod dsh_tests {
         assert!(written.agents.iter().all(|agent| agent.success));
         let state_change = written.state_change.as_ref().expect("state change");
         assert!(
-            state_change.path.ends_with("last-applied-model-config.json"),
+            state_change
+                .path
+                .ends_with("last-applied-model-config.json"),
             "the sidecar stays the reported state change: {}",
             state_change.path
         );
