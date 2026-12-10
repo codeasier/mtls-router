@@ -2,6 +2,40 @@
 
 [中文](zh-CN/CHANGELOG.md)
 
+## v0.6.3 - 2026-12-10
+
+This release makes Agent configuration model-first: choose models from the router catalog, then the Agents that should receive them, and write every selected Agent in one transaction. Catalog details now fill each Agent's capability fields, a read-only catalog check reports router-side drift before a write fails, dsh becomes a fourth managed target with routes derived from each model's recommended protocol, and managed provider ids move to `cRouter` with legacy `mtls-router` blocks migrated in the same write. Authentication refresh survives clock skew and connect failures without replaying a possibly consumed token, and the gateway allows larger model request bodies without loosening the authentication endpoints.
+
+### Added
+
+- Model-first Agent wizard: select any number of catalog models and one primary model, then the Agents that should receive them, configure each Agent's native fields, preview, and write them together. The primary model fills Codex's single slot, Claude's `primary`, and OpenCode's `default_model`; the remaining models populate OpenCode `models` and the dsh route. Changing the Agent selection re-binds discovery to those Agents and removes models the new catalog no longer offers with a notice.
+- Capability fields are derived from catalog details for every Agent: OpenCode limits, modalities, reasoning, and tool calls; Claude context and max output; Codex context window; and dsh route models. Derivation only fills undefined fields, each field says whether it came from the catalog, was set by hand, or is not provided, and a catalog refresh or primary-model change never reverts a value the user typed.
+- dsh as a fourth Agent target, managed only by the in-process Rust manager: choose installed profiles, one credential reference, and the models. The manager derives one route per catalog-recommended protocol (`cRouterChat`, `cRouterResp`, `cRouterMsg`, `cRouterGemini`) with the matching dsh protocol and base URL, writes a provider entry into every selected profile's `cordis.patch.yml`, and adds one reference to `$DSH_HOME/.credentials.yaml`. Other routes, entries, comments, records, and references stay untouched, and at most 11 profiles can be selected.
+- A read-only router catalog check runs once when the flow is ready and can be repeated: it lists capability changes, configured models the router removed, and models the router added. The catalog baseline is recorded inside the Agent write transaction, so it commits and rolls back with the files. Adopting a router value is an ordinary draft edit that still requires preview and write. Probe failures are non-blocking and read as "cannot confirm" or "cannot determine".
+
+### Changed
+
+- Managed provider ids are now `cRouter`. OpenCode writes one block per catalog-recommended protocol (`cRouterChat`, `cRouterResp`, `cRouterMsg`, `cRouterGemini`), each with its own npm package and base URL; Codex uses `model_providers.cRouter`. Legacy `provider.mtls-router` or `model_providers.mtls-router`, older `cRouter` and longer protocol ids, and a managed `mtls-router/<id>` root model reference are migrated away inside the same write transaction, and cleanup recognises both current and legacy ids. Route keys from earlier dsh writes, including `codeasier-router`, are migrated away in that write too. The frozen Go implementation still writes `mtls-router`.
+- Agent configuration is a single page that stays in place through preview, write, and result, with an explicit next action on each editable step. Steps are compact text marked with `aria-current`, the catalog check is a single status bar, and long capability chip lists wrap instead of stretching the model rows.
+- Import and export apply to the selected Agent set, and one `agent.write` transaction covers every selected Agent.
+
+### Fixed
+
+- Selecting more than one Agent no longer leaves preview doing nothing: validation now checks that the document has a section for exactly the selected shared Agents, validates each selected section, and reports the reason when the document is rejected.
+- A refresh response is accepted within a 30-second clock-skew margin, so a client clock slightly behind the server no longer discards an otherwise valid access or refresh window.
+- A refresh that cannot establish a connection keeps the session and retries later because no token was sent; an interrupted refresh with an unknown result requires signing in again instead of replaying a possibly consumed token.
+- A late session-expired response is ignored once the session has moved on, so it cannot mark the current session for refresh.
+- The gateway example bounds model request bodies at 64 MiB and limits the 16 KiB cap to authentication endpoints, so larger model requests pass while the authentication surface keeps the stricter limit.
+
+### Upgrade notes
+
+- 0.6.2 → 0.6.3: install the whole-package update. The account session, model API key, and Agent files are preserved.
+- The next Agent write migrates managed `mtls-router` and older `cRouter*` ids to the current `cRouter` ids in the same transaction; existing previews become stale and must be regenerated.
+- dsh appears only when its home and at least one installed profile are detected. Its routes, protocols, and base URLs are derived from the catalog; dsh has no v1 import/export or rebuild path, and cleanup removes only managed routes and credential references.
+- Historical Go CLI, manager, setup packages, and releases remain frozen and are not rebuilt or republished.
+
+---
+
 ## v0.6.2 - 2026-12-09
 
 This release moves the desktop application and the Linux CLI from a personal-device client certificate to a GitCode organization session, while the model API key remains a separate credential. A device signs in once through the fixed gateway; sessions refresh automatically, membership is rechecked periodically, and signing out revokes the device session once the service is reachable. Existing API keys, Agent configuration and old identity material are preserved. Account, membership and availability failures now report distinct actions, and the desktop account panel moves into Settings.

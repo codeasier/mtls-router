@@ -101,7 +101,7 @@ Agent 配置采用模型优先的单页向导（选模型 → 选 Agent → 配�
 1. 进入向导即执行 `agent.detect` 并只读取凭据摘要；存在 key 时为全部四个 Agent 调用一次 `agent.models`，得到共享模型目录、目录详情与基线比对。没有 key、认证失败或目录不可用时，向导只展示安全检测 metadata 与恢复入口，不暴露字段级配置；这是因为 render 与 preview 都需要由已认证 `agent.models` discovery 签发的 catalog token。Webview 绝不会收到 key。
 2. 选模型：在目录中多选模型，并指定一个**主模型**。主模型填充 Codex 的单模型槽、Claude `primary` 与 OpenCode `default_model`；其余所选模型进入 OpenCode `models` 与 dsh route。每个模型展示目录给出的上下文窗口、输出上限、输入模态、推理与工具能力；目录未提供的项标注「未知」，绝不臆造默认值。
 3. 选 Agent：勾选要应用所选模型的目标，可多选。清理仍是独立入口，不参与写入事务。目标是否可写、是否具备恢复资格由检测决定。
-4. 配置：每个已选 Agent 只暴露其原生字段——Claude 的角色继承与 context/max output、OpenCode 的默认模型与逐模型高级字段、Codex 的选项，以及 dsh 的 profile 多选 + route key + 引用名 + 协议。能力字段由目录推导，但**只填未定义字段**：已填写的值视为用户覆盖，目录刷新或主模型变化都不会回退它；每个字段标注「目录推导 / 手动填写 / 目录未提供」。dsh 的 `api` 在 9router #45 落地前保持手动必填。目标集合变化会按所选 Agent 重新绑定 discovery flow；新 flow 中不存在的模型会从选择中移除并提示。
+4. 配置：每个已选 Agent 只暴露其原生字段——Claude 的角色继承与 context/max output、OpenCode 的默认模型与逐模型高级字段、Codex 的选项，以及 dsh 的 profile 多选、引用名与模型。能力字段由目录推导，但**只填未定义字段**：已填写的值视为用户覆盖，目录刷新或主模型变化都不会回退它；每个字段标注「目录推导 / 手动填写 / 目录未提供」。dsh 的 route、协议与 base URL 由每个模型在目录中建议的协议派生，route key 不再手动输入。目标集合变化会按所选 Agent 重新绑定 discovery flow；新 flow 中不存在的模型会从选择中移除并提示。
 5. 生成一次覆盖全部所选 Agent 的结构化预览，审查脱敏片段以及每个创建、替换、保留、迁移、漂移批准、状态与备份操作；预览必须精确属于所选 Agent 集合，跨 Agent 的片段、文件、漂移或碰撞都会让写入 fail-closed。
 6. 批准并写入：一次 `agent.write` 事务覆盖全部所选 Agent。托管漂移与 Codex 认证变更仍需显式批准；rebuild 需要单独的破坏性确认，并且必须与预览精确一致。写入前 Rust 会重新加载已保存的全局 key，manager 会刷新目录。成功后同页显示结果，并重新读取磁盘状态作为新的基线；结果可以关闭，无需离开向导。
 
@@ -127,14 +127,14 @@ dsh 是第四个 Agent 目标，完全由进程内 Rust manager 管理。它的 
 
 检测会报告 harness home（`DSH_HOME`，默认 `~/.dsh`）、每个已安装 profile（包含 `package.json` 的 `profiles/<name>`）、harness 凭据文档，以及 home patch 是否定义了 `llm-pi-ai` 配置。不含 `package.json` 的目录不算 profile。
 
-一条受管 route 会写入每个**被选中** profile 的 `cordis.patch.yml`，作为既有 `llm-pi-ai` entry 内的 `config.providers.<route key>` 条目，并在 `$DSH_HOME/.credentials.yaml` 中写入一个引用。未选中的 profile、其他 route、其他 entry、注释、`records` 与其他引用都逐字节保持不变。dsh 没有 rebuild 路径，也不提供 v1 导入/导出。
+按目录建议协议派生的每条受管 route 都会写入每个**被选中** profile 的 `cordis.patch.yml`，作为既有 `llm-pi-ai` entry 内的 `config.providers.<route key>` 条目，并在 `$DSH_HOME/.credentials.yaml` 中写入一个引用。未选中的 profile、其他 route、其他 entry、注释、`records` 与其他引用都逐字节保持不变。dsh 没有 rebuild 路径，也不提供 v1 导入/导出。
 
-- route key：字母、数字、`.`、`_`、`-`；必须以字母或数字开头；最长 64 字节；不得与已安装的 pi-ai catalog provider id 冲突。
+- route key：由协议派生——`openai-completions` 使用 `cRouterChat`、`openai-responses` 使用 `cRouterResp`、`anthropic-messages` 使用 `cRouterMsg`、`google-generative-ai` 使用 `cRouterGemini`——且不得与已安装的 pi-ai catalog provider id 冲突。旧写入（包括 `codeasier-router`）的 route key 会在同一写入中迁移。
 - 凭据引用名：POSIX 标识符，最长 64 字节。
-- 协议：`openai-completions`、`openai-responses`、`anthropic-messages`、`google-generative-ai`。在 9router 无法推导协议前（[#45](https://github.com/codeasier/9router/issues/45)），协议保持手动选择。
+- 协议：按每个模型在目录中建议的协议派生：`openai-completions`、`openai-responses`、`anthropic-messages` 或 `google-generative-ai`。
 - 模型：至少一个；`contextWindow` 与 `maxTokens` 必须为正整数；输入模态为 `text` 与 `image`。能力值来自目录推导，并标注为自动推导、已手动覆盖或目录未提供；目录刷新绝不会回退用户手动输入的值。
 - baseURL 由 router origin 与协议派生：`openai-completions` 与 `openai-responses` 使用 `<origin>/v1`，`anthropic-messages` 使用 `<origin>`，`google-generative-ai` 使用 `<origin>/v1beta`。
-- 一条受管 route 最多选择 11 个 profile：revision token 的 16 文件上限保持冻结，而三个共享 v1 Agent 最多已占用四个文件。
+- 一次受管写入最多选择 11 个 profile：revision token 的 16 文件上限保持冻结，而三个共享 v1 Agent 最多已占用四个文件。
 
 dsh 的启动器 overlay（`--patch` 等）无法静态检查。如果 home patch 或启动器 overlay 覆盖同一 entry，dsh 自身会拒绝 profile 改动；桌面端会显示拒绝原因并且不写入任何内容。home patch 不可读或无法解析时，按"覆盖"处理。
 
