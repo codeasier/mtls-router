@@ -452,16 +452,26 @@ fn current_opencode(path: &str, format: Format) -> Option<(Section, Vec<String>)
     }
     let root = decode_object(&content)?;
     let default_ref = root.get("model").and_then(Value::as_str)?;
-    if !default_ref.starts_with("mtls-router/") {
-        return None;
-    }
+    let (_, default_model) = super::types::managed_model_ref(default_ref)?;
     let providers = root.get("provider").and_then(Value::as_object)?;
-    let provider = providers.get("mtls-router").and_then(Value::as_object)?;
-    let models = provider.get("models").and_then(Value::as_object)?;
+    // Models may live in several managed provider blocks when the catalog
+    // splits them by protocol.
+    let mut models = Map::new();
+    for id in super::types::managed_provider_ids() {
+        let Some(provider) = providers.get(&id).and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(block) = provider.get("models").and_then(Value::as_object) else {
+            continue;
+        };
+        for (model, raw) in block {
+            models.insert(model.clone(), raw.clone());
+        }
+    }
     if models.is_empty() {
         return None;
     }
-    let default_model = default_ref.trim_start_matches("mtls-router/");
+    let default_model = default_model.to_owned();
     let mut projected = Map::new();
     let mut ids = Vec::new();
     for (id, raw) in models {
@@ -496,7 +506,7 @@ fn current_opencode(path: &str, format: Format) -> Option<(Section, Vec<String>)
         projected.insert(id.clone(), Value::Object(entry));
         ids.push(id.clone());
     }
-    if !projected.contains_key(default_model) {
+    if !projected.contains_key(&default_model) {
         return None;
     }
     let document = serde_json::to_vec(&json!({
@@ -511,7 +521,10 @@ fn current_opencode(path: &str, format: Format) -> Option<(Section, Vec<String>)
 fn current_codex(path: &str) -> Option<(Section, Vec<String>)> {
     let content = read_config(std::path::Path::new(path)).ok()?;
     let values = decode_toml(&content)?;
-    if values.get("model_provider").and_then(toml::Value::as_str) != Some("mtls-router") {
+    if !matches!(
+        values.get("model_provider").and_then(toml::Value::as_str),
+        Some(super::types::PROVIDER_ID) | Some(super::types::LEGACY_PROVIDER_ID)
+    ) {
         return None;
     }
     let id = values

@@ -691,6 +691,7 @@ impl<B: Backend> Manager<B> {
                 crate::manager_core::agent::modelconfig::CatalogClaims {
                     version: 0,
                     models: catalog.models.clone(),
+                    protocols: recommended_protocols(&catalog.details),
                     agents: selected.clone(),
                     owner: request.owner.as_str().to_owned(),
                     router_base_url: catalog.binding.router_base_url.clone(),
@@ -1268,4 +1269,24 @@ pub fn health(status: impl Into<String>) -> HealthInfo {
     HealthInfo {
         status: status.into(),
     }
+}
+
+/// Recommended protocol per model id, carried in the catalog token so preview
+/// and write group providers identically without another router round trip.
+fn recommended_protocols(
+    details: &[crate::manager_core::ModelDetails],
+) -> std::collections::BTreeMap<String, String> {
+    let mut protocols = std::collections::BTreeMap::new();
+    for detail in details {
+        let protocol = detail.recommended_protocol.clone().or_else(|| {
+            detail
+                .protocols
+                .as_ref()
+                .and_then(|values| values.first().cloned())
+        });
+        if let Some(protocol) = protocol {
+            protocols.insert(detail.id.clone(), protocol);
+        }
+    }
+    protocols
 }

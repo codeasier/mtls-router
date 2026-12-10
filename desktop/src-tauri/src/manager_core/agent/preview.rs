@@ -1106,6 +1106,7 @@ mod tests {
             key: "secret".into(),
             own_root_model: false,
             dsh: Some(config),
+            protocols: Default::default(),
         }
     }
 

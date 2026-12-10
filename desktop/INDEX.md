@@ -38,6 +38,8 @@ React UI ──Tauri invoke──▶ Rust commands.rs ──ManagerClient (proto
 
 ## 前端（src/）
 
+生成的 Agent 配置里，Rust manager 使用受管 provider id `cRouter`（多协议时为 `cRouter<Route>`，如 `cRouterOpenAIChat` / `cRouterOpenAIResponses` / `cRouterAnthropicMessages` / `cRouterGoogle`），并按目录**建议协议**拆分 OpenCode provider 块（每块自带 `npm` 与 `baseURL`，google 走 `/v1beta`）；旧版 `mtls-router` provider 与 `mtls-router/<id>` 引用在下一次写入的同一事务中迁移掉，检测、归属与清理同时认新旧两种 id。冻结的 Go 实现仍写 `mtls-router`，这是有意分歧，不修改 Go。
+
 dsh 是第四个 Agent 目标，属于**仅 Rust 的分歧**：共享 `model_config` v1（含 JCS 向量）、`modelcatalog::parse()`、sidecar schema、协议版本 `4`、`Method` 集合与冻结的 Go 实现都不变，只有 `agent.config` / `agent.write` 上 additive 的可选 `dsh` 字段新增。dsh 的配置面是每个被选 profile 的 `cordis.patch.yml`（`llm-pi-ai` entry 内的 `config.providers.<route key>`）加 harness 级 `.credentials.yaml` 的一个引用；写入只影响被选 profile，cleanup 只删除受管 route key 与受管引用并保留可能变空的容器。单条受管 route 最多选 11 个 profile（revision token 的 16 文件上限保持冻结，三个共享 v1 Agent 最多占 4 个文件），协议在 9router #45 落地前保持手动选择，home patch 覆盖或不可解析时 fail-closed 拒绝写入，launcher overlay 无法静态检查。检测默认开启 dsh（`Detector::with_dsh()`），桌面 Agent 列表必须同时支持 4 个目标。
 
 `IdentityPanel.tsx` 是未认证时的全屏 GitCode 会话门控；设置/日志页降为内联状态以保留更新、诊断与退出入口，Agent 离开确认期间让位给既有草稿保护。恢复原生 pending 链接/短码，区分拒绝、过期、非成员、暂不可用及远端退出待办；不持有 token/verifier，不删除 API key。双语/mock 与异步 epoch 保护由 `IdentityPanel.test.tsx`、`App.test.tsx` 覆盖。

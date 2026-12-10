@@ -250,10 +250,10 @@ otherwise accepts only fields valid under the pinned opencode schema and cannot
 collide with typed or manager-owned paths.
 
 Only display `name` defaults to the model ID. Every other optional field that is
-unset is omitted, not guessed. The manager owns `provider.mtls-router` and an
-owned root `model`, while preserving other providers, `small_model`, and
+unset is omitted, not guessed. The manager owns the `provider.cRouter*` blocks
+and an owned root `model`, while preserving other providers, `small_model`, and
 unrelated root settings. Typed variants render exactly at
-`provider.mtls-router.models.<id>.variants` and are projected from that managed
+`provider.<managed id>.models.<id>.variants` and are projected from that managed
 top-level model field during discovery; arbitrary provider extras are not
 extracted into canonical configuration. JSONC normalization can remove comments
 and formatting and is shown in preview.
@@ -266,7 +266,7 @@ and formatting and is shown in preview.
 `model_auto_compact_token_limit_scope`, with `total` or `body_after_prefix`.
 Unset optional keys are omitted or, when previously manager-owned, removed.
 
-The dedicated provider is `model_providers.mtls-router`, uses `wire_api =
+The dedicated provider is `model_providers.cRouter`, uses `wire_api =
 "responses"`, and uses the trusted loopback `/v1` URL. Codex CLI and IDE share
 authentication. Preview separately requires approval before switching to
 `cli_auth_credentials_store = "file"` and official `auth_mode = "apikey"` plus
@@ -301,8 +301,8 @@ The desktop can clean exactly one Claude Code, OpenCode, or Codex configuration 
 Cleanup never infers ownership from provider names alone. It validates the sidecar, loads the saved Agent model section, reads only its recorded absolute file paths, and narrows older broad ownership records against the saved configuration and current structure:
 
 - **Claude Code:** remove only recorded `env.*` paths. Remove the root `env` object if it becomes empty.
-- **opencode:** remove `provider.mtls-router` after validating its object shape. Remove root `model` only when the sidecar owns it and its current string begins with exact ASCII `mtls-router/`. A preserved user default model is not newly claimed by later normal writes.
-- **Codex:** from `config.toml`, remove `model_providers.mtls-router`, required `model_provider`, `model`, and `cli_auth_credentials_store`, plus only optional roots represented by the saved Codex model config. From `auth.json`, remove `auth_mode` and `OPENAI_API_KEY`; preserve other auth metadata and do not delete OS-keyring credentials or reconstruct competing auth fields replaced by an earlier write. The config/auth pair remains one transaction.
+- **opencode:** remove every managed provider block after validating its object shape: `provider.cRouter`, `provider.cRouter<Route>` for each protocol route, and the legacy `provider.mtls-router`. Remove root `model` only when the sidecar owns it and its current string is a managed `<provider>/<model>` reference. A preserved user default model is not newly claimed by later normal writes.
+- **Codex:** from `config.toml`, remove `model_providers.cRouter` and the legacy `model_providers.mtls-router`, required `model_provider`, `model`, and `cli_auth_credentials_store`, plus only optional roots represented by the saved Codex model config. From `auth.json`, remove `auth_mode` and `OPENAI_API_KEY`; preserve other auth metadata and do not delete OS-keyring credentials or reconstruct competing auth fields replaced by an earlier write. The config/auth pair remains one transaction.
 
 Preview returns path names and file/state effects only, never current values or contents. It creates no persistent filesystem state: no file, directory, backup, transaction journal, or coordination lock. For managed state it only opens and validates the already existing private transaction lock; a missing or unsafe lock fails closed without creating one. A cleanup-specific HMAC token binds the Agent, each source/target path and keyed revision, `replace`/`delete` operation, exact backup requirement/source, sorted removed paths, whole-file drift flag, and sidecar revision/operation. An absent recorded file is bound as an absent no-backup delete observation. The token deliberately carries no router, catalog, API-key, or canonical-model claims.
 
@@ -321,7 +321,7 @@ Valid syntax is never a reason to rebuild. A valid but unsupported structure mus
 The complete managed-only output is:
 
 - **Claude Code:** one `settings.json` root object containing only `env`. The unconditional keys are `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_MODEL`, `ANTHROPIC_CUSTOM_MODEL_OPTION`, the Haiku/Sonnet/Opus `ANTHROPIC_DEFAULT_*_MODEL` keys, `ENABLE_TOOL_SEARCH`, and `DISABLE_AUTOUPDATER`. Only selected display-name keys (`ANTHROPIC_CUSTOM_MODEL_OPTION_NAME` and the `ANTHROPIC_DEFAULT_*_MODEL_NAME` keys), Fable model/name keys, `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS`, and allowed description extras are added.
-- **opencode:** one strict JSON root object containing only `model` and `provider.mtls-router`. The provider contains exactly `npm`, `name`, `options`, and `models`; `npm` is `"@ai-sdk/openai-compatible"`, `name` is `"mtls-router"`, `options` contains only `baseURL` and `apiKey`, and `models` contains the exact selected definitions. An approved `.jsonc` path is replaced in place as strict JSON; rebuild never performs the normal sibling `opencode.json` migration.
+- **opencode:** one strict JSON root object containing only `model` and the managed `provider` blocks. Models are grouped by their catalog-recommended protocol: a single protocol writes one `provider.cRouter` block, several protocols write one block per route (`cRouterOpenAIChat`, `cRouterOpenAIResponses`, `cRouterAnthropicMessages`, `cRouterGoogle`) so each block can carry its own `npm` and `baseURL`. Every block contains exactly `npm`, `name`, `options`, and `models`; `name` is `"CodeasierRouter"`, `options` contains only `baseURL` and `apiKey`, and `models` contains the exact selected definitions. Root `model` is `<managed provider id>/<default model>`. Writing over a legacy `provider.mtls-router` block migrates it away in the same transaction. An approved `.jsonc` path is replaced in place as strict JSON; rebuild never performs the normal sibling `opencode.json` migration.
 - **Codex:** the complete set is both `config.toml` and `auth.json`, even when only one is malformed. `config.toml` contains only `model_provider = "mtls-router"`, the selected `model`, `cli_auth_credentials_store = "file"`, selected optional model settings, and `model_providers.mtls-router` with exactly `name`, `wire_api = "responses"`, `requires_openai_auth = true`, and `base_url`. `auth.json` contains exactly `auth_mode: "apikey"` and `OPENAI_API_KEY`. A missing companion is created; every existing companion is replaced, so valid companion metadata is discarded.
 
 Preview creates no file, directory, journal, or backup. It shows redacted managed fragments, each exact affected path, whether the operation creates or replaces it, and a planned sibling backup pattern. Write requires the signed preview revision plus an exact `approve_rebuild` set; omitted modes default to merge, and missing, extra, or duplicate rebuild approvals are rejected. There is no automatic recovery, parse bypass, `force`, global overwrite, or fallback from failed merge to rebuild.

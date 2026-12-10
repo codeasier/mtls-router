@@ -73,6 +73,7 @@ pub fn build_cleanup_plan(
             catalog: super::modelconfig::CatalogClaims {
                 version: 1,
                 models: vec!["unused".into()],
+                protocols: Default::default(),
                 agents: vec![kind],
                 owner: "desktop".into(),
                 router_base_url: "http://127.0.0.1:1".into(),

@@ -1005,6 +1005,7 @@ export const zhCN = {
   "agents.wizard.output": "输出上限",
   "agents.wizard.input": "输入模态",
   "agents.wizard.reasoning": "推理",
+  "agents.wizard.protocol": "协议",
   "agents.wizard.tools": "工具",
   "agents.wizard.pickModels": "至少选择一个模型才能继续。",
   "agents.wizard.applyFor": "把所选模型应用到 {agent}",

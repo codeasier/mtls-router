@@ -214,6 +214,7 @@ impl AgentService {
                 key: REDACTED_API_KEY.to_owned(),
                 own_root_model: false,
                 dsh,
+                protocols: claims.protocols.clone(),
             },
         )?;
         Ok(RenderResult {
@@ -288,6 +289,7 @@ impl AgentService {
             key: REDACTED_API_KEY.to_owned(),
             own_root_model: true,
             dsh: request.dsh.clone(),
+            protocols: claims.protocols.clone(),
         };
         let plan = inner.build_current_plan(&agents, input, claims, canonical)?;
         let sidecar = sidecar_path(&inner.state_dir)
@@ -332,6 +334,7 @@ impl AgentService {
                 key: REDACTED_API_KEY.to_owned(),
                 own_root_model: true,
                 dsh: request.dsh.clone(),
+                protocols: claims.protocols.clone(),
             },
             claims,
             canonical,
@@ -421,6 +424,7 @@ impl AgentService {
                 key: request.api_key.clone(),
                 own_root_model: true,
                 dsh: request.dsh.clone(),
+                protocols: claims.protocols.clone(),
             },
             claims,
             canonical,
@@ -1265,6 +1269,7 @@ mod tests {
         CatalogClaims {
             version: 1,
             models: vec!["model-a".into()],
+            protocols: Default::default(),
             agents: agents.to_vec(),
             owner: "desktop".into(),
             router_base_url: "http://127.0.0.1:19099".into(),
@@ -1405,6 +1410,7 @@ mod dsh_tests {
         CatalogClaims {
             version: 1,
             models: vec!["model-a".into()],
+            protocols: Default::default(),
             agents: vec![Agent::Dsh],
             owner: "desktop".into(),
             router_base_url: "http://127.0.0.1:19099".into(),

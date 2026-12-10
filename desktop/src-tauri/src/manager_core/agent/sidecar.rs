@@ -14,7 +14,7 @@ use super::plan::{
 use super::render::{claude_owned_env_keys, codex_managed_config_keys};
 use super::revision::{keyed_revision_for_content, read_keyed_revision};
 use super::trust::SIDECAR_FILE_NAME;
-use super::types::OperationError;
+use super::types::{managed_provider_ids, OperationError, LEGACY_PROVIDER_ID, PROVIDER_ID};
 use crate::protocol::ErrorCode;
 
 pub const MAX_SIDECAR_SIZE: usize = 2 << 20;
@@ -297,7 +297,10 @@ fn sidecar_section(
             .map(|key| format!("env.{key}"))
             .collect(),
         Agent::OpenCode => {
-            let mut paths = vec!["provider.mtls-router".to_owned()];
+            let mut paths = managed_provider_ids()
+                .into_iter()
+                .map(|id| format!("provider.{id}"))
+                .collect::<Vec<_>>();
             if open_code_plan_owns_root_model(files, own_root_model, previous) {
                 paths.push("model".into());
             }
@@ -305,7 +308,8 @@ fn sidecar_section(
         }
         Agent::Codex => {
             let mut paths = vec![
-                "model_providers.mtls-router".to_owned(),
+                format!("model_providers.{PROVIDER_ID}"),
+                format!("model_providers.{LEGACY_PROVIDER_ID}"),
                 "auth.auth_mode".to_owned(),
                 "auth.OPENAI_API_KEY".to_owned(),
             ];
@@ -353,7 +357,7 @@ fn open_code_plan_owns_root_model(
             };
             return model
                 .as_str()
-                .is_some_and(|value| value.starts_with("mtls-router/"))
+                .is_some_and(|value| super::types::managed_model_ref(value).is_some())
                 && previous_owns_opencode_model(previous, file);
         }
     }

@@ -88,7 +88,7 @@ Agent 向导第 2 步始终以独立卡片展示 Claude Code、OpenCode、Codex 
 
 当 `agent.detect` 确认该 Agent 存在有效的 last-applied sidecar 条目且 Agent 写入可用时，卡片还会提供**清理 CodeasierRouter 配置**。清理按单个 Agent 执行，不是批量操作；它不使用 router、模型目录、model flow 或全局 API key。所有权缺失、无效或因未解决事务恢复而受阻时，自动清理会安全失败，不会根据配置外观猜测所有权；应保留文件和备份，并且只在解决事务状态后手工处理托管字段。
 
-清理会先显示无 key 审阅，其中包含精确托管路径名称、文件 `replace` 或 `delete` 影响、计划备份及其敏感性，以及 last-applied sidecar 变化。它只删除由 sidecar 和当前结构共同证明的所有权：Claude 的托管 `env.*` key；OpenCode 的 `provider.mtls-router`，以及在该根字段受管且当前值仍使用精确 `mtls-router/` 前缀时的根 `model`；Codex 的 `model_providers.mtls-router`、必需托管 model/auth-store 根字段、仅由已保存 Codex model config 表明曾生成的可选根字段，以及 `auth.json` 中的 `auth_mode` 和 `OPENAI_API_KEY`。其他 provider、设置和认证 metadata 会保留。Codex OS keyring 凭据不会删除，先前配置写入时被替换的 auth 字段也不会重建。
+清理会先显示无 key 审阅，其中包含精确托管路径名称、文件 `replace` 或 `delete` 影响、计划备份及其敏感性，以及 last-applied sidecar 变化。它只删除由 sidecar 和当前结构共同证明的所有权：Claude 的托管 `env.*` key；OpenCode 的 `provider.cRouter`、各协议块 `provider.cRouter<Route>`、旧版 `provider.mtls-router`，以及在该根字段受管且当前值仍是受管 `<provider>/<model>` 引用时的根 `model`；Codex 的 `model_providers.cRouter` 与旧版 `model_providers.mtls-router`、必需托管 model/auth-store 根字段、仅由已保存 Codex model config 表明曾生成的可选根字段，以及 `auth.json` 中的 `auth_mode` 和 `OPENAI_API_KEY`。其他 provider、设置和认证 metadata 会保留。Codex OS keyring 凭据不会删除，先前配置写入时被替换的 auth 字段也不会重建。
 
 即使只改变了无关字段，整文件 revision 漂移也需要单独确认。已记录但已经不存在的 Agent 目标会视为已清理并要求该确认；不会为它创建备份或执行修改，其他目标和 sidecar 仍会继续纳入事务。其他目标读取错误仍会 fail closed。已签名 cleanup preview 会在写入前和 journal 前重新校验；已缺失目标还会在每次修改前，以及 sidecar 变更后、commit 前立即再次校验。目标重新出现时返回 `PREVIEW_STALE`，回滚先前变更并保留 sidecar 所有权。修改前，每个受影响的现有 Agent 目标和 manager sidecar 都会创建并验证私有备份，然后在同一个 journal 事务中变更，sidecar 始终最后处理。所有 Agent 文件备份都标记为敏感，因为保留的用户字段可能含凭据；manager sidecar 备份不敏感。现存文件的语义根已经为空，或删除托管字段后变空时，都会先备份再删除；否则会用保留后的内容替换。移除最后一个 Agent 条目时会删除最终 sidecar。操作失败或中断时，rollback 和启动恢复会一起恢复 Agent 文件与 sidecar。
 
@@ -111,7 +111,7 @@ Agent 配置采用模型优先的单页向导（选模型 → 选 Agent → 配�
 
 重建资格要求至少一个文件语法无效，并且完整托管文件集没有其他 blocker。结构有效但不受支持、文件不可读或超限、非普通文件、链接、路径不可写、父目录不可用、存在待恢复事务或禁用写入时，都不符合条件。语法有效和 parser 兼容性问题必须修复，不能重建。重建只应用于打开当前工作流的 Agent；不存在自动恢复、解析绕过、全局强制覆盖，也不会在 merge 失败后 fallback 到 rebuild。
 
-Rebuild 输出有意只包含托管内容：Claude `settings.json` 只包含托管 `env`；opencode strict JSON 只包含根 `model` 和 `provider.mtls-router`；Codex `config.toml` 只包含托管 model/provider 设置，`auth.json` 只包含 `auth_mode` 和 `OPENAI_API_KEY`。精确输出和资格契约见 [Agent 模型配置](AGENT_MODELS.md#破坏性重建恢复)。
+Rebuild 输出有意只包含托管内容：Claude `settings.json` 只包含托管 `env`；opencode strict JSON 只包含根 `model` 与受管 `provider.cRouter*` 块（按目录建议协议每种一个）；Codex `config.toml` 只包含托管 model/provider 设置，`auth.json` 只包含 `auth_mode` 和 `OPENAI_API_KEY`。精确输出和资格契约见 [Agent 模型配置](AGENT_MODELS.md#破坏性重建恢复)。
 
 写入前，manager 会再次确认文件仍与已批准的 revision 一致。`PREVIEW_STALE` 表示目标已变化；此时不会开始写入，必须重新预览。替换现有文件前会创建备份。桌面端一次事务提交所选的全部 Agent，并保留每个 Agent 完整文件集的事务安全：失败时会回滚本事务已经修改的文件，但保留诊断备份。如果无法证明回滚成功，后续写入会安全失败。
 

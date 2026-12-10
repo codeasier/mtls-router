@@ -151,6 +151,14 @@ export function AgentModelPicker({
                     ? t("agents.capability.unknownShort")
                     : String(capability.tools)}
                 </li>
+                <li>
+                  {t("agents.wizard.protocol")}:{" "}
+                  {details.find((detail) => detail.id === model)
+                    ?.recommended_protocol ??
+                    details.find((detail) => detail.id === model)
+                      ?.protocols?.[0] ??
+                    t("agents.capability.unknownShort")}
+                </li>
               </ul>
             </li>
           );

@@ -188,12 +188,14 @@ impl FileRender {
             } => merge_opencode(
                 root,
                 input.config.opencode.as_ref().ok_or_else(missing_section)?,
+                &input.protocols,
                 &input.api_base_url,
                 key,
                 *own_root_model,
             ),
             Self::OpenCodeFragment => render_opencode_fragment(
                 input.config.opencode.as_ref().ok_or_else(missing_section)?,
+                &input.protocols,
                 &input.api_base_url,
                 key,
             ),
@@ -617,9 +619,9 @@ pub fn different_path(source: &str, target: &str) -> String {
 pub fn managed_namespace(kind: Agent, role: &str) -> &'static str {
     match kind {
         Agent::Claude => "/env",
-        Agent::OpenCode => "/provider/mtls-router",
+        Agent::OpenCode => "/provider/cRouter",
         Agent::Codex if role == "auth" => "/auth",
-        Agent::Codex => "model_providers.mtls-router",
+        Agent::Codex => "model_providers.cRouter",
         Agent::Dsh if role == "auth" => "/refs",
         Agent::Dsh => "/config/providers",
     }

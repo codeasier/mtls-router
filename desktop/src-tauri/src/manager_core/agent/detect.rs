@@ -450,7 +450,13 @@ fn inspect_opencode(root: &Map<String, Value>) -> (bool, bool) {
     let Some(providers) = provider_raw.as_object() else {
         return (false, true);
     };
-    let Some(router) = providers.get("mtls-router").and_then(Value::as_object) else {
+    let Some(root_model) = raw_string(root.get("model")) else {
+        return (false, false);
+    };
+    let Some((provider_id, id)) = super::types::managed_model_ref(&root_model) else {
+        return (false, false);
+    };
+    let Some(router) = providers.get(provider_id).and_then(Value::as_object) else {
         return (false, false);
     };
     let Some(options) = router.get("options").and_then(Value::as_object) else {
@@ -465,8 +471,8 @@ fn inspect_opencode(root: &Map<String, Value>) -> (bool, bool) {
     let Some(name) = raw_string(router.get("name")) else {
         return (false, false);
     };
-    if !json_string_equals(router.get("npm"), "@ai-sdk/openai-compatible")
-        || !is_managed_provider_display_name(&name)
+    if !is_managed_provider_display_name(&name)
+        || !managed_npm_matches(provider_id, router.get("npm"))
     {
         return (false, false);
     }
@@ -476,13 +482,27 @@ fn inspect_opencode(root: &Map<String, Value>) -> (bool, bool) {
     if models.is_empty() {
         return (false, false);
     }
-    let Some(root_model) = raw_string(root.get("model")) else {
-        return (false, false);
-    };
-    let Some(id) = root_model.strip_prefix("mtls-router/") else {
-        return (false, false);
-    };
     (models.contains_key(id), false)
+}
+
+/// A managed provider block must use the npm package its id implies: the bare
+/// id may carry any route's package (single-protocol config), a suffixed id
+/// only its own.
+fn managed_npm_matches(provider_id: &str, npm: Option<&Value>) -> bool {
+    let Some(npm) = npm.and_then(Value::as_str) else {
+        return false;
+    };
+    if provider_id == super::types::LEGACY_PROVIDER_ID {
+        return npm == "@ai-sdk/openai-compatible";
+    }
+    if provider_id == super::types::PROVIDER_ID {
+        return super::types::PROTOCOL_ROUTES
+            .iter()
+            .any(|route| route.npm == npm);
+    }
+    super::types::PROTOCOL_ROUTES
+        .iter()
+        .any(|route| super::types::provider_id_for(*route, true) == provider_id && route.npm == npm)
 }
 
 fn inspect_codex(paths: &Paths) -> State {
@@ -540,7 +560,13 @@ fn inspect_codex(paths: &Paths) -> State {
         return state;
     };
     state.migratable = exact_historical_codex(&values, &auth_root);
-    let provider = toml_table(&values, &["model_providers", "mtls-router"]);
+    let provider =
+        toml_table(&values, &["model_providers", super::types::PROVIDER_ID]).or_else(|| {
+            toml_table(
+                &values,
+                &["model_providers", super::types::LEGACY_PROVIDER_ID],
+            )
+        });
     let model = toml_string(values.get("model"));
     let store = toml_string(values.get("cli_auth_credentials_store"));
     let provider_name = provider
@@ -558,9 +584,10 @@ fn inspect_codex(paths: &Paths) -> State {
                 .and_then(toml::Value::as_str)
                 .is_some_and(valid_api_value)
     });
-    state.configured = values.get("model_provider").and_then(toml::Value::as_str)
-        == Some("mtls-router")
-        && model.as_ref().is_some_and(|value| !value.is_empty())
+    state.configured = matches!(
+        values.get("model_provider").and_then(toml::Value::as_str),
+        Some(super::types::PROVIDER_ID) | Some(super::types::LEGACY_PROVIDER_ID)
+    ) && model.as_ref().is_some_and(|value| !value.is_empty())
         && store.as_deref() == Some("file")
         && provider_ok
         && auth_configured

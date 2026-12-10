@@ -191,6 +191,7 @@ fn catalog_tokens_bind_context_and_reject_tampering() {
         .sign_catalog(CatalogClaims {
             version: 0,
             models: vec!["z".into(), "a".into(), "a".into()],
+            protocols: Default::default(),
             agents: vec![Agent::Codex, Agent::Claude],
             owner: "cli".into(),
             router_base_url: "http://127.0.0.1:19099".into(),
@@ -235,6 +236,7 @@ fn catalog_token_omits_false_simplify() {
         .sign_catalog(CatalogClaims {
             version: 0,
             models: vec!["provider/model".into()],
+            protocols: Default::default(),
             agents: vec![Agent::Claude],
             owner: "cli".into(),
             router_base_url: "http://127.0.0.1:19099".into(),

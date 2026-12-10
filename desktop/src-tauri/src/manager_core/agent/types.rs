@@ -8,6 +8,96 @@ pub const MAX_RENDER_SIZE: usize = 2 << 20;
 pub const REDACTED_API_KEY: &str = "<redacted-api-key>";
 pub const PROVIDER_DISPLAY_NAME: &str = "CodeasierRouter";
 pub const LEGACY_PROVIDER_DISPLAY_NAME: &str = "mtls-router";
+/// Managed provider id written into OpenCode and Codex configurations.
+pub const PROVIDER_ID: &str = "cRouter";
+/// Provider id written by earlier builds; migrated away on the next write.
+pub const LEGACY_PROVIDER_ID: &str = "mtls-router";
+
+/// One OpenCode provider route, mirroring model-config-lab's protocol table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProtocolRoute {
+    pub key: &'static str,
+    pub suffix: &'static str,
+    pub npm: &'static str,
+    pub base_path: &'static str,
+}
+
+pub const PROTOCOL_ROUTES: [ProtocolRoute; 4] = [
+    ProtocolRoute {
+        key: "openai-chat",
+        suffix: "OpenAIChat",
+        npm: "@ai-sdk/openai-compatible",
+        base_path: "/v1",
+    },
+    ProtocolRoute {
+        key: "openai-resp",
+        suffix: "OpenAIResponses",
+        npm: "@ai-sdk/openai",
+        base_path: "/v1",
+    },
+    ProtocolRoute {
+        key: "anthropic-msg",
+        suffix: "AnthropicMessages",
+        npm: "@ai-sdk/anthropic",
+        base_path: "/v1",
+    },
+    ProtocolRoute {
+        key: "google",
+        suffix: "Google",
+        npm: "@ai-sdk/google",
+        base_path: "/v1beta",
+    },
+];
+
+/// Route for a catalog protocol id. Both naming families are accepted; an
+/// unknown id falls back to the OpenAI chat route, which is what earlier
+/// builds always wrote.
+pub fn protocol_route(raw: &str) -> ProtocolRoute {
+    match raw {
+        "openai-chat" | "openai-completions" => PROTOCOL_ROUTES[0],
+        "openai-resp" | "openai-responses" => PROTOCOL_ROUTES[1],
+        "anthropic-msg" | "anthropic-messages" => PROTOCOL_ROUTES[2],
+        "google" | "google-generative-ai" => PROTOCOL_ROUTES[3],
+        _ => PROTOCOL_ROUTES[0],
+    }
+}
+
+/// Provider id for a route: the bare id when one protocol covers every model,
+/// otherwise the id plus the route suffix so each protocol gets its own block.
+pub fn provider_id_for(route: ProtocolRoute, multiple: bool) -> String {
+    if multiple {
+        format!("{PROVIDER_ID}{}", route.suffix)
+    } else {
+        PROVIDER_ID.to_owned()
+    }
+}
+
+/// Every provider id this manager may have written, current or legacy.
+pub fn managed_provider_ids() -> Vec<String> {
+    let mut ids = vec![PROVIDER_ID.to_owned(), LEGACY_PROVIDER_ID.to_owned()];
+    for route in PROTOCOL_ROUTES {
+        ids.push(format!("{PROVIDER_ID}{}", route.suffix));
+    }
+    ids
+}
+
+pub fn is_managed_provider_id(id: &str) -> bool {
+    managed_provider_ids().iter().any(|value| value == id)
+}
+
+/// Split a `<provider>/<model>` reference when the provider is one of ours.
+pub fn managed_model_ref(reference: &str) -> Option<(&str, &str)> {
+    let (provider, model) = reference.split_once('/')?;
+    if model.is_empty() || !is_managed_provider_id(provider) {
+        return None;
+    }
+    Some((provider, model))
+}
+
+/// True when a catalog protocol id can serve the Codex responses wire API.
+pub fn supports_responses(raw: &str) -> bool {
+    matches!(raw, "openai-resp" | "openai-responses" | "all")
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

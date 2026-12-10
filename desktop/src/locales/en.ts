@@ -1118,6 +1118,7 @@ export const en: Record<TranslationKey, string> = {
   "agents.wizard.output": "Max output",
   "agents.wizard.input": "Input modalities",
   "agents.wizard.reasoning": "Reasoning",
+  "agents.wizard.protocol": "Protocol",
   "agents.wizard.tools": "Tools",
   "agents.wizard.pickModels": "Pick at least one model to continue.",
   "agents.wizard.applyFor": "Apply the selected models to {agent}",
