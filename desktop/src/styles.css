@@ -3572,6 +3572,70 @@ main[data-section="images"] {
 
 .agent-phase-rail li.is-current {
   color: var(--signal-hover);
+  /* Never colour alone: weight and underline also mark the current phase. */
+  font-weight: 900;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.agent-wizard-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-deep);
+  list-style: none;
+  counter-reset: wizard-step;
+}
+
+.agent-wizard-steps li {
+  display: flex;
+  flex: 1 1 96px;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.agent-wizard-steps li::before {
+  display: inline-grid;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  content: counter(wizard-step);
+  counter-increment: wizard-step;
+  font-size: 8px;
+}
+
+.agent-wizard-steps li.is-current {
+  color: var(--signal-hover);
+  font-weight: 900;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.agent-wizard-steps li.is-current::before {
+  color: var(--on-signal);
+  border-color: var(--signal);
+  background: var(--signal);
+}
+
+.agent-wizard-steps button {
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  text-transform: inherit;
 }
 
 .agent-phase-rail li.is-current::before {
@@ -6384,6 +6448,16 @@ main[data-section="images"] {
   .images-composer {
     padding-left: 14px;
     padding-right: 14px;
+  }
+}
+
+@media (max-width: 720px) {
+  .agent-wizard-steps {
+    padding: 8px 12px;
+  }
+
+  .agent-wizard-steps li {
+    flex-basis: 100%;
   }
 }
 

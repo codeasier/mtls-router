@@ -991,6 +991,7 @@ export const zhCN = {
     "只会改写被选中的 profile；未选中的 profile 与其他 route 保持原样。",
   "agents.dsh.overlayNote":
     "无法静态检查 dsh 启动器 overlay（--patch 等）；若它覆盖同一 entry，dsh 自身会拒绝写入。",
+  "agents.wizard.steps": "Agent 配置向导步骤",
   "agents.catalog.title": "router 目录核对",
   "agents.catalog.recheck": "重新核对",
   "agents.catalog.checking": "正在核对 router 目录…",

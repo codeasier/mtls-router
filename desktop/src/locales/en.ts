@@ -1104,6 +1104,7 @@ export const en: Record<TranslationKey, string> = {
     "Only the selected profiles are rewritten; unselected profiles and other routes stay untouched.",
   "agents.dsh.overlayNote":
     "A dsh launcher overlay (--patch and friends) cannot be checked statically; if it overrides the same entry, dsh itself refuses the write.",
+  "agents.wizard.steps": "Agent configuration wizard steps",
   "agents.catalog.title": "Router catalog check",
   "agents.catalog.recheck": "Check again",
   "agents.catalog.checking": "Checking the router catalog…",

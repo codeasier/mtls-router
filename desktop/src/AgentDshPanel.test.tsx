@@ -283,6 +283,34 @@ describe("dsh panel controller", () => {
     );
   });
 
+  it("drops its own header controls and phase rail when embedded in the wizard", async () => {
+    const api = readyApi({
+      discoverModels: vi
+        .fn()
+        .mockResolvedValue(discoveryFor("flow-dsh", { dsh: appliedRoute })),
+    });
+    const { container } = renderWithI18n(
+      <AgentPanel
+        api={api}
+        target="dsh"
+        embedded
+        onBack={() => undefined}
+        onNavigateToApiKeys={() => undefined}
+      />,
+    );
+    expect(await screen.findByLabelText("route key")).toHaveValue(
+      "codeasier-router",
+    );
+    // The page wizard owns the stepper; the panel keeps its own way back to
+    // Agent selection so no control is lost by embedding.
+    expect(container.querySelector(".agent-phase-rail")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "返回 Agent 概览" }),
+    ).toBeVisible();
+    // The region is still named by the Agent heading.
+    expect(screen.getByRole("heading", { name: "dsh" })).toBeVisible();
+  });
+
   it("renders the dsh form with the selectable profiles", async () => {
     const api = readyApi({
       discoverModels: vi

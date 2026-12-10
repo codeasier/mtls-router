@@ -43,6 +43,9 @@ interface AgentPanelProps {
   onReloaded?(detection: AgentDetection): void;
   onGuardStateChange?(state: AgentPanelGuardState): void;
   onDirtyChange?(dirty: boolean): void;
+  /** Rendered inside the page wizard: no duplicate header controls or rail. */
+  embedded?: boolean;
+  onPhaseChange?(state: { kind: string; hasResult: boolean }): void;
 }
 
 function phaseMessage(kind: string) {
@@ -71,6 +74,8 @@ export function AgentPanel({
   onReloaded = () => undefined,
   onGuardStateChange = () => undefined,
   onDirtyChange = () => undefined,
+  embedded = false,
+  onPhaseChange = () => undefined,
 }: AgentPanelProps) {
   const { t } = useI18n();
   const controller = useAgentPanelController({
@@ -88,8 +93,15 @@ export function AgentPanel({
   const restoreEditorFocusRef = useRef(false);
   const [resetToken, setResetToken] = useState(0);
   const reportGuardState = useEffectEvent(onGuardStateChange);
+  const reportPhase = useEffectEvent(onPhaseChange);
   const reportDirty = useEffectEvent(onDirtyChange);
   const reportReloaded = useEffectEvent(onReloaded);
+  useEffect(() => {
+    reportPhase({
+      kind: controller.phase.kind,
+      hasResult: Boolean(controller.result),
+    });
+  }, [controller.phase.kind, controller.result]);
   const busy = ["preview-loading", "writing", "reloading"].includes(
     controller.phase.kind,
   );
@@ -356,39 +368,43 @@ export function AgentPanel({
     >
       <header className="agents-workbench__header agent-panel__header">
         <div>
-          <p className="overline">{t("agents.overline")}</p>
+          {!embedded && <p className="overline">{t("agents.overline")}</p>}
           <h2 id="agent-panel-heading">{agentNames[target]}</h2>
         </div>
         <button type="button" className="text-button" onClick={onBack}>
           {t("agents.panel.back")}
         </button>
       </header>
-      <ol
-        className="agent-phase-rail"
-        aria-label={t("agents.panel.previewSteps")}
-      >
-        {(
-          [
-            ["discover", "agents.stage.discover"],
-            ["configure", "agents.stage.configure"],
-            ["preview", "agents.stage.preview"],
-            ["write", "agents.stage.write"],
-            ["result", "agents.stage.result"],
-          ] as const
-        ).map(([phase, label]) => (
-          <li
-            key={phase}
-            className={
-              activePhase(controller.phase.kind, Boolean(controller.result)) ===
-              phase
-                ? "is-current"
-                : undefined
-            }
-          >
-            {t(label)}
-          </li>
-        ))}
-      </ol>
+      {!embedded && (
+        <ol
+          className="agent-phase-rail"
+          aria-label={t("agents.panel.previewSteps")}
+        >
+          {(
+            [
+              ["discover", "agents.stage.discover"],
+              ["configure", "agents.stage.configure"],
+              ["preview", "agents.stage.preview"],
+              ["write", "agents.stage.write"],
+              ["result", "agents.stage.result"],
+            ] as const
+          ).map(([phase, label]) => (
+            <li
+              key={phase}
+              className={
+                activePhase(
+                  controller.phase.kind,
+                  Boolean(controller.result),
+                ) === phase
+                  ? "is-current"
+                  : undefined
+              }
+            >
+              {t(label)}
+            </li>
+          ))}
+        </ol>
+      )}
 
       <AgentCatalogUpdate
         probe={controller.catalogProbe}

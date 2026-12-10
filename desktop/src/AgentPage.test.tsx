@@ -12,11 +12,13 @@ vi.mock("./AgentPanel", () => ({
     onBack,
     onGuardStateChange,
     onReloaded,
+    onPhaseChange,
   }: {
     target: string;
     onBack(): void;
     onGuardStateChange(state: { dirty: boolean; busy: boolean }): void;
     onReloaded(detection: AgentDetection): void;
+    onPhaseChange?(state: { kind: string; hasResult: boolean }): void;
   }) => (
     <div aria-label={`panel-${target}`}>
       <button onClick={() => onGuardStateChange({ dirty: true, busy: false })}>
@@ -24,6 +26,25 @@ vi.mock("./AgentPanel", () => ({
       </button>
       <button onClick={() => onGuardStateChange({ dirty: false, busy: true })}>
         make busy
+      </button>
+      <button
+        onClick={() =>
+          onPhaseChange?.({ kind: "previewing", hasResult: false })
+        }
+      >
+        report preview
+      </button>
+      <button
+        onClick={() => onPhaseChange?.({ kind: "writing", hasResult: false })}
+      >
+        report write
+      </button>
+      <button
+        onClick={() =>
+          onPhaseChange?.({ kind: "reload-failed", hasResult: true })
+        }
+      >
+        report result
       </button>
       <button
         onClick={() =>
@@ -166,6 +187,75 @@ describe("AgentPage", () => {
     );
     expect(screen.getByLabelText("panel-claude")).toBeVisible();
     expect(api.discoverModels).not.toHaveBeenCalled();
+  });
+
+  it("runs the wizard on one page and marks the current step", async () => {
+    setup();
+    const steps = await screen.findByRole("list", {
+      name: "Agent 配置向导步骤",
+    });
+    expect(steps.querySelectorAll("li")).toHaveLength(5);
+    expect(
+      steps.querySelector('li[aria-current="step"]')?.textContent,
+    ).toContain("选择");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /编辑 Claude Code 配置/ }),
+    );
+    // Same page: the panel opens in place and the stepper follows it.
+    expect(screen.getByLabelText("panel-claude")).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "模型配置工作台" }),
+    ).toBeVisible();
+    expect(
+      screen
+        .getByRole("list", { name: "Agent 配置向导步骤" })
+        .querySelector('li[aria-current="step"]')?.textContent,
+    ).toContain("配置");
+  });
+
+  it("follows the panel phase through preview, write, and result", async () => {
+    setup();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /编辑 Claude Code 配置/ }),
+    );
+    const current = () =>
+      screen
+        .getByRole("list", { name: "Agent 配置向导步骤" })
+        .querySelector('li[aria-current="step"]')?.textContent ?? "";
+
+    fireEvent.click(screen.getByRole("button", { name: "report preview" }));
+    expect(current()).toContain("预览");
+    fireEvent.click(screen.getByRole("button", { name: "report write" }));
+    expect(current()).toContain("写入");
+    fireEvent.click(screen.getByRole("button", { name: "report result" }));
+    expect(current()).toContain("结果");
+  });
+
+  it("returns to agent selection from the stepper through the guard", async () => {
+    const { onRequestLeave } = setup();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /编辑 Claude Code 配置/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "选择" }));
+
+    expect(onRequestLeave).toHaveBeenCalledOnce();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /编辑 Claude Code 配置/ }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it("keeps cleanup as a separate entry without wizard steps", async () => {
+    setup();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /清理 OpenCode 托管配置/ }),
+    );
+    expect(screen.getByLabelText("cleanup-opencode")).toBeVisible();
+    expect(
+      screen.queryByRole("list", { name: "Agent 配置向导步骤" }),
+    ).toBeNull();
   });
 
   it("registers panel dirtiness as the leave guard", async () => {
