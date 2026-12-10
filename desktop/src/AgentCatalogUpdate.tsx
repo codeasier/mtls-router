@@ -3,7 +3,7 @@ import type { CatalogProbeState } from "./useAgentWizardController";
 
 interface AgentCatalogUpdateProps {
   probe: CatalogProbeState | null;
-  /** Model ids the current draft writes; only those can adopt router values. */
+  /** Model ids the current selection covers; only those can adopt router values. */
   draftModelIds: string[];
   disabled: boolean;
   onProbe(): void;
@@ -11,9 +11,10 @@ interface AgentCatalogUpdateProps {
 }
 
 /**
- * Read-only catalog drift notice. It never blocks configuration: an
- * unfetchable catalog or a missing baseline is reported as such, and adopting a
- * router value is an ordinary draft edit that still needs preview and write.
+ * Read-only catalog drift notice, rendered as one compact status bar. It never
+ * blocks configuration: an unfetchable catalog or a missing baseline is
+ * reported as such, and adopting a router value is an ordinary draft edit that
+ * still needs preview and write.
  */
 export function AgentCatalogUpdate({
   probe,
@@ -42,18 +43,31 @@ export function AgentCatalogUpdate({
     drifted.length === 0 &&
     missing.length === 0 &&
     added.length === 0;
+  const changes = drifted.length + missing.length + added.length;
+
+  const status =
+    probe.status === "checking"
+      ? t("agents.catalog.checking")
+      : probe.status === "unconfirmed"
+        ? t("agents.catalog.unconfirmed")
+        : undeterminable
+          ? t("agents.catalog.undeterminable")
+          : unchanged
+            ? t("agents.catalog.unchanged")
+            : t("agents.catalog.changes", { count: changes });
 
   return (
-    <section
-      className="catalog-update"
-      aria-labelledby="catalog-update-heading"
-      role="note"
-    >
-      <div className="catalog-update__header">
-        <h3 id="catalog-update-heading">{t("agents.catalog.title")}</h3>
+    <section className="catalog-update" role="note">
+      <div className="catalog-update__bar">
+        <span className="catalog-update__title">
+          {t("agents.catalog.title")}
+        </span>
+        <span className="catalog-update__status" data-state={probe.status}>
+          {status}
+        </span>
         <button
           type="button"
-          className="text-button"
+          className="text-button catalog-update__recheck"
           onClick={onProbe}
           disabled={disabled || checking}
         >
@@ -63,28 +77,13 @@ export function AgentCatalogUpdate({
         </button>
       </div>
 
-      {checking && <p role="status">{t("agents.catalog.checking")}</p>}
-      {probe.status === "unconfirmed" && (
-        <p className="catalog-update__note">
-          {t("agents.catalog.unconfirmed")}
-        </p>
-      )}
-      {undeterminable && (
-        <p className="catalog-update__note">
-          {t("agents.catalog.undeterminable")}
-        </p>
-      )}
-      {unchanged && (
-        <p className="catalog-update__note">{t("agents.catalog.unchanged")}</p>
-      )}
-
       {drifted.length > 0 && (
         <div className="catalog-update__group">
           <h4>{t("agents.catalog.drifted")}</h4>
           <ul>
             {drifted.map((entry) => (
               <li key={entry.id}>
-                <span className="catalog-update__id">{entry.id}</span>
+                <code className="catalog-update__id">{entry.id}</code>
                 <span className="catalog-update__fields">
                   {entry.fields.join(", ")}
                 </span>
@@ -117,7 +116,7 @@ export function AgentCatalogUpdate({
           <ul>
             {missing.map((id) => (
               <li key={id}>
-                <span className="catalog-update__id">{id}</span>
+                <code className="catalog-update__id">{id}</code>
               </li>
             ))}
           </ul>
@@ -133,7 +132,7 @@ export function AgentCatalogUpdate({
           <ul>
             {added.map((id) => (
               <li key={id}>
-                <span className="catalog-update__id">{id}</span>
+                <code className="catalog-update__id">{id}</code>
               </li>
             ))}
           </ul>

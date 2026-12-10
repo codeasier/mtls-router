@@ -201,7 +201,7 @@ export function AgentWizard({
               {reachable ? (
                 <button
                   type="button"
-                  className="text-button"
+                  className="agent-wizard-steps__link"
                   onClick={() => controller.goToStep(step as EditableStep)}
                 >
                   {t(label)}

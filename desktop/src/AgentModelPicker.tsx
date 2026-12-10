@@ -76,9 +76,11 @@ export function AgentModelPicker({
       )}
 
       <div className="agent-model-picker__header">
-        <p className="overline">{t("agents.wizard.catalogTitle")}</p>
-        <strong>{t("agents.modelCount", { count: models.length })}</strong>
-        <label className="option-field">
+        <div className="agent-model-picker__title">
+          <strong>{t("agents.wizard.catalogTitle")}</strong>
+          <span>{t("agents.modelCount", { count: models.length })}</span>
+        </div>
+        <label className="agent-model-picker__search">
           <span>{t("agents.catalogSearch")}</span>
           <input
             value={search}
@@ -99,52 +101,54 @@ export function AgentModelPicker({
               key={model}
               className={selected ? "agent-model is-selected" : "agent-model"}
             >
-              <label className="agent-model__select">
-                <input
-                  type="checkbox"
-                  checked={selected}
-                  disabled={disabled}
-                  onChange={() => onToggle(model)}
-                />
-                <code title={sanitizeSensitiveText(model)}>
-                  {sanitizeSensitiveText(model)}
-                </code>
-              </label>
-              <label className="agent-model__primary">
-                <input
-                  type="radio"
-                  name="agent-model-primary"
-                  checked={selection.primary === model}
-                  disabled={disabled || !selected}
-                  onChange={() => onPrimary(model)}
-                />
-                {t("agents.wizard.primary")}
-              </label>
+              <div className="agent-model__head">
+                <label className="agent-model__select">
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    disabled={disabled}
+                    onChange={() => onToggle(model)}
+                  />
+                  <code title={sanitizeSensitiveText(model)}>
+                    {sanitizeSensitiveText(model)}
+                  </code>
+                </label>
+                <label className="agent-model__primary">
+                  <input
+                    type="radio"
+                    name="agent-model-primary"
+                    checked={selection.primary === model}
+                    disabled={disabled || !selected}
+                    onChange={() => onPrimary(model)}
+                  />
+                  {t("agents.wizard.primary")}
+                </label>
+              </div>
               <ul className="agent-model__capabilities">
                 <li>
                   {t("agents.wizard.context")}:{" "}
-                  {capability.context ?? t("agents.capability.unknown")}
+                  {capability.context ?? t("agents.capability.unknownShort")}
                 </li>
                 <li>
                   {t("agents.wizard.output")}:{" "}
-                  {capability.output ?? t("agents.capability.unknown")}
+                  {capability.output ?? t("agents.capability.unknownShort")}
                 </li>
                 <li>
                   {t("agents.wizard.input")}:{" "}
                   {capability.input
                     ? capability.input.join(", ")
-                    : t("agents.capability.unknown")}
+                    : t("agents.capability.unknownShort")}
                 </li>
                 <li>
                   {t("agents.wizard.reasoning")}:{" "}
                   {capability.reasoning === null
-                    ? t("agents.capability.unknown")
+                    ? t("agents.capability.unknownShort")
                     : String(capability.reasoning)}
                 </li>
                 <li>
                   {t("agents.wizard.tools")}:{" "}
                   {capability.tools === null
-                    ? t("agents.capability.unknown")
+                    ? t("agents.capability.unknownShort")
                     : String(capability.tools)}
                 </li>
               </ul>
