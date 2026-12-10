@@ -500,9 +500,20 @@ fn managed_npm_matches(provider_id: &str, npm: Option<&Value>) -> bool {
             .iter()
             .any(|route| route.npm == npm);
     }
-    super::types::PROTOCOL_ROUTES
-        .iter()
-        .any(|route| super::types::provider_id_for(*route, true) == provider_id && route.npm == npm)
+    let suffix = provider_id
+        .strip_prefix(super::types::PROVIDER_ID)
+        .unwrap_or_default();
+    super::types::PROTOCOL_ROUTES.iter().any(|route| {
+        (route.suffix == suffix
+            || matches!(
+                (route.key, suffix),
+                ("openai-chat", "OpenAIChat")
+                    | ("openai-resp", "OpenAIResponses")
+                    | ("anthropic-msg", "AnthropicMessages")
+                    | ("google", "Google")
+            ))
+            && route.npm == npm
+    })
 }
 
 fn inspect_codex(paths: &Paths) -> State {

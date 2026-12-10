@@ -410,11 +410,10 @@ pub fn opencode_providers(
     key: &str,
 ) -> (Map<String, Value>, String) {
     let groups = opencode_groups(config, protocols);
-    let multiple = groups.len() > 1;
     let mut providers = Map::new();
     let mut ids = std::collections::HashMap::new();
     for (route, model_ids) in &groups {
-        let provider_id = provider_id_for(*route, multiple);
+        let provider_id = provider_id_for(*route);
         let mut models = Map::new();
         for id in model_ids {
             if let Some(entry) = opencode_model_entry(config, id) {
@@ -433,7 +432,7 @@ pub fn opencode_providers(
     let provider_id = ids
         .get(&default_model)
         .cloned()
-        .unwrap_or_else(|| provider_id_for(PROTOCOL_ROUTES[0], multiple));
+        .unwrap_or_else(|| provider_id_for(PROTOCOL_ROUTES[0]));
     (providers, format!("{provider_id}/{default_model}"))
 }
 
@@ -1201,7 +1200,7 @@ mod tests {
     }
 
     #[test]
-    fn opencode_uses_the_crouter_provider_id() {
+    fn opencode_names_the_provider_after_the_protocol() {
         let config = opencode_config(&["model-a"], "model-a");
         let (providers, root) = opencode_providers(
             &config,
@@ -1209,15 +1208,15 @@ mod tests {
             "http://127.0.0.1:19099/v1",
             "secret",
         );
-        assert!(providers.contains_key("cRouter"));
+        assert!(providers.contains_key("cRouterChat"));
         assert!(!providers.contains_key("mtls-router"));
-        assert_eq!(root, "cRouter/model-a");
+        assert_eq!(root, "cRouterChat/model-a");
         assert_eq!(
-            providers["cRouter"]["npm"],
+            providers["cRouterChat"]["npm"],
             json!("@ai-sdk/openai-compatible")
         );
         assert_eq!(
-            providers["cRouter"]["options"]["baseURL"],
+            providers["cRouterChat"]["options"]["baseURL"],
             json!("http://127.0.0.1:19099/v1")
         );
     }
@@ -1236,21 +1235,18 @@ mod tests {
             "secret",
         );
         assert_eq!(providers.len(), 3);
-        assert_eq!(root, "cRouterOpenAIChat/model-a");
+        assert_eq!(root, "cRouterChat/model-a");
         assert_eq!(
-            providers["cRouterOpenAIChat"]["npm"],
+            providers["cRouterChat"]["npm"],
             json!("@ai-sdk/openai-compatible")
         );
+        assert_eq!(providers["cRouterMsg"]["npm"], json!("@ai-sdk/anthropic"));
+        // Gemini uses its own base path.
         assert_eq!(
-            providers["cRouterAnthropicMessages"]["npm"],
-            json!("@ai-sdk/anthropic")
-        );
-        // Google uses its own base path.
-        assert_eq!(
-            providers["cRouterGoogle"]["options"]["baseURL"],
+            providers["cRouterGemini"]["options"]["baseURL"],
             json!("http://127.0.0.1:19099/v1beta")
         );
-        assert!(providers["cRouterAnthropicMessages"]["models"]
+        assert!(providers["cRouterMsg"]["models"]
             .as_object()
             .unwrap()
             .contains_key("model-b"));
@@ -1275,11 +1271,11 @@ mod tests {
         let value = decode_object(&merged).expect("json");
         let providers = value["provider"].as_object().expect("providers");
         assert!(!providers.contains_key("mtls-router"));
-        assert!(providers.contains_key("cRouter"));
+        assert!(providers.contains_key("cRouterChat"));
         // Foreign providers and unrelated root fields survive.
         assert!(providers.contains_key("foreign"));
         assert_eq!(value["theme"], json!("dark"));
-        assert_eq!(value["model"], json!("cRouter/model-a"));
+        assert_eq!(value["model"], json!("cRouterChat/model-a"));
     }
 
     #[test]
@@ -1302,7 +1298,7 @@ mod tests {
     #[test]
     fn cleanup_removes_every_managed_provider_id() {
         let root = decode_object(
-            br#"{"model":"cRouter/model-a","provider":{"cRouter":{"models":{}},"cRouterGoogle":{"models":{}},"mtls-router":{"models":{}},"foreign":{}}}"#,
+            br#"{"model":"cRouterChat/model-a","provider":{"cRouterChat":{"models":{}},"cRouterGemini":{"models":{}},"cRouterOpenAIChat":{"models":{}},"mtls-router":{"models":{}},"foreign":{}}}"#,
         )
         .expect("root");
         let cleaned = cleanup_opencode(&root, true).expect("cleanup");
@@ -1317,7 +1313,12 @@ mod tests {
         assert!(cleaned
             .removed_paths
             .iter()
-            .any(|path| path == "provider.cRouterGoogle"));
+            .any(|path| path == "provider.cRouterGemini"));
+        // A block from the previous build is migrated away too.
+        assert!(cleaned
+            .removed_paths
+            .iter()
+            .any(|path| path == "provider.cRouterOpenAIChat"));
     }
 
     #[test]

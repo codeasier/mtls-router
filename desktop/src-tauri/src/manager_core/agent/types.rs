@@ -25,28 +25,37 @@ pub struct ProtocolRoute {
 pub const PROTOCOL_ROUTES: [ProtocolRoute; 4] = [
     ProtocolRoute {
         key: "openai-chat",
-        suffix: "OpenAIChat",
+        suffix: "Chat",
         npm: "@ai-sdk/openai-compatible",
         base_path: "/v1",
     },
     ProtocolRoute {
         key: "openai-resp",
-        suffix: "OpenAIResponses",
+        suffix: "Resp",
         npm: "@ai-sdk/openai",
         base_path: "/v1",
     },
     ProtocolRoute {
         key: "anthropic-msg",
-        suffix: "AnthropicMessages",
+        suffix: "Msg",
         npm: "@ai-sdk/anthropic",
         base_path: "/v1",
     },
     ProtocolRoute {
         key: "google",
-        suffix: "Google",
+        suffix: "Gemini",
         npm: "@ai-sdk/google",
         base_path: "/v1beta",
     },
+];
+
+/// Provider ids written by the previous build, kept so an existing
+/// configuration is still detected, migrated, and cleaned up.
+const SUPERSEDED_PROVIDER_SUFFIXES: [&str; 4] = [
+    "OpenAIChat",
+    "OpenAIResponses",
+    "AnthropicMessages",
+    "Google",
 ];
 
 /// Route for a catalog protocol id. Both naming families are accepted; an
@@ -62,21 +71,21 @@ pub fn protocol_route(raw: &str) -> ProtocolRoute {
     }
 }
 
-/// Provider id for a route: the bare id when one protocol covers every model,
-/// otherwise the id plus the route suffix so each protocol gets its own block.
-pub fn provider_id_for(route: ProtocolRoute, multiple: bool) -> String {
-    if multiple {
-        format!("{PROVIDER_ID}{}", route.suffix)
-    } else {
-        PROVIDER_ID.to_owned()
-    }
+/// Provider id for a route. The id always names the protocol, so a block is
+/// recognisable without reading its npm package.
+pub fn provider_id_for(route: ProtocolRoute) -> String {
+    format!("{PROVIDER_ID}{}", route.suffix)
 }
 
-/// Every provider id this manager may have written, current or legacy.
+/// Every provider id this manager may have written: the current ids, the ids
+/// from the previous build, the bare id, and the legacy one.
 pub fn managed_provider_ids() -> Vec<String> {
     let mut ids = vec![PROVIDER_ID.to_owned(), LEGACY_PROVIDER_ID.to_owned()];
     for route in PROTOCOL_ROUTES {
-        ids.push(format!("{PROVIDER_ID}{}", route.suffix));
+        ids.push(provider_id_for(route));
+    }
+    for suffix in SUPERSEDED_PROVIDER_SUFFIXES {
+        ids.push(format!("{PROVIDER_ID}{suffix}"));
     }
     ids
 }
