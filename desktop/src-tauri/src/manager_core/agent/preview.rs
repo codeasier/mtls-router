@@ -312,10 +312,18 @@ fn plan_claude(
     }])
 }
 
-const DSH_PATCH_WARNING: &str =
-    "only the selected dsh profiles are modified; a launcher overlay cannot be inspected";
-const DSH_CREDENTIALS_WARNING: &str =
-    "the managed credential reference is replaced; other references are preserved";
+/// Preview must name what it manages, not just what it touches.
+fn dsh_patch_warning(route_key: &str) -> String {
+    format!(
+        "managed route key `{route_key}`; only the selected dsh profiles are modified; a launcher overlay cannot be inspected"
+    )
+}
+
+fn dsh_credentials_warning(reference: &str) -> String {
+    format!(
+        "managed credential reference `{reference}` is replaced; other references, records, and comments are preserved"
+    )
+}
 
 /// One managed dsh route: a patch per selected profile plus the harness-level
 /// credentials document. dsh has no rebuild mode: every write splices the
@@ -369,7 +377,7 @@ fn plan_dsh(
                 "every other provider route",
                 "comments and formatting",
             ],
-            DSH_PATCH_WARNING,
+            &dsh_patch_warning(&config.route_key),
         )?);
     }
     files.push(dsh_file(
@@ -383,7 +391,7 @@ fn plan_dsh(
             "other references",
             "comments and formatting",
         ],
-        DSH_CREDENTIALS_WARNING,
+        &dsh_credentials_warning(&config.api_key_env),
     )?);
     Ok(files)
 }

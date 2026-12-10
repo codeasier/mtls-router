@@ -506,4 +506,61 @@ mod tests {
         assert!(!encoded.contains("PEM"));
         assert!(!encoded.contains("request_body"));
     }
+
+    #[test]
+    fn dsh_is_an_additive_optional_field_on_agent_config_and_write() {
+        let base_config = json!({
+            "agents": ["claude"],
+            "catalog_token": "token",
+            "model_config": { "version": 1 },
+        });
+        // Absent field behaves exactly as before: no dsh, no error.
+        let params: AgentConfigParams = serde_json::from_value(base_config.clone()).unwrap();
+        assert!(params.dsh.is_none());
+        assert_eq!(params.agents, vec!["claude".to_owned()]);
+
+        let base_write = json!({
+            "agents": ["dsh"],
+            "catalog_token": "token",
+            "model_config": { "version": 1 },
+            "revision_token": "revision",
+            "approve_managed_overwrite": false,
+            "approve_codex_auth_change": false,
+            "approve_rebuild": [],
+            "api_key": "redacted-test-key",
+        });
+        let write: AgentWriteParams = serde_json::from_value(base_write.clone()).unwrap();
+        assert!(write.dsh.is_none());
+
+        // Present field round-trips on both sides.
+        let dsh = json!({
+            "profiles": ["desktop"],
+            "route_key": "codeasier-router",
+            "api_key_env": "CODEASIER_ROUTER_API_KEY",
+            "api": "openai-responses",
+            "models": [{
+                "id": "model-a",
+                "context_window": 1000,
+                "max_tokens": 100,
+                "input": ["text"],
+            }],
+        });
+        let mut with_dsh = base_config.clone();
+        with_dsh["dsh"] = dsh.clone();
+        let params: AgentConfigParams = serde_json::from_value(with_dsh).unwrap();
+        let encoded = serde_json::to_value(&params).unwrap();
+        assert_eq!(encoded["dsh"], dsh);
+
+        let mut write_with_dsh = base_write;
+        write_with_dsh["dsh"] = dsh.clone();
+        let write: AgentWriteParams = serde_json::from_value(write_with_dsh).unwrap();
+        assert_eq!(serde_json::to_value(&write).unwrap()["dsh"], dsh);
+
+        // Unknown fields stay rejected, and dsh stays bounded.
+        let mut unknown = dsh.clone();
+        unknown["surprise"] = json!(true);
+        let mut payload = base_config;
+        payload["dsh"] = unknown;
+        assert!(serde_json::from_value::<AgentConfigParams>(payload).is_err());
+    }
 }

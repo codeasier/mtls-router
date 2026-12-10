@@ -1447,6 +1447,30 @@ mod dsh_tests {
             .expect("dsh preview");
         assert_eq!(dsh_preview.files.len(), 2);
         assert!(!preview.managed_config_drift);
+        // The preview must name what it manages, not only what it touches.
+        let warnings = dsh_preview
+            .files
+            .iter()
+            .map(|file| file.warning.as_str())
+            .collect::<Vec<_>>();
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("codeasier-router")),
+            "patch warning must name the managed route key: {warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("CODEASIER_KEY")),
+            "credentials warning must name the managed reference: {warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("only the selected dsh profiles")),
+            "preview must state the profile scope: {warnings:?}"
+        );
 
         let written = service
             .write(

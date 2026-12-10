@@ -82,7 +82,7 @@ Rust 桌面运行时是 `installation.json` 的唯一所有者。稳定 installa
 
 ## 配置 Agent
 
-Agent 总览始终以独立卡片展示 Claude Code、OpenCode 和 Codex。每张卡片只显示配置文件是否存在、是否可写、是否有效、是否已配置以及恢复资格。检测只返回元数据，绝不返回已保存的 API key 明文，也不在 `PATH` 中查找或依赖 Agent CLI 命令。检测遵循 `CLAUDE_CONFIG_DIR`、`OPENCODE_CONFIG` 和 `CODEX_HOME`。
+Agent 总览始终以独立卡片展示 Claude Code、OpenCode、Codex 和 dsh。每张卡片只显示配置文件是否存在、是否可写、是否有效、是否已配置以及恢复资格。检测只返回元数据，绝不返回已保存的 API key 明文，也不在 `PATH` 中查找或依赖 Agent CLI 命令。检测遵循 `CLAUDE_CONFIG_DIR`、`OPENCODE_CONFIG`、`CODEX_HOME` 和 `DSH_HOME`。
 
 只要目标路径可写，每个受支持 Agent 都始终可以进入配置管理。每张卡片只会为对应的一个 Agent 打开持续面板；写入成功后编辑器仍然可用，可以反复维护配置。桌面端不会安装、启动或调用 Agent CLI，也不会在同一面板中选择或批量处理多个 Agent。
 
@@ -120,6 +120,25 @@ Rebuild 输出有意只包含托管内容：Claude `settings.json` 只包含托�
 检测中的 `configured` 仅表示本地托管字段结构完整且内部一致，不证明所选模型当前已获授权。进入面板、手动刷新和节流后的原生 focus 刷新都会使用已保存的全局 key 获取新目录；系统不会轮询或在后台重写 Agent 文件。目录/认证/校验失败、模型消失、未批准漂移或所有权状态无效都会安全失败，不使用静态/cache fallback，也不会部分写入。服务契约、规范 schema、省略、迁移与所有权规则见 [Agent 模型配置](AGENT_MODELS.md)。
 
 对于 Claude，规范配置会分别存储认证 base model ID 和可选精确字段 `context: "1m"`。启用 Fable 会渲染 `ANTHROPIC_DEFAULT_FABLE_MODEL` 及可选的 `ANTHROPIC_DEFAULT_FABLE_MODEL_NAME`；省略 Fable 时不会渲染或认领这两个 key。启用 Fable 要认领已有未托管值时，预览会显示 collision；禁用时只删除能证明之前由 manager 所有的 stale 路径，并保留从未取得所有权的手工 key。Manager 只在渲染 Claude 模型环境变量时追加 `[1m]`；它不会推断 1M 支持，也不会写入 `CLAUDE_CODE_DISABLE_1M_CONTEXT`。运行时拒绝不会触发 fallback 或重写。Fable alias 要求 Claude Code 2.1.170 或更高版本。与此独立，数值 custom-model context override 从 Claude Code 2.1.193 起可直接作用于未知模型名称；更早版本可能忽略它。Preset discovery 本身不会写 Agent 文件或 manager 事务状态，preset 数据在桌面 flow 中只作为不含 key 的模型状态保存。
+
+### dsh
+
+dsh 是第四个 Agent 目标，完全由进程内 Rust manager 管理。它的 route 配置不会进入共享 v1 model 文档、冻结的 Go 实现、`modelcatalog::parse()`、sidecar schema 或协议版本 `4`；只有 additive 的可选 `dsh` 字段随 `agent.config` 与 `agent.write` 传输。它只能通过桌面的进程内 manager 使用。
+
+检测会报告 harness home（`DSH_HOME`，默认 `~/.dsh`）、每个已安装 profile（包含 `package.json` 的 `profiles/<name>`）、harness 凭据文档，以及 home patch 是否定义了 `llm-pi-ai` 配置。不含 `package.json` 的目录不算 profile。
+
+一条受管 route 会写入每个**被选中** profile 的 `cordis.patch.yml`，作为既有 `llm-pi-ai` entry 内的 `config.providers.<route key>` 条目，并在 `$DSH_HOME/.credentials.yaml` 中写入一个引用。未选中的 profile、其他 route、其他 entry、注释、`records` 与其他引用都逐字节保持不变。dsh 没有 rebuild 路径，也不提供 v1 导入/导出。
+
+- route key：字母、数字、`.`、`_`、`-`；必须以字母或数字开头；最长 64 字节；不得与已安装的 pi-ai catalog provider id 冲突。
+- 凭据引用名：POSIX 标识符，最长 64 字节。
+- 协议：`openai-completions`、`openai-responses`、`anthropic-messages`、`google-generative-ai`。在 9router 无法推导协议前（[#45](https://github.com/codeasier/9router/issues/45)），协议保持手动选择。
+- 模型：至少一个；`contextWindow` 与 `maxTokens` 必须为正整数；输入模态为 `text` 与 `image`。能力值来自目录推导，并标注为自动推导、已手动覆盖或目录未提供；目录刷新绝不会回退用户手动输入的值。
+- baseURL 由 router origin 与协议派生：`openai-completions` 与 `openai-responses` 使用 `<origin>/v1`，`anthropic-messages` 使用 `<origin>`，`google-generative-ai` 使用 `<origin>/v1beta`。
+- 一条受管 route 最多选择 11 个 profile：revision token 的 16 文件上限保持冻结，而三个共享 v1 Agent 最多已占用四个文件。
+
+dsh 的启动器 overlay（`--patch` 等）无法静态检查。如果 home patch 或启动器 overlay 覆盖同一 entry，dsh 自身会拒绝 profile 改动；桌面端会显示拒绝原因并且不写入任何内容。home patch 不可读或无法解析时，按"覆盖"处理。
+
+清理只删除每个受管 profile 中的受管 route key 与凭据文档中的受管引用，保留其他 route、entry、record、引用与注释，并且不会删除仅因清理而变空的容器。
 
 ## API key 边界和限制
 

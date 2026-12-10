@@ -82,7 +82,7 @@ Quit is different from closing the window. Quit stops a verified desktop-owned r
 
 ## Configure Agents
 
-The Agents overview always presents Claude Code, OpenCode, and Codex in separate cards. Each card reports only configuration-file existence, writability, validity, configured state, and recovery eligibility. Detection is metadata-only, never returns the saved API-key value, and does not search for or depend on Agent CLI commands in `PATH`. It respects `CLAUDE_CONFIG_DIR`, `OPENCODE_CONFIG`, and `CODEX_HOME`.
+The Agents overview always presents Claude Code, OpenCode, Codex, and dsh in separate cards. Each card reports only configuration-file existence, writability, validity, configured state, and recovery eligibility. Detection is metadata-only, never returns the saved API-key value, and does not search for or depend on Agent CLI commands in `PATH`. It respects `CLAUDE_CONFIG_DIR`, `OPENCODE_CONFIG`, `CODEX_HOME`, and `DSH_HOME`.
 
 Each supported Agent is always available for configuration management when its target path is writable. Each card opens a persistent panel for exactly that one Agent; the editor remains available after successful writes so the configuration can be maintained repeatedly. The desktop does not install, launch, or invoke Agent CLIs, and does not select or batch multiple Agents in one panel.
 
@@ -120,6 +120,25 @@ Backups remain beside the original configuration and may contain an old API key.
 Detection's `configured` state means only that local managed fields are structurally complete and internally consistent. It does not prove the selected models are currently authorized. Entering the panel, manual refresh, and throttled native-focus refresh use the saved global key to obtain a fresh catalog; there is no polling or background Agent-file rewrite. Catalog/auth/validation failures, a disappeared model, drift without approval, or invalid ownership state fail closed with no static/cached fallback or partial write. See [Agent Model Configuration](AGENT_MODELS.md) for the service contract, canonical schema, omission, migration, and ownership rules.
 
 For Claude, canonical configuration stores the authenticated base model ID and optional exact `context: "1m"` separately. Enabled Fable renders `ANTHROPIC_DEFAULT_FABLE_MODEL` and an optional `ANTHROPIC_DEFAULT_FABLE_MODEL_NAME`; absent Fable renders and claims neither. Preview shows collisions before an enabled Fable claims an existing unowned value, and disabling Fable removes only stale paths proven previously manager-owned while preserving never-owned manual keys. The manager appends `[1m]` only while rendering Claude's model environment values; it does not infer 1M support or write `CLAUDE_CODE_DISABLE_1M_CONTEXT`. A runtime rejection does not cause fallback or rewrite. The Fable alias requires Claude Code 2.1.170 or newer. Separately, numeric custom-model context overrides work directly for unknown model names on Claude Code 2.1.193 or newer; older versions may ignore them. Preset discovery itself writes no Agent file or manager transaction state, and preset data is stored only as key-free model state in the desktop flow.
+
+### dsh
+
+dsh is a fourth Agent target and is managed entirely by the in-process Rust manager. Its route configuration never enters the shared v1 model document, the frozen Go implementation, `modelcatalog::parse()`, the sidecar schema, or protocol version `4`; only additive optional `dsh` fields travel on `agent.config` and `agent.write`. It is reachable only through the desktop's in-process manager.
+
+Detection reports the harness home (`DSH_HOME`, default `~/.dsh`), every installed profile (`profiles/<name>` that contains `package.json`), the harness credentials document, and whether the home patch defines `llm-pi-ai` configuration. A directory without `package.json` is not a profile.
+
+One managed route is written into each **selected** profile's `cordis.patch.yml` as a `config.providers.<route key>` entry inside the existing `llm-pi-ai` entry, plus one reference in `$DSH_HOME/.credentials.yaml`. Unselected profiles, other routes, other entries, comments, `records`, and other references stay byte-for-byte unchanged. dsh has no rebuild path and no v1 import/export.
+
+- Route key: letters, digits, `.`, `_`, `-`; must start with a letter or digit; at most 64 bytes; must not collide with an installed pi-ai catalog provider id.
+- Credential reference: POSIX identifier, at most 64 bytes.
+- Protocol: `openai-completions`, `openai-responses`, `anthropic-messages`, `google-generative-ai`. It stays a manual choice while 9router cannot derive it ([#45](https://github.com/codeasier/9router/issues/45)).
+- Models: at least one; `contextWindow` and `maxTokens` are positive integers; input modalities are `text` and `image`. Capability values are derived from the catalog and labelled derived, overridden, or unknown, and a catalog refresh never reverts a value the user typed.
+- Base URL is derived from the router origin and the protocol: `openai-completions` and `openai-responses` use `<origin>/v1`, `anthropic-messages` uses `<origin>`, and `google-generative-ai` uses `<origin>/v1beta`.
+- At most 11 profiles can be selected for one managed route, because the revision token's 16-file cap stays frozen and the three shared-v1 Agents already contribute up to four files.
+
+A dsh launcher overlay (`--patch` and similar) cannot be checked statically. If the home patch or a launcher overlay overrides the same entry, dsh itself refuses the profile edit; the desktop reports the refusal and writes nothing. An unreadable or unparsable home patch is treated as overriding.
+
+Cleanup removes only the managed route key from each owned profile and the managed reference from the credentials document. It preserves every other route, entry, record, reference, and comment, and it never deletes a container that merely became empty.
 
 ## API-key boundary and limitations
 
