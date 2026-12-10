@@ -173,6 +173,7 @@ export function AgentWizard({
             resetToken={resetToken}
             hideCatalog
             hideModelPicker
+            selectedAgents={controller.targets}
             capabilityDetails={controller.details}
             primaryModel={controller.selection.primary}
             onChange={controller.setConfig}

@@ -229,6 +229,44 @@ describe("model-first Agent wizard", () => {
     expect(writeAgents.mock.calls[0][4]).toBe("revision");
   });
 
+  it("previews and writes several Agents in one transaction", async () => {
+    const { api, discoverModels, previewAgents, writeAgents } = makeApi();
+    await renderWizard(api);
+    await pickModels(["model-a"]);
+    await act(async () => {
+      fireEvent.click(stepButton("选 Agent"));
+    });
+    await applyAgents(["Claude Code", "Codex"]);
+    await waitFor(() =>
+      expect(discoverModels).toHaveBeenLastCalledWith(["claude", "codex"]),
+    );
+
+    await act(async () => {
+      fireEvent.click(stepButton("配置"));
+    });
+    // A multi-Agent document must not trip the single-Agent section rule.
+    expect(screen.queryByText(/single_agent_required/)).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "生成写入预览" }));
+    });
+    await waitFor(() => expect(previewAgents).toHaveBeenCalledTimes(1));
+    const [agents, , , config, modes] = previewAgents.mock.calls[0];
+    expect(agents).toEqual(["claude", "codex"]);
+    expect(modes).toEqual({ claude: "merge", codex: "merge" });
+    expect(Object.keys(config as ModelConfig).sort()).toEqual([
+      "claude",
+      "codex",
+      "version",
+    ]);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /写入所选 Agent/ }));
+    });
+    await waitFor(() => expect(writeAgents).toHaveBeenCalledTimes(1));
+    expect(writeAgents.mock.calls[0][0]).toEqual(["claude", "codex"]);
+  });
+
   it("refuses a preview while the dsh route has no profile", async () => {
     const { api, previewAgents } = makeApi({ profiles: [] });
     await renderWizard(api);

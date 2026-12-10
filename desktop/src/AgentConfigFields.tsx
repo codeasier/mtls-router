@@ -608,14 +608,8 @@ export function validateSingleTargetConfig(
   );
 }
 
-function configError(
-  config: ModelConfig,
-  target: AgentId,
-  extra: string,
-  objectFieldErrors: Record<string, string>,
-) {
-  if (!validateSingleTargetConfig(config, target))
-    return "/: single_agent_required";
+/** Field-level checks for one Agent section; no cross-section rules. */
+function sectionError(config: ModelConfig, target: AgentId) {
   if (target === "claude" && config.claude) {
     if (!config.claude.primary.model) return "/claude/primary/model: required";
     for (const role of [
@@ -636,6 +630,59 @@ function configError(
     return "/opencode/default_model: required";
   if (target === "codex" && config.codex && !config.codex.model)
     return "/codex/model: required";
+  return "";
+}
+
+/**
+ * A configuration belongs to exactly the selected Agents: every selected
+ * shared Agent has a section, no unselected Agent has one, and dsh never
+ * contributes a section.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function validateConfigSections(
+  config: ModelConfig,
+  targets: AgentId[],
+) {
+  const shared = targets.filter((agent) => agent !== "dsh");
+  for (const agent of SHARED_AGENT_IDS) {
+    if ((config[agent] !== undefined) !== shared.includes(agent)) {
+      return `/${agent}: agent_section_mismatch`;
+    }
+  }
+  return "";
+}
+
+/** Whole-document validation for a multi-Agent selection. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function validateConfigForTargets(
+  config: ModelConfig,
+  targets: AgentId[],
+) {
+  const sections = validateConfigSections(config, targets);
+  if (sections) return sections;
+  for (const agent of targets) {
+    if (agent === "dsh") continue;
+    const error = sectionError(config, agent);
+    if (error) return error;
+  }
+  return "";
+}
+
+function configError(
+  config: ModelConfig,
+  target: AgentId,
+  extra: string,
+  objectFieldErrors: Record<string, string>,
+  selectedAgents?: AgentId[],
+) {
+  if (selectedAgents) {
+    const sections = validateConfigSections(config, selectedAgents);
+    if (sections) return sections;
+  } else if (!validateSingleTargetConfig(config, target)) {
+    return "/: single_agent_required";
+  }
+  const section = sectionError(config, target);
+  if (section) return section;
   const parsed = parseExtra(extra);
   if (parsed.error) return `/${target}/extra${parsed.error}`;
   const objectError = Object.entries(objectFieldErrors)[0];
@@ -703,6 +750,8 @@ export interface AgentConfigFieldsProps {
   hideCatalog?: boolean;
   /** Models come from step 1, so the per-Agent model picker is read-only. */
   hideModelPicker?: boolean;
+  /** Agents this document belongs to; enables multi-Agent section validation. */
+  selectedAgents?: AgentId[];
   /** Catalog details used to mark derived, manual, and unknown capabilities. */
   capabilityDetails?: ModelDetails[];
   primaryModel?: string | null;
@@ -724,6 +773,7 @@ export const AgentConfigFields = forwardRef<
     afterFields,
     hideCatalog = false,
     hideModelPicker = false,
+    selectedAgents,
     capabilityDetails = [],
     primaryModel = null,
     onChange,
@@ -744,7 +794,13 @@ export const AgentConfigFields = forwardRef<
   const objectFieldErrorsRef = useRef(objectFieldErrors);
   const previousResetToken = useRef(resetToken);
   const reportDraftState = useEffectEvent(onDraftStateChange);
-  const invalid = configError(config, target.agent, extra, objectFieldErrors);
+  const invalid = configError(
+    config,
+    target.agent,
+    extra,
+    objectFieldErrors,
+    selectedAgents,
+  );
 
   useEffect(() => {
     configRef.current = config;
@@ -769,6 +825,7 @@ export const AgentConfigFields = forwardRef<
       target.agent,
       currentExtra,
       currentObjectErrors,
+      selectedAgents,
     );
     return {
       config: error

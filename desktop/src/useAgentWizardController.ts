@@ -9,7 +9,7 @@ import {
 } from "react";
 
 import {
-  validateAgentConfig,
+  validateConfigForTargets,
   type AgentConfigDraftState,
 } from "./AgentConfigFields";
 import {
@@ -790,14 +790,18 @@ export function useAgentWizardController({
       dshErrorsFor(current.dshDraft, current.detection).length > 0
     )
       return;
-    if (
-      current.draftState.error ||
-      current.targets.some(
-        (agent) =>
-          agent !== "dsh" && validateAgentConfig(current.config!, agent),
-      )
-    )
+    const configError = validateConfigForTargets(
+      current.config,
+      current.targets,
+    );
+    if (configError) {
+      commit((latest) => ({
+        ...latest,
+        draftState: { ...latest.draftState, error: configError },
+      }));
       return;
+    }
+    if (current.draftState.error) return;
 
     const generation = generationRef.current;
     const modes = Object.fromEntries(
