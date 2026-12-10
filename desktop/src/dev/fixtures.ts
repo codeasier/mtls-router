@@ -294,7 +294,8 @@ export function discoveryFor(
             api_key_env: options.dsh.api_key_env,
             routes: [
               {
-                route_key: dshRouteFor(options.dsh.models[0]?.id ?? "").route_key,
+                route_key: dshRouteFor(options.dsh.models[0]?.id ?? "")
+                  .route_key,
                 api: dshRouteFor(options.dsh.models[0]?.id ?? "").api,
                 models: options.dsh.models,
               },

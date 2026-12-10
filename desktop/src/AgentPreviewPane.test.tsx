@@ -30,7 +30,10 @@ function preview(revision: string): AgentPreview {
 }
 
 const props = {
-  targets: [{ agent: "claude", mode: "merge" }] as { agent: "claude"; mode: "merge" }[],
+  targets: [{ agent: "claude", mode: "merge" }] as {
+    agent: "claude";
+    mode: "merge";
+  }[],
   result: null,
   busy: false,
   onGenerate: vi.fn(),

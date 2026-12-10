@@ -195,8 +195,18 @@ describe("model derivation", () => {
           route_key: "cRouterResp",
           api: "openai-responses",
           models: [
-            { id: "model-a", context_window: 1, max_tokens: 2, input: ["text"] },
-            { id: "model-old", context_window: 3, max_tokens: 4, input: ["text"] },
+            {
+              id: "model-a",
+              context_window: 1,
+              max_tokens: 2,
+              input: ["text"],
+            },
+            {
+              id: "model-old",
+              context_window: 3,
+              max_tokens: 4,
+              input: ["text"],
+            },
           ],
         },
       ],

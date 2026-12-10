@@ -11,7 +11,10 @@ import {
   type AgentWriteResult,
 } from "./ipc";
 import type { WriteApprovals } from "./agentPanelState";
-import { expectedApprovals, validatePreviewForTargets } from "./agentWizardState";
+import {
+  expectedApprovals,
+  validatePreviewForTargets,
+} from "./agentWizardState";
 
 function safe(value: string | undefined) {
   return sanitizeSensitiveText(value ?? "");
@@ -150,7 +153,9 @@ function AgentPreviewPaneContent({
       codexAuthChange: approveAuth,
       rebuild: rebuild
         ? rebuildTargets.map((target) => target.agent)
-        : (preview ? expectedApprovals(preview, targets).rebuild : []),
+        : preview
+          ? expectedApprovals(preview, targets).rebuild
+          : [],
     };
   }
 

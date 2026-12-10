@@ -323,12 +323,7 @@ describe("drafts", () => {
   });
 
   it("derives one route per catalog protocol", () => {
-    const models = [
-      { id: "a" },
-      { id: "b" },
-      { id: "c" },
-      { id: "d" },
-    ];
+    const models = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
     const details: ModelDetails[] = [
       { id: "a", recommended_protocol: "openai-chat" },
       { id: "b", recommended_protocol: "openai-resp" },
@@ -337,7 +332,11 @@ describe("drafts", () => {
     ];
     expect(deriveDshRoutes(models, details)).toEqual([
       { route_key: "cRouterChat", api: "openai-completions", modelIds: ["a"] },
-      { route_key: "cRouterGemini", api: "google-generative-ai", modelIds: ["d"] },
+      {
+        route_key: "cRouterGemini",
+        api: "google-generative-ai",
+        modelIds: ["d"],
+      },
       { route_key: "cRouterMsg", api: "anthropic-messages", modelIds: ["c"] },
       { route_key: "cRouterResp", api: "openai-responses", modelIds: ["b"] },
     ]);
