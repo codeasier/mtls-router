@@ -252,6 +252,167 @@ fn catalog_token_omits_false_simplify() {
 }
 
 #[test]
+fn dsh_stays_out_of_the_shared_v1_schema() {
+    assert_eq!(Agent::all().len(), 4);
+    assert_eq!(
+        Agent::shared_v1(),
+        [Agent::Claude, Agent::OpenCode, Agent::Codex]
+    );
+    assert_eq!(Agent::parse("dsh"), Some(Agent::Dsh));
+    assert_eq!(Agent::Dsh.as_str(), "dsh");
+    assert_eq!(Agent::Dsh.rank(), 3);
+
+    // dsh is never a shared v1 section, however it is reached.
+    assert!(decode(br#"{"version":1,"dsh":{}}"#, &[Agent::Dsh], &[]).is_err());
+    assert!(decode_structural(br#"{"version":1,"dsh":{}}"#).is_err());
+    let base = br#"{"version":1,"opencode":{"default_model":"m","models":{"m":{}}}}"#;
+    assert!(decode(base, &[Agent::OpenCode, Agent::Dsh], &["m".to_owned()]).is_err());
+    assert!(decode(base, &[Agent::OpenCode], &["m".to_owned()]).is_ok());
+}
+
+fn created_file(agent: Agent, role: &str, format: &str, path: &str) -> RevisionFile {
+    RevisionFile {
+        agent,
+        role: role.to_owned(),
+        format: format.to_owned(),
+        source_path: path.to_owned(),
+        target_path: path.to_owned(),
+        operation: "create".to_owned(),
+        backup_required: false,
+        backup_source: String::new(),
+        source_revision: RevisionState {
+            exists: false,
+            size: 0,
+            mode: 0,
+            digest: String::new(),
+        },
+        target_revision: RevisionState {
+            exists: false,
+            size: 0,
+            mode: 0,
+            digest: String::new(),
+        },
+        companion_exists: false,
+    }
+}
+
+fn four_agent_claims(dsh_files: Vec<RevisionFile>) -> RevisionClaims {
+    let mut files = vec![
+        created_file(Agent::Claude, "config", "json", "/claude/settings.json"),
+        created_file(Agent::OpenCode, "config", "json", "/opencode/opencode.json"),
+        created_file(Agent::Codex, "config", "toml", "/codex/config.toml"),
+        created_file(Agent::Codex, "auth", "json", "/codex/auth.json"),
+    ];
+    files.extend(dsh_files);
+    RevisionClaims {
+        version: 0,
+        agent_plans: vec![
+            RevisionAgent {
+                agent: Agent::Claude,
+                mode: "merge".into(),
+            },
+            RevisionAgent {
+                agent: Agent::OpenCode,
+                mode: "merge".into(),
+            },
+            RevisionAgent {
+                agent: Agent::Codex,
+                mode: "merge".into(),
+            },
+            RevisionAgent {
+                agent: Agent::Dsh,
+                mode: "merge".into(),
+            },
+        ],
+        canonical_config: br#"{"version":1}"#.to_vec(),
+        catalog_identity: "catalog-mac".into(),
+        sidecar_revision: RevisionState {
+            exists: true,
+            size: 1,
+            mode: 0o600,
+            digest: "sidecar-mac".into(),
+        },
+        router_base_url: "http://127.0.0.1:19099".into(),
+        deployment_id: "deployment".into(),
+        protocol_version: "4".into(),
+        canonicalization: String::new(),
+        key_generation: String::new(),
+        managed_drift: false,
+        requires_codex_auth_approval: false,
+        drifted_agents: Vec::new(),
+        files,
+    }
+}
+
+fn dsh_patch(profile: &str) -> RevisionFile {
+    created_file(
+        Agent::Dsh,
+        "config",
+        "yaml",
+        &format!("/dsh/profiles/{profile}/cordis.patch.yml"),
+    )
+}
+
+#[test]
+fn revision_tokens_bind_four_agents_and_dsh_files() {
+    let signer = TokenSigner::new(&[9u8; 32], "generation-r").unwrap();
+    let claims = four_agent_claims(vec![
+        dsh_patch("desktop"),
+        dsh_patch("dsh-tui"),
+        created_file(Agent::Dsh, "auth", "yaml", "/dsh/.credentials.yaml"),
+    ]);
+    let token = signer.sign_revision(claims).expect("four-agent token");
+    let verified = signer.verify_revision(&token).expect("verified");
+    assert_eq!(verified.agent_plans.len(), 4);
+    assert_eq!(verified.files.len(), 7);
+
+    // One credentials file per route: a second auth file is rejected.
+    let duplicate_auth = four_agent_claims(vec![
+        dsh_patch("desktop"),
+        created_file(Agent::Dsh, "auth", "yaml", "/dsh/.credentials.yaml"),
+        created_file(Agent::Dsh, "auth", "yaml", "/dsh/other.yaml"),
+    ]);
+    assert!(signer.sign_revision(duplicate_auth).is_err());
+
+    // A managed dsh route must carry at least one profile patch.
+    let no_config = four_agent_claims(vec![created_file(
+        Agent::Dsh,
+        "auth",
+        "yaml",
+        "/dsh/.credentials.yaml",
+    )]);
+    assert!(signer.sign_revision(no_config).is_err());
+
+    // dsh documents are YAML only.
+    let mut wrong_format = four_agent_claims(vec![
+        dsh_patch("desktop"),
+        created_file(Agent::Dsh, "auth", "yaml", "/dsh/.credentials.yaml"),
+    ]);
+    wrong_format.files[4].format = "json".into();
+    assert!(signer.sign_revision(wrong_format).is_err());
+
+    // The frozen 16-file cap still bounds a four-Agent plan.
+    let mut too_many = four_agent_claims(vec![created_file(
+        Agent::Dsh,
+        "auth",
+        "yaml",
+        "/dsh/.credentials.yaml",
+    )]);
+    for index in 0..12 {
+        too_many.files.push(dsh_patch(&format!("p{index}")));
+    }
+    assert!(signer.sign_revision(too_many).is_err());
+
+    // Selecting more profiles than one route may manage is rejected earlier,
+    // by the dsh config itself.
+    assert!(
+        crate::manager_core::agent::dsh::MAX_SELECTED_PROFILES + 1
+            <= crate::manager_core::agent::dsh::dsh_max_files()
+    );
+    assert_eq!(crate::manager_core::agent::dsh::dsh_max_files(), 12);
+}
+
+#[test]
 fn revision_tokens_bind_config_and_separate_mac_contexts() {
     let signer = TokenSigner::new(&[9u8; 32], "generation-r").unwrap();
     let token = signer

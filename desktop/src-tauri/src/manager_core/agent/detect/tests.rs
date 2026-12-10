@@ -9,6 +9,14 @@ fn test_detector(home: &Path) -> Detector {
     Detector {
         home_dir: Some(home.to_path_buf()),
         getenv: |_| String::new(),
+        dsh_enabled: false,
+    }
+}
+
+fn dsh_detector(home: &Path) -> Detector {
+    Detector {
+        dsh_enabled: true,
+        ..test_detector(home)
     }
 }
 
@@ -369,4 +377,202 @@ base_url = "http://127.0.0.1:19099/v1""#,
     ] {
         assert!(!encoded.contains(canary), "{encoded}");
     }
+}
+
+const PATCH_WITH_ROUTE: &str = "- id: llm-pi-ai\n  config:\n    providers:\n      codeasier-router:\n        apiKeyEnv: CODEASIER_KEY\n        api: openai-responses\n        baseURL: http://127.0.0.1:19099/v1\n";
+
+const PATCH_WITHOUT_ROUTE: &str = "- id: llm-pi-ai\n";
+
+const PATCH_INLINE_PROVIDERS: &str = "- id: llm-pi-ai\n  config:\n    providers: {}\n";
+
+const CREDENTIALS_WITH_REF: &str = "version: 1\nrefs:\n  CODEASIER_KEY: secret\n";
+
+const CREDENTIALS_WITHOUT_REF: &str = "version: 1\nrecords:\n  scope/id:\n    tag: value\n";
+
+fn write_profile(home: &Path, name: &str, patch: Option<&str>) {
+    let dir = home.join(".dsh").join("profiles").join(name);
+    write_file(&dir.join("package.json"), "{}");
+    if let Some(patch) = patch {
+        write_file(&dir.join("cordis.patch.yml"), patch);
+    }
+}
+
+fn dsh_state(home: &Path) -> State {
+    dsh_detector(home)
+        .detect()
+        .expect("detect")
+        .into_iter()
+        .find(|state| state.agent == Agent::Dsh)
+        .expect("dsh state")
+}
+
+#[test]
+fn dsh_detection_is_off_by_default() {
+    let home = tempfile_home();
+    assert_eq!(must_detect(&home).len(), 3);
+    assert_eq!(dsh_detector(&home).detect().expect("detect").len(), 4);
+}
+
+#[test]
+fn dsh_detection_reports_profiles_routes_and_references() {
+    let home = tempfile_home();
+    write_profile(&home, "desktop", Some(PATCH_WITH_ROUTE));
+    write_profile(&home, "dsh-tui", Some(PATCH_WITHOUT_ROUTE));
+    write_file(
+        &home.join(".dsh").join(".credentials.yaml"),
+        CREDENTIALS_WITH_REF,
+    );
+
+    let state = dsh_state(&home);
+    assert!(state.detected);
+    assert_eq!(state.format, Format::Yaml);
+    assert!(state.writable);
+    assert!(state.configured);
+    assert!(!state.invalid);
+
+    let dsh = state.dsh.expect("dsh detail");
+    assert!(!dsh.home_patch_overrides);
+    assert_eq!(dsh.profiles.len(), 2);
+    assert_eq!(dsh.profiles[0].name, "desktop");
+    assert_eq!(dsh.profiles[1].name, "dsh-tui");
+    assert!(dsh.profiles[0].configured);
+    assert!(!dsh.profiles[1].configured);
+    assert!(dsh.profiles.iter().all(|profile| profile.writable));
+    assert!(state
+        .recovery
+        .files
+        .iter()
+        .any(|file| file.role == "auth" && file.format == Format::Yaml));
+}
+
+#[test]
+fn dsh_detection_requires_a_route_and_a_reference() {
+    let home = tempfile_home();
+    write_profile(&home, "desktop", Some(PATCH_WITH_ROUTE));
+    write_file(
+        &home.join(".dsh").join(".credentials.yaml"),
+        CREDENTIALS_WITHOUT_REF,
+    );
+    assert!(!dsh_state(&home).configured);
+
+    let home = tempfile_home();
+    write_profile(&home, "desktop", Some(PATCH_WITHOUT_ROUTE));
+    write_file(
+        &home.join(".dsh").join(".credentials.yaml"),
+        CREDENTIALS_WITH_REF,
+    );
+    assert!(!dsh_state(&home).configured);
+
+    // An empty harness is detected but not configured.
+    let home = tempfile_home();
+    let state = dsh_state(&home);
+    assert!(!state.detected);
+    assert!(!state.configured);
+    assert_eq!(state.dsh.expect("dsh detail").profiles.len(), 0);
+}
+
+#[test]
+fn dsh_detection_ignores_directories_that_are_not_profiles() {
+    let home = tempfile_home();
+    write_profile(&home, "desktop", Some(PATCH_WITH_ROUTE));
+    // No manifest: not an installed profile.
+    write_file(
+        &home
+            .join(".dsh")
+            .join("profiles")
+            .join("scratch")
+            .join("cordis.patch.yml"),
+        PATCH_WITH_ROUTE,
+    );
+    // Rejected names.
+    write_file(
+        &home
+            .join(".dsh")
+            .join("profiles")
+            .join("node_modules")
+            .join("package.json"),
+        "{}",
+    );
+    let state = dsh_state(&home);
+    let dsh = state.dsh.expect("dsh detail");
+    let names: Vec<&str> = dsh
+        .profiles
+        .iter()
+        .map(|profile| profile.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["desktop"]);
+}
+
+#[test]
+fn dsh_detection_reports_invalid_documents() {
+    let home = tempfile_home();
+    write_profile(&home, "desktop", Some("llm-pi-ai: not-a-sequence\n"));
+    write_file(
+        &home.join(".dsh").join(".credentials.yaml"),
+        CREDENTIALS_WITH_REF,
+    );
+    let state = dsh_state(&home);
+    assert!(state.invalid);
+    assert!(!state.configured);
+    assert!(state
+        .recovery
+        .files
+        .iter()
+        .any(|file| has_reason(&file.reasons, RecoveryReason::UnsupportedStructure)));
+}
+
+#[test]
+fn dsh_detection_refuses_shapes_the_editor_cannot_rewrite() {
+    // An inline `providers: {}` cannot be spliced safely, so detection reports
+    // it as unsupported rather than pretending the profile is manageable.
+    let home = tempfile_home();
+    write_profile(&home, "desktop", Some(PATCH_INLINE_PROVIDERS));
+    write_file(
+        &home.join(".dsh").join(".credentials.yaml"),
+        CREDENTIALS_WITH_REF,
+    );
+    let state = dsh_state(&home);
+    assert!(state.invalid);
+    assert!(!state.configured);
+    assert!(state
+        .dsh
+        .expect("dsh detail")
+        .profiles
+        .iter()
+        .all(|profile| profile.invalid));
+}
+
+#[test]
+fn dsh_detection_reports_home_patch_override() {
+    let home = tempfile_home();
+    write_profile(&home, "desktop", Some(PATCH_WITH_ROUTE));
+    write_file(
+        &home.join(".dsh").join(".credentials.yaml"),
+        CREDENTIALS_WITH_REF,
+    );
+    write_file(
+        &home.join(".dsh").join("cordis.patch.yml"),
+        "- id: llm-pi-ai\n  config:\n    providers:\n      other:\n        api: openai-responses\n",
+    );
+    let state = dsh_state(&home);
+    assert!(!state.writable);
+    assert!(state.dsh.expect("dsh detail").home_patch_overrides);
+}
+
+#[test]
+fn dsh_home_override_moves_the_harness() {
+    let home = tempfile_home();
+    let elsewhere = home.join("custom-dsh");
+    write_file(
+        &elsewhere
+            .join("profiles")
+            .join("desktop")
+            .join("package.json"),
+        "{}",
+    );
+    let paths = crate::manager_core::agent::paths::dsh_paths(&home, &elsewhere.to_string_lossy());
+    assert_eq!(paths.home, elsewhere);
+    assert_eq!(paths.profiles.len(), 1);
+    assert_eq!(paths.profiles[0].name, "desktop");
+    assert!(paths.credentials_path.ends_with(".credentials.yaml"));
 }

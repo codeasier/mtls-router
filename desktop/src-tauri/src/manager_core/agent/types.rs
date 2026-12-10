@@ -15,6 +15,8 @@ pub enum Format {
     Json,
     Jsonc,
     Toml,
+    /// Rust-only: dsh profile patches and the credentials document are YAML.
+    Yaml,
 }
 
 impl Format {
@@ -23,6 +25,7 @@ impl Format {
             Self::Json => "json",
             Self::Jsonc => "jsonc",
             Self::Toml => "toml",
+            Self::Yaml => "yaml",
         }
     }
 }
@@ -103,6 +106,34 @@ pub struct RecoveryState {
     pub files: Vec<RecoveryFileState>,
 }
 
+/// One discovered dsh profile, as reported by detection.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DshProfileState {
+    pub name: String,
+    pub patch_path: String,
+    pub exists: bool,
+    pub writable: bool,
+    pub configured: bool,
+    pub invalid: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<RecoveryReason>,
+}
+
+/// Rust-only detection detail for the dsh target. `State` carries one config
+/// path and one auth path; dsh manages one patch per profile plus a single
+/// harness-level credentials document, so the per-file detail lives here.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DshState {
+    pub home: String,
+    pub credentials_path: String,
+    pub home_patch_path: String,
+    /// The home patch defines `llm-pi-ai` configuration, so dsh itself refuses
+    /// profile edits and this manager must not write them.
+    pub home_patch_overrides: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<DshProfileState>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub agent: Agent,
@@ -123,6 +154,8 @@ pub struct State {
     pub cleanup: CleanupState,
     #[serde(skip)]
     pub path_overridden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsh: Option<DshState>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

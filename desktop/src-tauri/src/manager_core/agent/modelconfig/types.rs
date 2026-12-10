@@ -16,6 +16,9 @@ pub enum Agent {
     Claude,
     OpenCode,
     Codex,
+    /// Rust-only target. Never enters the shared `model_config` v1 schema:
+    /// `Config`, `decode`, `validate`, and `canonical` stay three-agent.
+    Dsh,
 }
 
 impl Agent {
@@ -24,6 +27,7 @@ impl Agent {
             Self::Claude => "claude",
             Self::OpenCode => "opencode",
             Self::Codex => "codex",
+            Self::Dsh => "dsh",
         }
     }
 
@@ -32,11 +36,17 @@ impl Agent {
             "claude" => Some(Self::Claude),
             "opencode" => Some(Self::OpenCode),
             "codex" => Some(Self::Codex),
+            "dsh" => Some(Self::Dsh),
             _ => None,
         }
     }
 
-    pub fn all() -> [Self; 3] {
+    pub fn all() -> [Self; 4] {
+        [Self::Claude, Self::OpenCode, Self::Codex, Self::Dsh]
+    }
+
+    /// Agents that have a section in the shared `model_config` v1 schema.
+    pub fn shared_v1() -> [Self; 3] {
         [Self::Claude, Self::OpenCode, Self::Codex]
     }
 
@@ -45,6 +55,7 @@ impl Agent {
             Self::Claude => 0,
             Self::OpenCode => 1,
             Self::Codex => 2,
+            Self::Dsh => 3,
         }
     }
 }

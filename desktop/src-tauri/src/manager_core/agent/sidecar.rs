@@ -94,7 +94,7 @@ pub fn validate_sidecar_state(
     state: &LastAppliedState,
     generation: &str,
 ) -> Result<(), OperationError> {
-    if state.version != 1 || state.key_generation != generation || state.agents.len() > 3 {
+    if state.version != 1 || state.key_generation != generation || state.agents.len() > 4 {
         return Err(sidecar_invalid());
     }
     for (kind, section) in &state.agents {
@@ -102,9 +102,15 @@ pub fn validate_sidecar_state(
             return Err(sidecar_invalid());
         }
         let mut seen = HashMap::new();
+        let mut seen_paths = HashMap::new();
         for file in &section.files {
+            let duplicate_role = seen.contains_key(&file.role);
+            // dsh records one config file per selected profile; every other
+            // Agent keeps exactly one file per role.
+            let role_conflict = duplicate_role && (*kind != Agent::Dsh || file.role != "config");
             if (file.role != "config" && file.role != "auth")
-                || seen.contains_key(&file.role)
+                || role_conflict
+                || seen_paths.contains_key(&file.path)
                 || !Path::new(&file.path).is_absolute()
                 || file.revision_mac.is_empty()
                 || file.revision_mac.len() > 128
@@ -112,11 +118,28 @@ pub fn validate_sidecar_state(
                 return Err(sidecar_invalid());
             }
             seen.insert(file.role.clone(), true);
+            seen_paths.insert(file.path.clone(), true);
         }
         let files_ok = match kind {
             Agent::Claude | Agent::OpenCode => section.files.len() == 1,
             Agent::Codex => {
                 section.files.len() == 2 && seen.contains_key("config") && seen.contains_key("auth")
+            }
+            Agent::Dsh => {
+                let config_count = section
+                    .files
+                    .iter()
+                    .filter(|file| file.role == "config")
+                    .count();
+                let auth_count = section
+                    .files
+                    .iter()
+                    .filter(|file| file.role == "auth")
+                    .count();
+                config_count >= 1
+                    && auth_count == 1
+                    && section.files.len() == config_count + auth_count
+                    && section.files.len() <= super::dsh::dsh_max_files()
             }
         };
         if !files_ok {
@@ -154,13 +177,7 @@ pub fn append_sidecar_plan(
     let mut state = plan.sidecar.clone();
     for kind in &plan.selected {
         let previous = state.agents.get(kind).cloned().unwrap_or_default();
-        let (model_config, owned) = sidecar_section(
-            &plan.input.config,
-            *kind,
-            &plan.files,
-            plan.input.own_root_model,
-            &previous,
-        )?;
+        let (model_config, owned) = sidecar_section(&plan.input, *kind, &plan.files, &previous)?;
         let mut entry = LastAppliedAgent {
             model_config,
             files: Vec::new(),
@@ -246,12 +263,23 @@ pub fn append_sidecar_plan(
 }
 
 fn sidecar_section(
-    config: &Config,
+    input: &super::render::RenderInput,
     kind: Agent,
     files: &[PlannedFile],
-    own_root_model: bool,
     previous: &LastAppliedAgent,
 ) -> Result<(JsonValue, Vec<String>), OperationError> {
+    let config = &input.config;
+    let own_root_model = input.own_root_model;
+    if kind == Agent::Dsh {
+        let dsh = input.dsh.as_ref().ok_or_else(sidecar_create_failed)?;
+        let encoded =
+            serde_json::to_string(&dsh.normalized()).map_err(|_| sidecar_create_failed())?;
+        let value = decode_value(encoded.as_bytes()).map_err(|_| sidecar_create_failed())?;
+        let mut owned = super::render::dsh_owned_paths(dsh);
+        owned.sort();
+        owned.dedup();
+        return Ok((value, owned));
+    }
     let encoded = config_to_value(config).map_err(|_| sidecar_create_failed())?;
     let object = encoded.as_object().ok_or_else(sidecar_create_failed)?;
     let section = object
@@ -259,6 +287,7 @@ fn sidecar_section(
         .cloned()
         .ok_or_else(sidecar_create_failed)?;
     let mut owned = match kind {
+        Agent::Dsh => unreachable!("dsh sections are built above"),
         Agent::Claude => config
             .claude
             .as_ref()
@@ -498,4 +527,183 @@ fn sidecar_create_failed() -> OperationError {
         ErrorCode::ModelStateInvalid,
         "Agent model state could not be created",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn absolute(name: &str) -> String {
+        std::env::temp_dir()
+            .join(name)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn file(role: &str, name: &str) -> LastAppliedFile {
+        LastAppliedFile {
+            role: role.to_owned(),
+            path: absolute(name),
+            revision_mac: "mac".to_owned(),
+        }
+    }
+
+    fn agent(files: Vec<LastAppliedFile>) -> LastAppliedAgent {
+        LastAppliedAgent {
+            model_config: JsonValue::String("section".to_owned()),
+            files,
+            owned_paths: Vec::new(),
+        }
+    }
+
+    fn state(agents: Vec<(Agent, LastAppliedAgent)>) -> LastAppliedState {
+        LastAppliedState {
+            version: 1,
+            key_generation: "generation".to_owned(),
+            agents: agents.into_iter().collect(),
+        }
+    }
+
+    #[test]
+    fn sidecar_accepts_four_agents() {
+        let value = state(vec![
+            (Agent::Claude, agent(vec![file("config", "claude.json")])),
+            (
+                Agent::OpenCode,
+                agent(vec![file("config", "opencode.json")]),
+            ),
+            (
+                Agent::Codex,
+                agent(vec![
+                    file("config", "codex.toml"),
+                    file("auth", "codex-auth.json"),
+                ]),
+            ),
+            (
+                Agent::Dsh,
+                agent(vec![
+                    file("config", "desktop.patch.yml"),
+                    file("config", "tui.patch.yml"),
+                    file("auth", "credentials.yaml"),
+                ]),
+            ),
+        ]);
+        assert!(validate_sidecar_state(&value, "generation").is_ok());
+    }
+
+    #[test]
+    fn sidecar_agent_count_is_bounded_by_the_enum() {
+        // The state map is keyed by `Agent`, so the recorded agent count can
+        // never exceed the four known targets.
+        let value = state(vec![
+            (Agent::Claude, agent(vec![file("config", "claude.json")])),
+            (
+                Agent::OpenCode,
+                agent(vec![file("config", "opencode.json")]),
+            ),
+            (
+                Agent::Codex,
+                agent(vec![
+                    file("config", "codex.toml"),
+                    file("auth", "codex-auth.json"),
+                ]),
+            ),
+            (
+                Agent::Dsh,
+                agent(vec![
+                    file("config", "desktop.patch.yml"),
+                    file("auth", "credentials.yaml"),
+                ]),
+            ),
+        ]);
+        assert_eq!(value.agents.len(), 4);
+        assert!(validate_sidecar_state(&value, "generation").is_ok());
+    }
+
+    #[test]
+    fn dsh_section_needs_one_auth_and_at_least_one_config() {
+        let no_auth = state(vec![(
+            Agent::Dsh,
+            agent(vec![file("config", "desktop.patch.yml")]),
+        )]);
+        assert!(validate_sidecar_state(&no_auth, "generation").is_err());
+
+        let no_config = state(vec![(
+            Agent::Dsh,
+            agent(vec![file("auth", "credentials.yaml")]),
+        )]);
+        assert!(validate_sidecar_state(&no_config, "generation").is_err());
+
+        let two_auth = state(vec![(
+            Agent::Dsh,
+            agent(vec![
+                file("config", "desktop.patch.yml"),
+                file("auth", "credentials.yaml"),
+                file("auth", "other.yaml"),
+            ]),
+        )]);
+        assert!(validate_sidecar_state(&two_auth, "generation").is_err());
+
+        let duplicate_path = state(vec![(
+            Agent::Dsh,
+            agent(vec![
+                file("config", "desktop.patch.yml"),
+                file("config", "desktop.patch.yml"),
+                file("auth", "credentials.yaml"),
+            ]),
+        )]);
+        assert!(validate_sidecar_state(&duplicate_path, "generation").is_err());
+
+        let unknown_role = state(vec![(
+            Agent::Dsh,
+            agent(vec![
+                file("config", "desktop.patch.yml"),
+                file("state", "credentials.yaml"),
+            ]),
+        )]);
+        assert!(validate_sidecar_state(&unknown_role, "generation").is_err());
+    }
+
+    #[test]
+    fn dsh_sidecar_section_records_the_route_and_reference() {
+        let config = super::super::dsh::DshConfig {
+            profiles: vec!["desktop".into()],
+            route_key: "codeasier-router".into(),
+            api_key_env: "CODEASIER_KEY".into(),
+            api: "openai-responses".into(),
+            models: vec![super::super::dsh::DshModel {
+                id: "model-a".into(),
+                name: None,
+                context_window: 1000,
+                max_tokens: 100,
+                input: vec!["text".into()],
+            }],
+        };
+        let input = super::super::render::RenderInput {
+            dsh: Some(config.clone()),
+            ..Default::default()
+        };
+        let (value, owned) = sidecar_section(&input, Agent::Dsh, &[], &LastAppliedAgent::default())
+            .expect("section");
+        assert_eq!(
+            owned,
+            vec![
+                "config.providers.codeasier-router".to_owned(),
+                "refs.CODEASIER_KEY".to_owned(),
+            ]
+        );
+        let bytes = canonical_value(&value).expect("canonical");
+        let decoded: super::super::dsh::DshConfig =
+            serde_json::from_slice(&bytes).expect("dsh config round-trips");
+        assert_eq!(decoded, config.normalized());
+    }
+
+    #[test]
+    fn shared_agents_still_reject_duplicate_roles() {
+        let duplicate = state(vec![(
+            Agent::Claude,
+            agent(vec![file("config", "a.json"), file("config", "b.json")]),
+        )]);
+        assert!(validate_sidecar_state(&duplicate, "generation").is_err());
+    }
 }

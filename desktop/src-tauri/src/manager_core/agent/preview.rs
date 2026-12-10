@@ -39,6 +39,7 @@ pub fn build_plan(
     if input.config.claude.is_none()
         && input.config.opencode.is_none()
         && input.config.codex.is_none()
+        && input.dsh.is_none()
     {
         return Err(OperationError::new(
             ErrorCode::InvalidParams,
@@ -86,6 +87,7 @@ pub fn build_plan(
                 ));
             }
             match item.kind {
+                Agent::Dsh => plan_dsh(signer, state, &input)?,
                 Agent::Claude => plan_claude(signer, state, &input, &sidecar)?,
                 Agent::OpenCode => plan_opencode(signer, state, &input)?,
                 Agent::Codex => plan_codex(signer, state, &input, &sidecar)?,
@@ -131,6 +133,12 @@ fn plan_rebuild(signer: &TokenSigner, state: &State) -> Result<Vec<PlannedFile>,
             Operation::Create
         };
         let render = match (state.agent, recovery.role.as_str()) {
+            (Agent::Dsh, _) => {
+                return Err(OperationError::new(
+                    ErrorCode::ConfigInvalid,
+                    "dsh configuration is not available",
+                ));
+            }
             (Agent::Claude, _) => FileRender::ClaudeFragment,
             (Agent::OpenCode, _) => FileRender::OpenCodeFragment,
             (Agent::Codex, "config") => FileRender::CodexFragment,
@@ -302,6 +310,137 @@ fn plan_claude(
         syntax_invalid: false,
         scope: JournalScope::Agent,
     }])
+}
+
+const DSH_PATCH_WARNING: &str =
+    "only the selected dsh profiles are modified; a launcher overlay cannot be inspected";
+const DSH_CREDENTIALS_WARNING: &str =
+    "the managed credential reference is replaced; other references are preserved";
+
+/// One managed dsh route: a patch per selected profile plus the harness-level
+/// credentials document. dsh has no rebuild mode: every write splices the
+/// existing documents so untouched bytes survive.
+fn plan_dsh(
+    signer: &TokenSigner,
+    state: &State,
+    input: &RenderInput,
+) -> Result<Vec<PlannedFile>, OperationError> {
+    let config = input.dsh.as_ref().ok_or_else(|| {
+        OperationError::new(
+            ErrorCode::ModelConfigInvalid,
+            "dsh configuration is required",
+        )
+    })?;
+    config.validate().map_err(|_| {
+        OperationError::new(
+            ErrorCode::ModelConfigInvalid,
+            "dsh configuration is invalid",
+        )
+    })?;
+    let detail = state.dsh.as_ref().ok_or_else(|| {
+        OperationError::new(ErrorCode::ConfigInvalid, "dsh target paths are unavailable")
+    })?;
+    if detail.home_patch_overrides {
+        return Err(OperationError::new(
+            ErrorCode::ConfigInvalid,
+            "dsh profile patches are overridden by the home patch",
+        ));
+    }
+    let mut files = Vec::with_capacity(config.profiles.len() + 1);
+    for profile in &config.profiles {
+        let path = detail
+            .profiles
+            .iter()
+            .find(|candidate| &candidate.name == profile)
+            .map(|candidate| candidate.patch_path.clone())
+            .ok_or_else(|| {
+                OperationError::new(
+                    ErrorCode::ConfigInvalid,
+                    "a selected dsh profile is not installed",
+                )
+            })?;
+        files.push(dsh_file(
+            signer,
+            &path,
+            "config",
+            false,
+            &[
+                "every other patch entry",
+                "every other provider route",
+                "comments and formatting",
+            ],
+            DSH_PATCH_WARNING,
+        )?);
+    }
+    files.push(dsh_file(
+        signer,
+        &detail.credentials_path,
+        "auth",
+        true,
+        &[
+            "version",
+            "records",
+            "other references",
+            "comments and formatting",
+        ],
+        DSH_CREDENTIALS_WARNING,
+    )?);
+    Ok(files)
+}
+
+fn dsh_file(
+    signer: &TokenSigner,
+    path: &str,
+    role: &str,
+    contains_api_key: bool,
+    preserves: &[&str],
+    warning: &str,
+) -> Result<PlannedFile, OperationError> {
+    ensure_writable(path)?;
+    let (revision, content, mode) =
+        read_keyed_revision(signer, Path::new(path), REVISION_CONTEXT_AGENT_FILE).map_err(
+            |_| OperationError::new(ErrorCode::ConfigInvalid, "dsh configuration cannot be read"),
+        )?;
+    let document = String::from_utf8(content.clone()).map_err(|_| {
+        OperationError::new(
+            ErrorCode::ConfigInvalid,
+            "dsh configuration is not valid UTF-8",
+        )
+    })?;
+    let operation = if revision.exists {
+        Operation::Replace
+    } else {
+        Operation::Create
+    };
+    Ok(PlannedFile {
+        agent: Some(Agent::Dsh),
+        mode: ConfigMode::Merge,
+        format: Format::Yaml,
+        source_path: path.to_owned(),
+        target_path: path.to_owned(),
+        operation,
+        contains_api_key,
+        preserves: preserves.iter().map(|value| (*value).to_owned()).collect(),
+        warning: warning.to_owned(),
+        source_revision: revision.clone(),
+        target_revision: revision.clone(),
+        source_content: content,
+        source_mode: mode,
+        target_mode: mode,
+        backup_required: revision.exists,
+        backup_source: path.to_owned(),
+        backup_path: String::new(),
+        restore_from: path.to_owned(),
+        render: Some(if role == "auth" {
+            FileRender::DshCredentials { document }
+        } else {
+            FileRender::DshPatch { document }
+        }),
+        role: role.to_owned(),
+        companion_exists: false,
+        syntax_invalid: false,
+        scope: JournalScope::Agent,
+    })
 }
 
 fn plan_opencode(
@@ -691,6 +830,23 @@ fn inspect_ownership(signer: &TokenSigner, plan: &mut WritePlan) -> Result<(), O
                     }
                 }
                 Agent::Codex => {}
+                Agent::Dsh => {
+                    if let Some(config) = plan.input.dsh.as_ref() {
+                        let text = String::from_utf8_lossy(&file.source_content).into_owned();
+                        let (present, owned) = if file.role == "auth" {
+                            (
+                                super::dsh::has_ref(&text, &config.api_key_env).unwrap_or(false),
+                                format!("refs.{}", config.api_key_env),
+                            )
+                        } else {
+                            (
+                                super::dsh::has_route(&text, &config.route_key).unwrap_or(false),
+                                format!("config.providers.{}", config.route_key),
+                            )
+                        };
+                        collision = present && !previous_owned.iter().any(|path| path == &owned);
+                    }
+                }
             }
             if collision {
                 if item.kind != Agent::Claude {
@@ -897,4 +1053,213 @@ pub fn without_recovery_reason(
         .copied()
         .filter(|value| *value != remove)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::dsh::{DshConfig, DshModel};
+    use super::super::modelconfig::Config;
+    use super::super::types::{DshProfileState, DshState};
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    const EXISTING_PATCH: &str = "# keep me\n- id: other-entry\n  config:\n    providers:\n      keep-route:\n        api: openai-responses\n- id: llm-pi-ai\n  config:\n    providers:\n      keep-route:\n        api: openai-responses\n";
+
+    const EXISTING_CREDENTIALS: &str =
+        "version: 1\nrefs:\n  OTHER_KEY: other-value\nrecords:\n  scope/id:\n    tag: value\n";
+
+    fn dsh_config(profiles: &[&str]) -> DshConfig {
+        DshConfig {
+            profiles: profiles.iter().map(|value| (*value).to_owned()).collect(),
+            route_key: "codeasier-router".into(),
+            api_key_env: "CODEASIER_KEY".into(),
+            api: "openai-responses".into(),
+            models: vec![DshModel {
+                id: "model-a".into(),
+                name: None,
+                context_window: 1000,
+                max_tokens: 100,
+                input: vec!["text".into()],
+            }],
+        }
+    }
+
+    fn dsh_input(config: DshConfig) -> RenderInput {
+        RenderInput {
+            config: Config {
+                version: 1,
+                claude: None,
+                opencode: None,
+                codex: None,
+            },
+            router_base_url: "http://127.0.0.1:19099".into(),
+            api_base_url: "http://127.0.0.1:19099/v1".into(),
+            key: "secret".into(),
+            own_root_model: false,
+            dsh: Some(config),
+        }
+    }
+
+    fn dsh_state(
+        home: &Path,
+        profiles: &[(&str, String)],
+        credentials: &str,
+        overrides: bool,
+    ) -> State {
+        State {
+            agent: Agent::Dsh,
+            name: "dsh".into(),
+            detected: true,
+            command: String::new(),
+            path: home.to_string_lossy().into_owned(),
+            auth_path: credentials.to_owned(),
+            format: Format::Yaml,
+            exists: true,
+            writable: true,
+            configured: false,
+            invalid: false,
+            migratable: false,
+            recovery: Default::default(),
+            cleanup: Default::default(),
+            path_overridden: false,
+            dsh: Some(DshState {
+                home: home.to_string_lossy().into_owned(),
+                credentials_path: credentials.to_owned(),
+                home_patch_path: home.join("cordis.patch.yml").to_string_lossy().into_owned(),
+                home_patch_overrides: overrides,
+                profiles: profiles
+                    .iter()
+                    .map(|(name, path)| DshProfileState {
+                        name: (*name).to_owned(),
+                        patch_path: path.clone(),
+                        exists: true,
+                        writable: true,
+                        configured: false,
+                        invalid: false,
+                        reasons: Vec::new(),
+                    })
+                    .collect(),
+            }),
+        }
+    }
+
+    fn temp_home() -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("mtls-dsh-plan-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(path: &Path, content: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn dsh_plan_writes_one_patch_per_profile_and_one_credentials_file() {
+        let home = temp_home();
+        let patch = home.join("profiles/desktop/cordis.patch.yml");
+        let credentials = home.join(".credentials.yaml");
+        write(&patch, EXISTING_PATCH);
+        write(&credentials, EXISTING_CREDENTIALS);
+        let signer = TokenSigner::new(&[7u8; 32], "generation").unwrap();
+        let state = dsh_state(
+            &home,
+            &[("desktop", patch.to_string_lossy().into_owned())],
+            &credentials.to_string_lossy(),
+            false,
+        );
+        let input = dsh_input(dsh_config(&["desktop"]));
+
+        let files = plan_dsh(&signer, &state, &input).expect("dsh plan");
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].role, "config");
+        assert_eq!(files[0].format, Format::Yaml);
+        assert_eq!(files[0].operation, Operation::Replace);
+        assert!(!files[0].contains_api_key);
+        assert!(files[0].backup_required);
+        assert_eq!(files[1].role, "auth");
+        assert!(files[1].contains_api_key);
+        assert_eq!(files[1].agent, Some(Agent::Dsh));
+
+        let patch_output = String::from_utf8(files[0].output(&input, "secret").unwrap()).unwrap();
+        assert!(patch_output.contains("codeasier-router:"));
+        assert!(patch_output.contains("apiKeyEnv: \"CODEASIER_KEY\""));
+        // openai-responses derives the /v1 origin form.
+        assert!(patch_output.contains("baseURL: \"http://127.0.0.1:19099/v1\""));
+        assert!(patch_output.contains("- id: \"model-a\""));
+        // Untouched bytes survive.
+        assert!(patch_output.contains("# keep me"));
+        assert!(patch_output.contains("- id: other-entry"));
+        assert!(patch_output.contains("keep-route:"));
+
+        let credentials_output =
+            String::from_utf8(files[1].output(&input, "secret").unwrap()).unwrap();
+        assert!(credentials_output.contains("CODEASIER_KEY: \"secret\""));
+        assert!(credentials_output.contains("OTHER_KEY: other-value"));
+        assert!(credentials_output.contains("records:"));
+    }
+
+    #[test]
+    fn dsh_plan_creates_a_missing_patch_without_a_backup() {
+        let home = temp_home();
+        let patch = home.join("profiles/desktop/cordis.patch.yml");
+        let credentials = home.join(".credentials.yaml");
+        write(&credentials, EXISTING_CREDENTIALS);
+        let signer = TokenSigner::new(&[7u8; 32], "generation").unwrap();
+        let state = dsh_state(
+            &home,
+            &[("desktop", patch.to_string_lossy().into_owned())],
+            &credentials.to_string_lossy(),
+            false,
+        );
+        let input = dsh_input(dsh_config(&["desktop"]));
+
+        let files = plan_dsh(&signer, &state, &input).expect("dsh plan");
+        assert_eq!(files[0].operation, Operation::Create);
+        assert!(!files[0].backup_required);
+        let patch_output = String::from_utf8(files[0].output(&input, "secret").unwrap()).unwrap();
+        assert!(patch_output.contains("- id: llm-pi-ai"));
+    }
+
+    #[test]
+    fn dsh_plan_refuses_overrides_and_uninstalled_profiles() {
+        let home = temp_home();
+        let patch = home.join("profiles/desktop/cordis.patch.yml");
+        let credentials = home.join(".credentials.yaml");
+        write(&patch, EXISTING_PATCH);
+        write(&credentials, EXISTING_CREDENTIALS);
+        let signer = TokenSigner::new(&[7u8; 32], "generation").unwrap();
+        let input = dsh_input(dsh_config(&["desktop"]));
+
+        let overridden = dsh_state(
+            &home,
+            &[("desktop", patch.to_string_lossy().into_owned())],
+            &credentials.to_string_lossy(),
+            true,
+        );
+        assert!(plan_dsh(&signer, &overridden, &input).is_err());
+
+        let missing = dsh_state(
+            &home,
+            &[("desktop", patch.to_string_lossy().into_owned())],
+            &credentials.to_string_lossy(),
+            false,
+        );
+        let unknown = dsh_input(dsh_config(&["nope"]));
+        assert!(plan_dsh(&signer, &missing, &unknown).is_err());
+    }
+
+    #[test]
+    fn dsh_plan_requires_a_dsh_configuration() {
+        let home = temp_home();
+        let credentials = home.join(".credentials.yaml");
+        write(&credentials, EXISTING_CREDENTIALS);
+        let signer = TokenSigner::new(&[7u8; 32], "generation").unwrap();
+        let state = dsh_state(&home, &[], &credentials.to_string_lossy(), false);
+        let mut input = dsh_input(dsh_config(&["desktop"]));
+        input.dsh = None;
+        assert!(plan_dsh(&signer, &state, &input).is_err());
+    }
 }

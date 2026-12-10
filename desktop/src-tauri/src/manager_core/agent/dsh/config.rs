@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::constants::{
     is_catalog_provider_id, is_supported_modality, is_supported_protocol, valid_credential_ref,
     valid_model_id, valid_model_name, valid_profile_name, valid_route_key, MAX_MODELS,
-    MAX_PROFILES, MAX_TOKENS,
+    MAX_PROFILES, MAX_SELECTED_PROFILES, MAX_TOKENS,
 };
 use crate::manager_core::agent::modelconfig::ValidationError;
 
@@ -47,6 +47,12 @@ impl DshConfig {
         }
         if self.profiles.len() > MAX_PROFILES {
             return Err(invalid("dsh.profiles", "too many profiles"));
+        }
+        if self.profiles.len() > MAX_SELECTED_PROFILES {
+            return Err(invalid(
+                "dsh.profiles",
+                "too many profiles for one managed route",
+            ));
         }
         let mut seen_profiles = std::collections::BTreeSet::new();
         for profile in &self.profiles {

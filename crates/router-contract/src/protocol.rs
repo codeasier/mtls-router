@@ -271,6 +271,29 @@ pub struct AgentModelsParams {
     pub probe: bool,
 }
 
+/// Rust-only dsh route configuration. Never part of the shared `model_config`
+/// v1 document: the frozen Go manager has no dsh target at all.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DshModelParams {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub context_window: u64,
+    pub max_tokens: u64,
+    pub input: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DshParams {
+    pub profiles: Vec<String>,
+    pub route_key: String,
+    pub api_key_env: String,
+    pub api: String,
+    pub models: Vec<DshModelParams>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentConfigParams {
@@ -279,6 +302,8 @@ pub struct AgentConfigParams {
     pub modes: std::collections::HashMap<String, String>,
     pub catalog_token: String,
     pub model_config: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsh: Option<DshParams>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -295,6 +320,8 @@ pub struct AgentWriteParams {
     pub approve_managed_overwrite: Option<bool>,
     pub approve_codex_auth_change: Option<bool>,
     pub api_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsh: Option<DshParams>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

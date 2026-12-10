@@ -382,6 +382,33 @@ pub fn has_route(document: &str, route_key: &str) -> Result<bool, DshEditError> 
     Ok(route_keys.iter().any(|key| key.name == route_key))
 }
 
+/// Route keys declared under the managed entry's `config.providers`.
+///
+/// Detection uses this to tell "a pi-ai route exists" from "the patch document
+/// exists"; it never proves the route is the one this manager wrote.
+pub fn route_keys(document: &str) -> Result<Vec<String>, DshEditError> {
+    let lines = split_lines(document);
+    let parsed = rows(&lines)?;
+    let Some(row) = target_row(&parsed, &lines)? else {
+        return Ok(Vec::new());
+    };
+    let Some(config_key) = row.key("config") else {
+        return Ok(Vec::new());
+    };
+    require_block_key(config_key)?;
+    let (config_indent, config_keys, _) =
+        block_keys(&lines, config_key.line, row.end, row.key_indent)?;
+    let Some(config_indent) = config_indent else {
+        return Ok(Vec::new());
+    };
+    let Some(providers_key) = config_keys.iter().find(|key| key.name == "providers") else {
+        return Ok(Vec::new());
+    };
+    require_block_key(providers_key)?;
+    let (_, routes, _) = block_keys(&lines, providers_key.line, row.end, config_indent)?;
+    Ok(routes.into_iter().map(|key| key.name).collect())
+}
+
 /// Whether a patch document defines `llm-pi-ai` configuration. Used for the
 /// home patch: dsh itself refuses profile edits when the home patch overrides
 /// the same entry.

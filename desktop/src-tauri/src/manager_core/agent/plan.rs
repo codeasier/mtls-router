@@ -153,6 +153,14 @@ pub enum FileRender {
         root: Option<Map<String, Value>>,
     },
     CodexAuthFragment,
+    /// Merge a managed route into an existing dsh profile patch.
+    DshPatch {
+        document: String,
+    },
+    /// Merge the managed credential reference into the dsh credentials document.
+    DshCredentials {
+        document: String,
+    },
     Static(Vec<u8>),
 }
 
@@ -206,9 +214,30 @@ impl FileRender {
             ),
             Self::CodexAuth { root } => render_codex_auth_fragment(key, root.as_ref()),
             Self::CodexAuthFragment => render_codex_auth_fragment(key, None),
+            Self::DshPatch { document } => {
+                let config = input.dsh.as_ref().ok_or_else(missing_section)?;
+                let base_url = super::dsh::base_url_for(&input.router_base_url, &config.api)
+                    .map_err(|_| dsh_render_failed())?;
+                super::dsh::upsert_route(document, config, &base_url)
+                    .map(String::into_bytes)
+                    .map_err(|_| dsh_render_failed())
+            }
+            Self::DshCredentials { document } => {
+                let config = input.dsh.as_ref().ok_or_else(missing_section)?;
+                super::dsh::upsert_ref(document, &config.api_key_env, key)
+                    .map(String::into_bytes)
+                    .map_err(|_| dsh_render_failed())
+            }
             Self::Static(content) => Ok(content.clone()),
         }
     }
+}
+
+fn dsh_render_failed() -> OperationError {
+    OperationError::new(
+        ErrorCode::ModelConfigInvalid,
+        "dsh configuration could not be rendered",
+    )
 }
 
 fn missing_section() -> OperationError {
@@ -426,6 +455,7 @@ pub struct PreviewRequest {
     pub modes: HashMap<Agent, ConfigMode>,
     pub catalog_token: String,
     pub model_config: Vec<u8>,
+    pub dsh: Option<super::dsh::DshConfig>,
 }
 
 #[derive(Clone, Debug)]
@@ -439,6 +469,7 @@ pub struct WriteRequest {
     pub model_config: Vec<u8>,
     pub approve_managed_overwrite: bool,
     pub approve_codex_auth_change: bool,
+    pub dsh: Option<super::dsh::DshConfig>,
 }
 
 #[derive(Clone, Debug)]
@@ -501,6 +532,7 @@ pub fn agent_name(kind: Agent) -> &'static str {
         Agent::Claude => "Claude Code",
         Agent::OpenCode => "opencode",
         Agent::Codex => "Codex",
+        Agent::Dsh => "dsh",
     }
 }
 
@@ -586,6 +618,8 @@ pub fn managed_namespace(kind: Agent, role: &str) -> &'static str {
         Agent::OpenCode => "/provider/mtls-router",
         Agent::Codex if role == "auth" => "/auth",
         Agent::Codex => "model_providers.mtls-router",
+        Agent::Dsh if role == "auth" => "/refs",
+        Agent::Dsh => "/config/providers",
     }
 }
 

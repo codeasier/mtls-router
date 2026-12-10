@@ -419,7 +419,7 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
     if claims.version != TOKEN_VERSION
         || claims.canonicalization != CANONICALIZATION_JCS1
         || claims.agent_plans.is_empty()
-        || claims.agent_plans.len() > 3
+        || claims.agent_plans.len() > 4
         || claims.canonical_config.is_empty()
         || claims.files.len() > 16
     {
@@ -441,13 +441,13 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
         return Err(TokenError::Invalid);
     }
     let mut planned = HashMap::new();
-    let mut files_by_agent: HashMap<Agent, HashMap<String, RevisionFile>> = HashMap::new();
+    let mut files_by_agent: HashMap<Agent, Vec<RevisionFile>> = HashMap::new();
     for plan in &claims.agent_plans {
         if planned.contains_key(&plan.agent) || (plan.mode != "merge" && plan.mode != "rebuild") {
             return Err(TokenError::Invalid);
         }
         planned.insert(plan.agent, true);
-        files_by_agent.insert(plan.agent, HashMap::new());
+        files_by_agent.insert(plan.agent, Vec::new());
     }
     let mut seen_files = HashMap::new();
     for file in &claims.files {
@@ -460,7 +460,10 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
         if !planned.contains_key(&file.agent)
             || seen_files.contains_key(&identity)
             || (file.role != "config" && file.role != "auth")
-            || (file.format != "json" && file.format != "jsonc" && file.format != "toml")
+            || (file.format != "json"
+                && file.format != "jsonc"
+                && file.format != "toml"
+                && file.format != "yaml")
             || (file.operation != "create" && file.operation != "replace")
             || !valid_token_field(&file.source_path)
             || !valid_token_field(&file.target_path)
@@ -479,16 +482,21 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
             return Err(TokenError::Invalid);
         }
         seen_files.insert(identity, true);
-        let slots = files_by_agent
+        let files = files_by_agent
             .get_mut(&file.agent)
             .ok_or(TokenError::Invalid)?;
-        if slots.contains_key(&file.role) {
+        let duplicate_role = files.iter().any(|existing| existing.role == file.role);
+        if duplicate_role && file.agent != Agent::Dsh {
             return Err(TokenError::Invalid);
         }
-        slots.insert(file.role.clone(), file.clone());
+        if duplicate_role && file.role != "config" {
+            return Err(TokenError::Invalid);
+        }
+        files.push(file.clone());
     }
     for (agent, files) in &files_by_agent {
-        let config = files.get("config");
+        let config = files.iter().find(|file| file.role == "config");
+        let auth = files.iter().find(|file| file.role == "auth");
         match agent {
             Agent::Claude => {
                 if config.is_none()
@@ -509,7 +517,6 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
                 }
             }
             Agent::Codex => {
-                let auth = files.get("auth");
                 if config.is_none()
                     || auth.is_none()
                     || files.len() != 2
@@ -525,6 +532,20 @@ fn validate_revision_claims(claims: &RevisionClaims) -> Result<(), TokenError> {
                             file.companion_exists != config.source_revision.exists
                         })
                     })
+                {
+                    return Err(TokenError::Invalid);
+                }
+            }
+            Agent::Dsh => {
+                let config_count = files.iter().filter(|file| file.role == "config").count();
+                let auth_count = files.iter().filter(|file| file.role == "auth").count();
+                if config_count == 0
+                    || auth_count != 1
+                    || files.len() != config_count + auth_count
+                    || files.len() > crate::manager_core::agent::dsh::dsh_max_files()
+                    || files
+                        .iter()
+                        .any(|file| file.format != "yaml" || file.companion_exists)
                 {
                     return Err(TokenError::Invalid);
                 }

@@ -12,13 +12,14 @@ use serde_json::{json, Value};
 use crate::protocol::{
     deadline, APIKeyUsageModel, APIKeyUsageParams, APIKeyUsageProviderQuota, APIKeyUsageQuota,
     APIKeyUsageResult, APIKeyUsageSummary, AgentCleanupParams, AgentCleanupWriteParams,
-    AgentConfigParams, AgentModelsParams, AgentWriteParams, DiagnosticsResult, ErrorCode,
-    ForceTerminateOccupantParams, ManagerInfoResult, Method, ProtocolError, Request, Response,
-    RouterHealthResult, RouterLogsParams, RouterLogsResult, RouterOwner, RouterStartParams,
-    RouterStatusResult, RouterVersionResult,
+    AgentConfigParams, AgentModelsParams, AgentWriteParams, DiagnosticsResult, DshParams,
+    ErrorCode, ForceTerminateOccupantParams, ManagerInfoResult, Method, ProtocolError, Request,
+    Response, RouterHealthResult, RouterLogsParams, RouterLogsResult, RouterOwner,
+    RouterStartParams, RouterStatusResult, RouterVersionResult,
 };
 use crate::redaction::{bound_text, sanitize_text, MAX_DIAGNOSTICS_SIZE};
 
+use super::agent::dsh::{DshConfig, DshModel};
 use super::agent::{
     isolated_service, validate_refreshed_models, AgentService, ConfigMode, PreviewRequest,
     TrustedCatalog, WriteRequest,
@@ -718,6 +719,7 @@ impl<B: Backend> Manager<B> {
                 "model_config": serde_json::from_slice::<Value>(&result.existing.model_config).unwrap_or(json!({})),
                 "unavailable_models": result.existing.unavailable_models,
                 "drifted_agents": result.existing.drifted_agents,
+                "dsh": result.existing.dsh,
             },
             "preset": {
                 "model_config": serde_json::from_slice::<Value>(&result.preset.model_config).unwrap_or(json!({})),
@@ -746,9 +748,10 @@ impl<B: Backend> Manager<B> {
         )?;
         let raw = serde_json::to_vec(&request.model_config)
             .map_err(|_| invalid_params("model_config must be a bounded JSON object"))?;
+        let dsh = dsh_config(request.dsh.as_ref())?;
         let result = self
             .agent
-            .render(&selected, &request.catalog_token, &raw, None)
+            .render(&selected, &request.catalog_token, &raw, dsh, None)
             .map_err(map_agent_error)?;
         Ok(json!({
             "model_config": serde_json::from_slice::<Value>(&result.model_config).unwrap_or(json!({})),
@@ -780,6 +783,7 @@ impl<B: Backend> Manager<B> {
                     modes,
                     catalog_token: request.catalog_token,
                     model_config: raw,
+                    dsh: dsh_config(request.dsh.as_ref())?,
                 },
                 None,
             )
@@ -827,6 +831,7 @@ impl<B: Backend> Manager<B> {
             model_config: raw.clone(),
             approve_managed_overwrite: request.approve_managed_overwrite.unwrap_or(false),
             approve_codex_auth_change: request.approve_codex_auth_change.unwrap_or(false),
+            dsh: dsh_config(request.dsh.as_ref())?,
         };
         self.agent
             .validate_preview(&write_request, None)
@@ -946,6 +951,34 @@ fn map_usage(snapshot: &crate::manager_core::apikeyusage::Snapshot) -> APIKeyUsa
             })
             .collect(),
     }
+}
+
+/// Convert the wire dsh parameters into the Rust-only route configuration.
+fn dsh_config(params: Option<&DshParams>) -> Result<Option<DshConfig>, ProtocolError> {
+    let Some(params) = params else {
+        return Ok(None);
+    };
+    let config = DshConfig {
+        profiles: params.profiles.clone(),
+        route_key: params.route_key.clone(),
+        api_key_env: params.api_key_env.clone(),
+        api: params.api.clone(),
+        models: params
+            .models
+            .iter()
+            .map(|model| DshModel {
+                id: model.id.clone(),
+                name: model.name.clone(),
+                context_window: model.context_window,
+                max_tokens: model.max_tokens,
+                input: model.input.clone(),
+            })
+            .collect(),
+    };
+    config.validate().map_err(|error| {
+        invalid_params(&format!("dsh configuration is invalid: {}", error.rule))
+    })?;
+    Ok(Some(config))
 }
 
 fn parse_agents(

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
@@ -64,6 +64,8 @@ pub struct RenderInput {
     pub api_base_url: String,
     pub key: String,
     pub own_root_model: bool,
+    /// Rust-only dsh route configuration; never part of the shared v1 `Config`.
+    pub dsh: Option<super::dsh::DshConfig>,
 }
 
 impl Default for RenderInput {
@@ -79,6 +81,7 @@ impl Default for RenderInput {
             api_base_url: String::new(),
             key: REDACTED_API_KEY.to_owned(),
             own_root_model: false,
+            dsh: None,
         }
     }
 }
@@ -108,6 +111,54 @@ pub fn render_fragments(
             ));
         }
         let rendered = match kind {
+            Agent::Dsh => {
+                let config = input.dsh.as_ref().ok_or_else(render_failed)?;
+                let detail = state.dsh.as_ref().ok_or_else(render_failed)?;
+                if detail.home_patch_overrides {
+                    return Err(OperationError::new(
+                        ErrorCode::ConfigInvalid,
+                        "dsh profile patches are overridden by the home patch",
+                    ));
+                }
+                let base_url = super::dsh::base_url_for(&input.router_base_url, &config.api)
+                    .map_err(|_| render_failed())?;
+                let mut rendered = Vec::with_capacity(config.profiles.len() + 1);
+                for profile in &config.profiles {
+                    let path = detail
+                        .profiles
+                        .iter()
+                        .find(|candidate| &candidate.name == profile)
+                        .map(|candidate| candidate.patch_path.clone())
+                        .ok_or_else(|| {
+                            OperationError::new(
+                                ErrorCode::ConfigInvalid,
+                                "a selected dsh profile is not installed",
+                            )
+                        })?;
+                    let document = read_dsh_document(&path)?;
+                    let content = super::dsh::upsert_route(&document, config, &base_url)
+                        .map_err(|error| dsh_edit_failed(&path, error))?;
+                    rendered.push(Fragment {
+                        agent: *kind,
+                        role: "config".into(),
+                        path,
+                        format: Format::Yaml,
+                        content,
+                    });
+                }
+                let path = detail.credentials_path.clone();
+                let document = read_dsh_document(&path)?;
+                let content = super::dsh::upsert_ref(&document, &config.api_key_env, &input.key)
+                    .map_err(|error| dsh_edit_failed(&path, error))?;
+                rendered.push(Fragment {
+                    agent: *kind,
+                    role: "auth".into(),
+                    path,
+                    format: Format::Yaml,
+                    content,
+                });
+                rendered
+            }
             Agent::Claude => {
                 let content = render_claude_fragment(
                     input.config.claude.as_ref().ok_or_else(render_failed)?,
@@ -866,6 +917,43 @@ fn json_from_serde(value: &Value) -> JsonValue {
     }
 }
 
+/// Current text of a dsh document; a missing file renders as an empty document
+/// so the first write creates it.
+pub fn read_dsh_document(path: &str) -> Result<String, OperationError> {
+    match super::detect::read_config(Path::new(path)) {
+        Ok(content) => String::from_utf8(content).map_err(|_| {
+            OperationError::new(
+                ErrorCode::ConfigInvalid,
+                "dsh configuration is not valid UTF-8",
+            )
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(_) => Err(OperationError::new(
+            ErrorCode::ConfigInvalid,
+            "dsh configuration cannot be read",
+        )),
+    }
+}
+
+pub fn dsh_edit_failed(path: &str, error: super::dsh::DshEditError) -> OperationError {
+    OperationError::new(
+        ErrorCode::ConfigInvalid,
+        "dsh configuration cannot be edited safely",
+    )
+    .with_details(path, error.rule())
+}
+
+/// Sidecar ownership paths for a managed dsh route.
+pub fn dsh_owned_paths(config: &super::dsh::DshConfig) -> Vec<String> {
+    let mut paths = vec![
+        format!("config.providers.{}", config.route_key),
+        format!("refs.{}", config.api_key_env),
+    ];
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
 fn render_failed() -> OperationError {
     OperationError::new(
         ErrorCode::ModelConfigInvalid,
@@ -910,6 +998,7 @@ pub fn path_only_state(
         recovery: Default::default(),
         cleanup: Default::default(),
         path_overridden: false,
+        dsh: None,
     }
 }
 
@@ -980,6 +1069,7 @@ mod tests {
             api_base_url: "http://127.0.0.1:19443/v1".into(),
             key: REDACTED_API_KEY.into(),
             own_root_model: true,
+            dsh: None,
         };
         let mut states = HashMap::new();
         // Must be absolute on every platform: `safe_display_path` rejects a

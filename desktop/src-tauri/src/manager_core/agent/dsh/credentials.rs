@@ -175,6 +175,24 @@ pub fn has_ref(document: &str, name: &str) -> Result<bool, DshEditError> {
     Ok(ref_keys.iter().any(|key| key.name == name))
 }
 
+/// Reference names declared under `refs:`.
+pub fn ref_names(document: &str) -> Result<Vec<String>, DshEditError> {
+    let lines = split_lines(document);
+    if lines.is_empty() {
+        return Ok(Vec::new());
+    }
+    let keys = root_keys(&lines)?;
+    require_version(&keys)?;
+    let Some(refs) = keys.iter().find(|key| key.name == REFS_KEY) else {
+        return Ok(Vec::new());
+    };
+    if !refs.raw_value.is_empty() {
+        return Err(DshEditError::new("unsupported_value_shape"));
+    }
+    let (_, ref_keys, _) = block_keys(&lines, refs.line, lines.len(), 0)?;
+    Ok(ref_keys.into_iter().map(|key| key.name).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

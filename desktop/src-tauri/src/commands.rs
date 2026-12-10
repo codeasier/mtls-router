@@ -128,6 +128,8 @@ pub struct AgentConfigRequest {
     pub catalog_token: String,
     pub model_config: ModelConfig,
     pub modes: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub dsh: Option<crate::protocol::DshParams>,
 }
 
 #[derive(Deserialize)]
@@ -141,6 +143,8 @@ pub struct AgentWriteRequest {
     pub approve_managed_overwrite: bool,
     pub approve_codex_auth_change: bool,
     pub approve_rebuild: Vec<String>,
+    #[serde(default)]
+    pub dsh: Option<crate::protocol::DshParams>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -163,6 +167,9 @@ pub struct AgentModelsExisting {
     pub model_config: Value,
     pub unavailable_models: HashMap<String, Vec<String>>,
     pub drifted_agents: Vec<String>,
+    /// Last applied dsh route; Rust-only, never part of the v1 document.
+    #[serde(default)]
+    pub dsh: Option<crate::protocol::DshParams>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -956,7 +963,7 @@ async fn agent_render_command(
         ));
     }
     validate_config_request(&request, model_flows).await?;
-    manager.call("agent.render", json!({ "agents": request.agents, "catalog_token": request.catalog_token, "model_config": request.model_config })).await
+    manager.call("agent.render", json!({ "agents": request.agents, "catalog_token": request.catalog_token, "model_config": request.model_config, "dsh": request.dsh })).await
 }
 
 #[tauri::command]
@@ -985,6 +992,7 @@ async fn agent_preview_command(
                 "modes": modes,
                 "catalog_token": request.catalog_token,
                 "model_config": request.model_config,
+                "dsh": request.dsh,
             }),
         )
         .await?;
@@ -1123,6 +1131,7 @@ async fn agent_write_command(
         "approve_codex_auth_change": request.approve_codex_auth_change,
         "modes": flow.modes.as_ref().expect("validated bound preview modes"),
         "approve_rebuild": request.approve_rebuild,
+        "dsh": request.dsh,
     });
     match manager
         .call_with_key("agent.write", params, current_key)
@@ -1443,14 +1452,14 @@ pub fn validate_log_limit(limit: u16) -> Result<()> {
 }
 
 pub fn validate_agents(agents: &[String]) -> Result<()> {
-    if agents.is_empty() || agents.len() > 3 {
+    if agents.is_empty() || agents.len() > 4 {
         return Err(CommandError::invalid_params(
-            "one to three Agents must be selected",
+            "one to four Agents must be selected",
         ));
     }
     let mut seen = std::collections::HashSet::new();
     if agents.iter().any(|agent| {
-        !matches!(agent.as_str(), "claude" | "opencode" | "codex") || !seen.insert(agent)
+        !matches!(agent.as_str(), "claude" | "opencode" | "codex" | "dsh") || !seen.insert(agent)
     }) {
         return Err(CommandError::invalid_params("Agent selection is invalid"));
     }
@@ -1458,7 +1467,7 @@ pub fn validate_agents(agents: &[String]) -> Result<()> {
 }
 
 fn validate_cleanup_agent(agent: &str) -> Result<()> {
-    if matches!(agent, "claude" | "opencode" | "codex") {
+    if matches!(agent, "claude" | "opencode" | "codex" | "dsh") {
         return Ok(());
     }
     Err(CommandError::invalid_params("Agent selection is invalid"))
@@ -1855,6 +1864,7 @@ mod tests {
             approve_managed_overwrite: false,
             approve_codex_auth_change: false,
             approve_rebuild: approval,
+            dsh: None,
         }
     }
 
@@ -2380,6 +2390,7 @@ mod tests {
             api_base_url: "http://127.0.0.1:19099/v1".into(),
             existing: AgentModelsExisting {
                 model_config: json!({}),
+                dsh: None,
                 unavailable_models: HashMap::new(),
                 drifted_agents: vec![],
             },
@@ -2402,6 +2413,7 @@ mod tests {
                 api_base_url: "http://127.0.0.1:19099/v1".into(),
                 existing: AgentModelsExisting {
                     model_config: json!({}),
+                    dsh: None,
                     unavailable_models: HashMap::new(),
                     drifted_agents: vec![],
                 },
@@ -2696,6 +2708,7 @@ mod tests {
                     catalog_token: "catalog".into(),
                     model_config: mixed_model_config(),
                     modes: Some(caller_modes.clone()),
+                    dsh: None,
                 },
                 &manager,
                 &flows,
@@ -2758,6 +2771,7 @@ mod tests {
                         catalog_token: "catalog".into(),
                         model_config: mixed_model_config(),
                         modes,
+                        dsh: None,
                     },
                     &manager,
                     &flows,
@@ -2803,6 +2817,7 @@ mod tests {
                         ("claude".into(), "rebuild".into()),
                         ("opencode".into(), "merge".into()),
                     ])),
+                    dsh: None,
                 },
                 &manager,
                 &flows,
@@ -2833,6 +2848,7 @@ mod tests {
                         ("claude".into(), "merge".into()),
                         ("opencode".into(), "merge".into()),
                     ])),
+                    dsh: None,
                 },
                 &manager,
                 &flows,
@@ -3083,6 +3099,7 @@ mod tests {
                     approve_managed_overwrite: false,
                     approve_codex_auth_change: false,
                     approve_rebuild: vec![],
+                    dsh: None,
                 },
                 &manager,
                 &flows,

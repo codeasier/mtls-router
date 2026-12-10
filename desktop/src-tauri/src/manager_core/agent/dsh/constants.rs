@@ -71,6 +71,21 @@ pub const CATALOG_PROVIDER_IDS: [&str; 43] = [
 ];
 
 pub const MAX_PROFILES: usize = 16;
+
+/// Profiles that may be selected for one managed route.
+///
+/// Bounded by the revision-token file cap that stays frozen against the Go
+/// manager: the three shared-v1 Agents contribute at most four files
+/// (claude 1 + opencode 1 + codex 2) and dsh contributes one file per selected
+/// profile plus one credentials document, so `4 + MAX_SELECTED_PROFILES + 1`
+/// must not exceed the 16-file cap.
+pub const MAX_SELECTED_PROFILES: usize = 11;
+
+/// Files one managed dsh route contributes: one profile patch per selected
+/// profile plus the harness-level credentials document.
+pub const fn dsh_max_files() -> usize {
+    MAX_SELECTED_PROFILES + 1
+}
 pub const MAX_PROFILE_NAME_BYTES: usize = 64;
 pub const MAX_ROUTE_KEY_BYTES: usize = 64;
 pub const MAX_REF_BYTES: usize = 64;

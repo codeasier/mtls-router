@@ -20,6 +20,9 @@ pub struct ModelsExisting {
     pub model_config: Vec<u8>,
     pub unavailable_models: HashMap<String, Vec<String>>,
     pub drifted_agents: Vec<String>,
+    /// Last applied dsh route, carried out of band because dsh has no shared
+    /// v1 section.
+    pub dsh: Option<super::dsh::DshConfig>,
 }
 
 impl ModelsExisting {
@@ -28,6 +31,7 @@ impl ModelsExisting {
             model_config: b"{}".to_vec(),
             unavailable_models: HashMap::new(),
             drifted_agents: Vec::new(),
+            dsh: None,
         }
     }
 }
@@ -73,6 +77,29 @@ pub fn discover_existing(
     };
     let (last_applied, _, _, _) = read_sidecar(signer, state_dir, generation)?;
     for kind in selected {
+        if *kind == Agent::Dsh {
+            // dsh is never read back from disk: only what this manager last
+            // applied is reported, and a changed file is reported as drift.
+            if let Some(applied) = last_applied.agents.get(&Agent::Dsh) {
+                if applied_revisions_match(signer, applied) {
+                    if let Some(config) = decode_dsh_section(&applied.model_config) {
+                        let ids: Vec<String> =
+                            config.models.iter().map(|model| model.id.clone()).collect();
+                        let missing = unavailable(&ids, &available);
+                        if !missing.is_empty() {
+                            existing
+                                .unavailable_models
+                                .insert("dsh".to_owned(), missing);
+                        } else {
+                            existing.dsh = Some(config);
+                        }
+                    }
+                } else {
+                    existing.drifted_agents.push("dsh".to_owned());
+                }
+            }
+            continue;
+        }
         let Some(state) = by_kind.get(kind) else {
             continue;
         };
@@ -133,6 +160,8 @@ pub fn discover_preset(
     };
     for kind in selected {
         match kind {
+            // dsh has no shared v1 preset; its contribution travels out of band.
+            Agent::Dsh => {}
             Agent::Claude => {
                 if let Some(section) = &preset.claude {
                     let ids = preset_model_ids(*kind, section);
@@ -202,6 +231,7 @@ fn set_config_section(config: &mut Config, kind: Agent, section: Section) {
 
 fn preset_model_ids(kind: Agent, section: &dyn std::any::Any) -> Vec<String> {
     match kind {
+        Agent::Dsh => Vec::new(),
         Agent::Claude => section
             .downcast_ref::<ClaudeConfig>()
             .map(claude_model_ids)
@@ -272,6 +302,8 @@ fn decode_applied_section(
     let raw = super::modelconfig::canonical_value(&document).ok()?;
     let structural = decode_structural(&raw).ok()?;
     match kind {
+        // dsh sections are Rust-only and decoded separately.
+        Agent::Dsh => None,
         Agent::Claude => {
             let section = structural.claude?;
             let ids = claude_model_ids(&section);
@@ -292,8 +324,17 @@ fn decode_applied_section(
     }
 }
 
+/// Last applied dsh route recorded in the sidecar.
+fn decode_dsh_section(raw: &super::modelconfig::JsonValue) -> Option<super::dsh::DshConfig> {
+    let bytes = super::modelconfig::canonical_value(raw).ok()?;
+    let config: super::dsh::DshConfig = serde_json::from_slice(&bytes).ok()?;
+    config.validate().ok()?;
+    Some(config)
+}
+
 fn typed_current_section(kind: Agent, state: &State) -> Option<(Section, Vec<String>)> {
     match kind {
+        Agent::Dsh => None,
         Agent::Claude => current_claude(&state.path),
         Agent::OpenCode => current_opencode(&state.path, state.format),
         Agent::Codex => current_codex(&state.path),

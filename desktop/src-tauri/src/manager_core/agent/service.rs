@@ -173,6 +173,7 @@ impl AgentService {
         selected: &[Agent],
         catalog_token: &str,
         raw_config: &[u8],
+        dsh: Option<super::dsh::DshConfig>,
         deadline: Option<Instant>,
     ) -> Result<RenderResult, OperationError> {
         let mut inner = self.inner.lock().expect("agent service lock");
@@ -189,13 +190,7 @@ impl AgentService {
                 "model catalog Agent scope changed",
             ));
         }
-        let config = decode(raw_config, &claims.agents, &claims.models).map_err(|error| {
-            OperationError::new(
-                ErrorCode::ModelConfigInvalid,
-                "canonical model configuration is invalid",
-            )
-            .with_details(error.path, error.rule)
-        })?;
+        let config = decode_shared_config(raw_config, &normalized, &claims.models)?;
         let canonical_config = canonical(&config).map_err(|_| {
             OperationError::new(
                 ErrorCode::ModelConfigInvalid,
@@ -218,6 +213,7 @@ impl AgentService {
                 api_base_url: api,
                 key: REDACTED_API_KEY.to_owned(),
                 own_root_model: false,
+                dsh,
             },
         )?;
         Ok(RenderResult {
@@ -277,6 +273,7 @@ impl AgentService {
             &request.agents,
             &request.catalog_token,
             &request.model_config,
+            request.dsh.as_ref(),
         )?;
         let api = api_base_url(&claims.router_base_url).map_err(|_| {
             OperationError::new(
@@ -290,6 +287,7 @@ impl AgentService {
             api_base_url: api,
             key: REDACTED_API_KEY.to_owned(),
             own_root_model: true,
+            dsh: request.dsh.clone(),
         };
         let plan = inner.build_current_plan(&agents, input, claims, canonical)?;
         let sidecar = sidecar_path(&inner.state_dir)
@@ -317,6 +315,7 @@ impl AgentService {
             &request.agents,
             &request.catalog_token,
             &request.model_config,
+            request.dsh.as_ref(),
         )?;
         let api = api_base_url(&claims.router_base_url).map_err(|_| {
             OperationError::new(
@@ -332,6 +331,7 @@ impl AgentService {
                 api_base_url: api,
                 key: REDACTED_API_KEY.to_owned(),
                 own_root_model: true,
+                dsh: request.dsh.clone(),
             },
             claims,
             canonical,
@@ -368,7 +368,7 @@ impl AgentService {
         let mut inner = self.inner.lock().expect("agent service lock");
         let _lock = acquire_transaction_lock(&inner.state_dir, deadline)?;
         inner.ensure_existing_signer()?;
-        let (claims, _, _) = inner.validate_v2(selected, token, raw_config)?;
+        let (claims, _, _) = inner.validate_v2(selected, token, raw_config, None)?;
         Ok(CatalogBinding {
             owner: claims.owner,
             router_base_url: claims.router_base_url,
@@ -404,6 +404,7 @@ impl AgentService {
             &request.agents,
             &request.catalog_token,
             &request.model_config,
+            request.dsh.as_ref(),
         )?;
         let api = api_base_url(&claims.router_base_url).map_err(|_| {
             OperationError::new(
@@ -419,6 +420,7 @@ impl AgentService {
                 api_base_url: api,
                 key: request.api_key.clone(),
                 own_root_model: true,
+                dsh: request.dsh.clone(),
             },
             claims,
             canonical,
@@ -793,6 +795,7 @@ impl ServiceInner {
         selected: &[Agent],
         catalog_token: &str,
         raw_config: &[u8],
+        dsh: Option<&super::dsh::DshConfig>,
     ) -> Result<(CatalogClaims, Config, Vec<u8>), OperationError> {
         let claims = self.verify_catalog_token(catalog_token)?;
         let normalized = normalize_selection(selected)?;
@@ -802,13 +805,33 @@ impl ServiceInner {
                 "model catalog Agent scope changed",
             ));
         }
-        let config = decode(raw_config, &claims.agents, &claims.models).map_err(|error| {
-            OperationError::new(
-                ErrorCode::ModelConfigInvalid,
-                "canonical model configuration is invalid",
-            )
-            .with_details(error.path, error.rule)
-        })?;
+        if normalized.contains(&Agent::Dsh) != dsh.is_some() {
+            return Err(OperationError::new(
+                ErrorCode::InvalidParams,
+                "dsh configuration must match the Agent selection",
+            ));
+        }
+        if let Some(config) = dsh {
+            config.validate().map_err(|_| {
+                OperationError::new(
+                    ErrorCode::ModelConfigInvalid,
+                    "dsh configuration is invalid",
+                )
+            })?;
+            let available: std::collections::HashSet<&str> =
+                claims.models.iter().map(String::as_str).collect();
+            if config
+                .models
+                .iter()
+                .any(|model| !available.contains(model.id.as_str()))
+            {
+                return Err(OperationError::new(
+                    ErrorCode::ModelNotAvailable,
+                    "a selected dsh model is not in the catalog",
+                ));
+            }
+        }
+        let config = decode_shared_config(raw_config, &normalized, &claims.models)?;
         let canonical = canonical(&config).map_err(|_| {
             OperationError::new(
                 ErrorCode::ModelConfigInvalid,
@@ -900,6 +923,52 @@ impl ServiceInner {
             "Agent transaction recovery could not prove restoration",
         ));
     }
+}
+
+/// Decode the shared v1 document for the selected shared-v1 Agents.
+///
+/// dsh never appears in that document: a dsh-only request carries `{"version":1}`
+/// and the route configuration travels in its own field.
+fn decode_shared_config(
+    raw_config: &[u8],
+    selected: &[Agent],
+    catalog: &[String],
+) -> Result<Config, OperationError> {
+    let shared: Vec<Agent> = selected
+        .iter()
+        .copied()
+        .filter(|agent| *agent != Agent::Dsh)
+        .collect();
+    if shared.is_empty() {
+        let value = super::modelconfig::decode_value(raw_config).map_err(|_| {
+            OperationError::new(
+                ErrorCode::ModelConfigInvalid,
+                "canonical model configuration is invalid",
+            )
+        })?;
+        if !value
+            .as_object()
+            .is_some_and(|object| object.len() == 1 && object.contains_key("version"))
+        {
+            return Err(OperationError::new(
+                ErrorCode::ModelConfigInvalid,
+                "canonical model configuration is invalid",
+            ));
+        }
+        return Ok(Config {
+            version: 1,
+            claude: None,
+            opencode: None,
+            codex: None,
+        });
+    }
+    decode(raw_config, &shared, catalog).map_err(|error| {
+        OperationError::new(
+            ErrorCode::ModelConfigInvalid,
+            "canonical model configuration is invalid",
+        )
+        .with_details(error.path, error.rule)
+    })
 }
 
 pub fn normalize_selection(selected: &[Agent]) -> Result<Vec<Agent>, OperationError> {
@@ -1031,6 +1100,23 @@ fn constant_eq(left: &[u8], right: &[u8]) -> bool {
             .zip(right)
             .fold(0u8, |acc, (a, b)| acc | (a ^ b))
             == 0
+}
+
+/// Isolated service whose detector also reports the dsh target.
+pub fn isolated_service_with_dsh() -> (AgentService, std::path::PathBuf) {
+    let home = std::env::temp_dir().join(format!(
+        "mtls-manager-agent-dsh-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let _ = std::fs::create_dir_all(&home);
+    let service = AgentService::new(Options {
+        state_dir: home.join("state"),
+        detector: Detector::isolated_with_dsh(home.clone()),
+        preset: None,
+        simplify: false,
+    })
+    .expect("isolated agent service");
+    (service, home)
 }
 
 pub fn isolated_service() -> AgentService {
@@ -1222,6 +1308,7 @@ mod tests {
                     modes: HashMap::new(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw.clone(),
+                    dsh: None,
                 },
                 None,
             )
@@ -1240,6 +1327,7 @@ mod tests {
                     model_config: raw,
                     approve_managed_overwrite: preview.managed_config_drift,
                     approve_codex_auth_change: preview.requires_codex_auth_approval,
+                    dsh: None,
                 },
                 None,
             )
@@ -1271,6 +1359,206 @@ mod tests {
                 .cleanup
                 .managed
         );
+        let _ = std::fs::remove_dir_all(home);
+    }
+}
+
+#[cfg(test)]
+mod dsh_tests {
+    use super::super::dsh::{DshConfig, DshModel};
+    use super::*;
+    use crate::protocol::MANAGEMENT_PROTOCOL_VERSION;
+
+    const PATCH: &str = "# keep\n- id: other-entry\n  config:\n    providers:\n      keep-route:\n        api: openai-responses\n- id: llm-pi-ai\n  config:\n    providers:\n      keep-route:\n        api: openai-responses\n";
+
+    const CREDENTIALS: &str =
+        "version: 1\nrefs:\n  OTHER_KEY: other-value\nrecords:\n  scope/id:\n    tag: value\n";
+
+    fn dsh_config() -> DshConfig {
+        DshConfig {
+            profiles: vec!["desktop".into()],
+            route_key: "codeasier-router".into(),
+            api_key_env: "CODEASIER_KEY".into(),
+            api: "openai-responses".into(),
+            models: vec![DshModel {
+                id: "model-a".into(),
+                name: None,
+                context_window: 1000,
+                max_tokens: 100,
+                input: vec!["text".into()],
+            }],
+        }
+    }
+
+    fn catalog_claims() -> CatalogClaims {
+        CatalogClaims {
+            version: 1,
+            models: vec!["model-a".into()],
+            agents: vec![Agent::Dsh],
+            owner: "desktop".into(),
+            router_base_url: "http://127.0.0.1:19099".into(),
+            deployment_id: "test-deploy".into(),
+            protocol_version: MANAGEMENT_PROTOCOL_VERSION.into(),
+            simplify: false,
+            canonicalization: String::new(),
+            key_generation: String::new(),
+        }
+    }
+
+    fn seed(home: &Path) -> (PathBuf, PathBuf) {
+        let profile = home.join(".dsh/profiles/desktop");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(profile.join("package.json"), "{}").unwrap();
+        let patch = profile.join("cordis.patch.yml");
+        std::fs::write(&patch, PATCH).unwrap();
+        let credentials = home.join(".dsh/.credentials.yaml");
+        std::fs::write(&credentials, CREDENTIALS).unwrap();
+        (patch, credentials)
+    }
+
+    #[test]
+    fn dsh_route_writes_then_cleans_up_through_the_service() {
+        let (service, home) = isolated_service_with_dsh();
+        let (patch, credentials) = seed(&home);
+        let config = dsh_config();
+        let raw = br#"{"version":1}"#.to_vec();
+
+        let discovered = service
+            .discover_models(&[Agent::Dsh], &["model-a".into()], catalog_claims(), None)
+            .expect("discover");
+        assert!(discovered.existing.dsh.is_none());
+
+        let preview = service
+            .preview(
+                PreviewRequest {
+                    agents: vec![Agent::Dsh],
+                    modes: HashMap::new(),
+                    catalog_token: discovered.catalog_token.clone(),
+                    model_config: raw.clone(),
+                    dsh: Some(config.clone()),
+                },
+                None,
+            )
+            .expect("preview");
+        let dsh_preview = preview
+            .agents
+            .iter()
+            .find(|agent| agent.agent == Agent::Dsh)
+            .expect("dsh preview");
+        assert_eq!(dsh_preview.files.len(), 2);
+        assert!(!preview.managed_config_drift);
+
+        let written = service
+            .write(
+                WriteRequest {
+                    agents: vec![Agent::Dsh],
+                    modes: HashMap::new(),
+                    approve_rebuild: Vec::new(),
+                    revision_token: preview.revision_token,
+                    api_key: "secret-key".into(),
+                    catalog_token: discovered.catalog_token.clone(),
+                    model_config: raw.clone(),
+                    approve_managed_overwrite: preview.managed_config_drift,
+                    approve_codex_auth_change: preview.requires_codex_auth_approval,
+                    dsh: Some(config.clone()),
+                },
+                None,
+            )
+            .expect("write");
+        assert!(written.agents.iter().all(|agent| agent.success));
+
+        let patch_text = std::fs::read_to_string(&patch).unwrap();
+        assert!(patch_text.contains("codeasier-router:"));
+        assert!(patch_text.contains("apiKeyEnv: \"CODEASIER_KEY\""));
+        assert!(patch_text.contains("baseURL: \"http://127.0.0.1:19099/v1\""));
+        assert!(patch_text.contains("keep-route:"));
+        assert!(patch_text.contains("- id: other-entry"));
+        assert!(patch_text.contains("# keep"));
+        let credentials_text = std::fs::read_to_string(&credentials).unwrap();
+        assert!(credentials_text.contains("CODEASIER_KEY: \"secret-key\""));
+        assert!(credentials_text.contains("OTHER_KEY: other-value"));
+        assert!(credentials_text.contains("records:"));
+
+        // The applied route is now reported back as the existing dsh config.
+        let rediscovered = service
+            .discover_models(&[Agent::Dsh], &["model-a".into()], catalog_claims(), None)
+            .expect("rediscover");
+        assert_eq!(
+            rediscovered
+                .existing
+                .dsh
+                .as_ref()
+                .map(|value| value.route_key.as_str()),
+            Some("codeasier-router")
+        );
+
+        let cleanup = service
+            .cleanup_preview(Agent::Dsh, None)
+            .expect("cleanup preview");
+        assert!(!cleanup.managed_config_drift);
+        let cleaned = service
+            .cleanup_write(
+                Agent::Dsh,
+                &cleanup.revision_token,
+                cleanup.managed_config_drift,
+                None,
+            )
+            .expect("cleanup write");
+        assert!(cleaned.agents.iter().all(|agent| agent.success));
+
+        let patch_text = std::fs::read_to_string(&patch).unwrap();
+        assert!(!patch_text.contains("codeasier-router"));
+        assert!(!patch_text.contains("model-a"));
+        assert!(patch_text.contains("keep-route:"));
+        assert!(patch_text.contains("- id: other-entry"));
+        assert!(patch_text.contains("# keep"));
+        let credentials_text = std::fs::read_to_string(&credentials).unwrap();
+        assert!(!credentials_text.contains("CODEASIER_KEY"));
+        assert!(credentials_text.contains("OTHER_KEY: other-value"));
+        assert!(credentials_text.contains("records:"));
+
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn dsh_selection_requires_a_matching_configuration() {
+        let (service, home) = isolated_service_with_dsh();
+        let _ = seed(&home);
+        let discovered = service
+            .discover_models(&[Agent::Dsh], &["model-a".into()], catalog_claims(), None)
+            .expect("discover");
+        let raw = br#"{"version":1}"#.to_vec();
+
+        // Selected without a dsh configuration.
+        assert!(service
+            .preview(
+                PreviewRequest {
+                    agents: vec![Agent::Dsh],
+                    modes: HashMap::new(),
+                    catalog_token: discovered.catalog_token.clone(),
+                    model_config: raw.clone(),
+                    dsh: None,
+                },
+                None,
+            )
+            .is_err());
+
+        // A model outside the signed catalog is refused.
+        let mut unknown = dsh_config();
+        unknown.models[0].id = "model-z".into();
+        assert!(service
+            .preview(
+                PreviewRequest {
+                    agents: vec![Agent::Dsh],
+                    modes: HashMap::new(),
+                    catalog_token: discovered.catalog_token.clone(),
+                    model_config: raw,
+                    dsh: Some(unknown),
+                },
+                None,
+            )
+            .is_err());
+
         let _ = std::fs::remove_dir_all(home);
     }
 }
