@@ -14,6 +14,13 @@ import type { AgentTarget } from "./agentPresentation";
 import { agentNames } from "./agentPresentation";
 import { useI18n } from "./i18n";
 import {
+  capabilityProvenance,
+  deriveClaudeCapabilities,
+  deriveCodexCapabilities,
+  deriveOpenCodeModel,
+  detailsFor,
+} from "./agentModelDerivation";
+import {
   sanitizeSensitiveText,
   SHARED_AGENT_IDS,
   type AgentId,
@@ -22,6 +29,7 @@ import {
   type ModelConfig,
   type ModelSelection,
   type OpenCodeModelConfig,
+  ModelDetails,
 } from "./ipc";
 
 const roleNames = ["haiku", "sonnet", "opus"] as const;
@@ -346,16 +354,46 @@ function Catalog({
   );
 }
 
+/** Shows whether a capability field came from the catalog, the user, or nowhere. */
+function CapabilityHints({
+  items,
+}: {
+  items: Array<{ label: string; current: unknown; derived: unknown }>;
+}) {
+  const { t } = useI18n();
+  const visible = items.filter(
+    (item) => item.current !== undefined || item.derived !== undefined,
+  );
+  if (visible.length === 0) return null;
+  return (
+    <p className="capability-hints">
+      {visible.map((item) => {
+        const state = capabilityProvenance(item.current, item.derived);
+        return (
+          <span
+            key={item.label}
+            className={`capability-hint capability-hint--${state}`}
+          >
+            {item.label}: {t(`agents.capability.${state}`)}
+          </span>
+        );
+      })}
+    </p>
+  );
+}
+
 function OpenCodeSettings({
   model,
   settings,
   resetToken,
+  details,
   update,
   onFieldError,
 }: {
   model: string;
   settings: OpenCodeModelConfig;
   resetToken: number;
+  details?: ModelDetails;
   update(value: OpenCodeModelConfig): void;
   onFieldError(field: string, error?: string): void;
 }) {
@@ -495,6 +533,29 @@ function OpenCodeSettings({
                   : undefined,
           })
         }
+      />
+      <CapabilityHints
+        items={(() => {
+          const derived = deriveOpenCodeModel(details);
+          return [
+            { label: "limit", current: settings.limit, derived: derived.limit },
+            {
+              label: "modalities",
+              current: settings.modalities,
+              derived: derived.modalities,
+            },
+            {
+              label: "reasoning",
+              current: settings.reasoning,
+              derived: derived.reasoning,
+            },
+            {
+              label: "tool_call",
+              current: settings.tool_call,
+              derived: derived.tool_call,
+            },
+          ];
+        })()}
       />
       <div className="typed-grid">
         <ObjectField
@@ -638,6 +699,13 @@ export interface AgentConfigFieldsProps {
   resetToken: number;
   beforeFields?: ReactNode;
   afterFields?: ReactNode;
+  /** The wizard owns model selection; hide the shared catalog rail. */
+  hideCatalog?: boolean;
+  /** Models come from step 1, so the per-Agent model picker is read-only. */
+  hideModelPicker?: boolean;
+  /** Catalog details used to mark derived, manual, and unknown capabilities. */
+  capabilityDetails?: ModelDetails[];
+  primaryModel?: string | null;
   onChange(config: ModelConfig): void;
   onDraftStateChange(state: AgentConfigDraftState): void;
 }
@@ -654,6 +722,10 @@ export const AgentConfigFields = forwardRef<
     resetToken,
     beforeFields,
     afterFields,
+    hideCatalog = false,
+    hideModelPicker = false,
+    capabilityDetails = [],
+    primaryModel = null,
     onChange,
     onDraftStateChange,
   },
@@ -766,17 +838,19 @@ export const AgentConfigFields = forwardRef<
 
   return (
     <>
-      <aside className="catalog-rail">
-        <p className="overline">{t("agents.commonCatalog")}</p>
-        <strong>
-          {t("agents.modelCount", { count: discovery.models.length })}
-        </strong>
-        <Catalog
-          models={discovery.models}
-          search={search}
-          setSearch={setSearch}
-        />
-      </aside>
+      {!hideCatalog && (
+        <aside className="catalog-rail">
+          <p className="overline">{t("agents.commonCatalog")}</p>
+          <strong>
+            {t("agents.modelCount", { count: discovery.models.length })}
+          </strong>
+          <Catalog
+            models={discovery.models}
+            search={search}
+            setSearch={setSearch}
+          />
+        </aside>
+      )}
       <div className="config-panels">
         {beforeFields}
         <fieldset
@@ -821,6 +895,25 @@ export const AgentConfigFields = forwardRef<
                   }
                 />
               </div>
+              <CapabilityHints
+                items={(() => {
+                  const derived = deriveClaudeCapabilities(
+                    detailsFor(capabilityDetails, primaryModel ?? ""),
+                  );
+                  return [
+                    {
+                      label: "context_window",
+                      current: config.claude!.context_window,
+                      derived: derived.context_window,
+                    },
+                    {
+                      label: "max_output_tokens",
+                      current: config.claude!.max_output_tokens,
+                      derived: derived.max_output_tokens,
+                    },
+                  ];
+                })()}
+              />
               {roleNames.map((role) => (
                 <div className="role-row" key={role}>
                   <label>
@@ -919,48 +1012,50 @@ export const AgentConfigFields = forwardRef<
           {target.agent === "opencode" && config.opencode && (
             <section className="model-agent-panel">
               <h3>OpenCode</h3>
-              <div
-                className="catalog-list"
-                role="group"
-                aria-label={t("agents.opencodeModels")}
-              >
-                {discovery.models
-                  .filter((model) =>
-                    model
-                      .toLocaleLowerCase()
-                      .includes(search.toLocaleLowerCase()),
-                  )
-                  .map((model) => (
-                    <label
-                      key={model}
-                      className={
-                        config.opencode!.models[model]
-                          ? "catalog-model is-selected"
-                          : "catalog-model"
-                      }
-                    >
-                      <input
-                        type="checkbox"
-                        checked={Boolean(config.opencode!.models[model])}
-                        onChange={() => {
-                          const models = { ...config.opencode!.models };
-                          if (models[model]) delete models[model];
-                          else models[model] = {};
-                          const default_model = models[
-                            config.opencode!.default_model
-                          ]
-                            ? config.opencode!.default_model
-                            : "";
-                          emitConfig({
-                            ...config,
-                            opencode: { models, default_model },
-                          });
-                        }}
-                      />
-                      <code>{safe(model)}</code>
-                    </label>
-                  ))}
-              </div>
+              {!hideModelPicker && (
+                <div
+                  className="catalog-list"
+                  role="group"
+                  aria-label={t("agents.opencodeModels")}
+                >
+                  {discovery.models
+                    .filter((model) =>
+                      model
+                        .toLocaleLowerCase()
+                        .includes(search.toLocaleLowerCase()),
+                    )
+                    .map((model) => (
+                      <label
+                        key={model}
+                        className={
+                          config.opencode!.models[model]
+                            ? "catalog-model is-selected"
+                            : "catalog-model"
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(config.opencode!.models[model])}
+                          onChange={() => {
+                            const models = { ...config.opencode!.models };
+                            if (models[model]) delete models[model];
+                            else models[model] = {};
+                            const default_model = models[
+                              config.opencode!.default_model
+                            ]
+                              ? config.opencode!.default_model
+                              : "";
+                            emitConfig({
+                              ...config,
+                              opencode: { models, default_model },
+                            });
+                          }}
+                        />
+                        <code>{safe(model)}</code>
+                      </label>
+                    ))}
+                </div>
+              )}
               <label className="option-field">
                 <span>{t("agents.defaultModel")}</span>
                 <AgentSelect
@@ -988,6 +1083,7 @@ export const AgentConfigFields = forwardRef<
                     model={model}
                     settings={settings}
                     resetToken={resetToken}
+                    details={detailsFor(capabilityDetails, model)}
                     onFieldError={(field, error) =>
                       setObjectFieldError(`${model}/${field}`, error)
                     }
@@ -1121,6 +1217,20 @@ export const AgentConfigFields = forwardRef<
                   }
                 />
               </div>
+              <CapabilityHints
+                items={(() => {
+                  const derived = deriveCodexCapabilities(
+                    detailsFor(capabilityDetails, primaryModel ?? ""),
+                  );
+                  return [
+                    {
+                      label: "context_window",
+                      current: config.codex!.context_window,
+                      derived: derived.context_window,
+                    },
+                  ];
+                })()}
+              />
               <ExtraEditor agent="codex" value={extra} onChange={updateExtra} />
             </section>
           )}

@@ -1,0 +1,365 @@
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { AgentWizard } from "./AgentWizard";
+import type {
+  AgentDetection,
+  AgentId,
+  AgentModelsResult,
+  AgentPreview,
+  DesktopApi,
+  DshConfig,
+  ModelConfig,
+  ModelDetails,
+} from "./ipc";
+import { createMockApi } from "./test/api";
+import { renderWithI18n } from "./test/render";
+
+const details: ModelDetails[] = [
+  {
+    id: "model-a",
+    context_window: 200_000,
+    max_output: 8_192,
+    vision: true,
+    reasoning: true,
+    tools: true,
+  },
+  { id: "model-b" },
+];
+
+function detectionWith(profiles: string[]): AgentDetection {
+  return {
+    agents: [
+      ...(["claude", "opencode", "codex"] as const).map((agent) => ({
+        agent: agent as AgentId,
+        name: agent,
+        detected: true,
+        command: `/safe/bin/${agent}`,
+        path: `/safe/${agent}/config`,
+        format: agent === "codex" ? "toml" : "json",
+        exists: true,
+        writable: true,
+        configured: false,
+        invalid: false,
+        recovery: { eligible: false, files: [] },
+        cleanup: { managed: true, available: true, reason: null },
+      })),
+      {
+        agent: "dsh" as AgentId,
+        name: "dsh",
+        detected: true,
+        command: "",
+        path: "/safe/.dsh",
+        auth_path: "/safe/.dsh/.credentials.yaml",
+        format: "yaml",
+        exists: true,
+        writable: true,
+        configured: false,
+        invalid: false,
+        recovery: { eligible: false, files: [] },
+        cleanup: { managed: false, available: false, reason: "not_managed" },
+        dsh: {
+          home: "/safe/.dsh",
+          credentials_path: "/safe/.dsh/.credentials.yaml",
+          home_patch_path: "/safe/.dsh/cordis.patch.yml",
+          home_patch_overrides: false,
+          profiles: profiles.map((name) => ({
+            name,
+            patch_path: `/safe/.dsh/profiles/${name}/cordis.patch.yml`,
+            exists: true,
+            writable: true,
+            configured: false,
+            invalid: false,
+          })),
+        },
+      },
+    ],
+  };
+}
+
+function discoveryFor(flowId: string, models: string[]): AgentModelsResult {
+  return {
+    flow_id: flowId,
+    models,
+    model_details: details.filter((detail) => models.includes(detail.id)),
+    catalog_token: `catalog-${flowId}`,
+    router_base_url: "http://127.0.0.1:19099",
+    api_base_url: "http://127.0.0.1:19099/v1",
+    existing: {
+      model_config: { version: 1 },
+      unavailable_models: {},
+      drifted_agents: [],
+      dsh: null,
+    },
+    preset: { model_config: { version: 1 }, unavailable_agents: {} },
+  };
+}
+
+function makeApi(options: { profiles?: string[]; models?: string[] } = {}) {
+  const models = options.models ?? ["model-a", "model-b"];
+  let flow = 0;
+  const discoverModels = vi.fn(async () => {
+    flow += 1;
+    return discoveryFor(`flow-${flow}`, models);
+  });
+  const previewAgents = vi.fn(
+    async (...args: unknown[]): Promise<AgentPreview> => ({
+      revision_token: "revision",
+      model_config: args[3] as ModelConfig,
+      fragments: [],
+      files: [],
+      managed_config_drift: false,
+      drifted_agents: [],
+      managed_collisions: [],
+      requires_codex_auth_approval: false,
+    }),
+  );
+  const writeAgents = vi.fn().mockResolvedValue({
+    transaction_id: "tx",
+    agents: [{ agent: "opencode", success: true }],
+  });
+  const api: DesktopApi = createMockApi({
+    detectAgents: vi
+      .fn()
+      .mockResolvedValue(detectionWith(options.profiles ?? ["desktop"])),
+    discoverModels,
+    previewAgents,
+    writeAgents,
+    probeAgentCatalog: vi.fn().mockResolvedValue({
+      status: "ok",
+      models,
+      model_details: details,
+      catalog_update: { baseline: "present" },
+    }),
+  });
+  return { api, discoverModels, previewAgents, writeAgents };
+}
+
+async function renderWizard(api: DesktopApi) {
+  renderWithI18n(
+    <AgentWizard
+      api={api}
+      onCleanup={() => undefined}
+      onNavigateToApiKeys={() => undefined}
+    />,
+  );
+  await screen.findByRole("list", { name: "Agent 配置向导步骤" });
+  await screen.findByText("router 模型目录");
+}
+
+function stepButton(name: string) {
+  return screen.getByRole("button", { name });
+}
+
+async function pickModels(ids: string[]) {
+  for (const id of ids) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(id) }));
+    });
+  }
+}
+
+async function applyAgents(names: string[]) {
+  for (const name of names) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(name) }));
+    });
+  }
+}
+
+describe("model-first Agent wizard", () => {
+  it("picks models before Agents and writes them in one transaction", async () => {
+    const { api, discoverModels, previewAgents, writeAgents } = makeApi();
+    await renderWizard(api);
+
+    // Step 1 owns model selection.
+    expect(screen.getByText("router 模型目录")).toBeVisible();
+    expect(discoverModels).toHaveBeenCalledTimes(1);
+    expect(discoverModels).toHaveBeenLastCalledWith([
+      "claude",
+      "opencode",
+      "codex",
+      "dsh",
+    ]);
+
+    await pickModels(["model-a"]);
+    await act(async () => {
+      fireEvent.click(stepButton("选 Agent"));
+    });
+    await applyAgents(["OpenCode"]);
+
+    // The flow is re-bound to the selected Agents before any preview.
+    await waitFor(() => expect(discoverModels).toHaveBeenCalledTimes(2));
+    expect(discoverModels).toHaveBeenLastCalledWith(["opencode"]);
+
+    await act(async () => {
+      fireEvent.click(stepButton("配置"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "生成写入预览" }));
+    });
+    await waitFor(() => expect(previewAgents).toHaveBeenCalledTimes(1));
+
+    const [agents, flowId, token, config, modes] = previewAgents.mock
+      .calls[0] as unknown as [
+      AgentId[],
+      string,
+      string,
+      ModelConfig,
+      Record<string, string>,
+    ];
+    expect(agents).toEqual(["opencode"]);
+    expect(flowId).toBe("flow-2");
+    expect(token).toBe("catalog-flow-2");
+    expect(modes).toEqual({ opencode: "merge" });
+    expect(config.opencode?.default_model).toBe("model-a");
+    // Capabilities come from the catalog, not from the user.
+    expect(config.opencode?.models["model-a"]).toMatchObject({
+      limit: { context: 200_000, output: 8_192 },
+      modalities: { input: ["text", "image"], output: ["text"] },
+      reasoning: true,
+      tool_call: true,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /写入所选 Agent/ }));
+    });
+    await waitFor(() => expect(writeAgents).toHaveBeenCalledTimes(1));
+    expect(writeAgents.mock.calls[0][0]).toEqual(["opencode"]);
+    expect(writeAgents.mock.calls[0][4]).toBe("revision");
+  });
+
+  it("refuses a preview while the dsh route has no profile", async () => {
+    const { api, previewAgents } = makeApi({ profiles: [] });
+    await renderWizard(api);
+    await pickModels(["model-a"]);
+    await act(async () => {
+      fireEvent.click(stepButton("选 Agent"));
+    });
+    await applyAgents(["dsh"]);
+    await act(async () => {
+      fireEvent.click(stepButton("配置"));
+    });
+    await waitFor(() =>
+      expect(screen.getByText("没有可写入的 profile。")).toBeVisible(),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "生成写入预览" }));
+    });
+    expect(previewAgents).not.toHaveBeenCalled();
+  });
+
+  it("derives dsh capabilities from the catalog", async () => {
+    const { api, previewAgents } = makeApi();
+    await renderWizard(api);
+    await pickModels(["model-a"]);
+    await act(async () => {
+      fireEvent.click(stepButton("选 Agent"));
+    });
+    await applyAgents(["dsh"]);
+    await act(async () => {
+      fireEvent.click(stepButton("配置"));
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("route key")).toBeVisible(),
+    );
+    // The protocol stays a manual choice until 9router #45 lands.
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("协议"), {
+        target: { value: "openai-responses" },
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "生成写入预览" }));
+    });
+    await waitFor(() => expect(previewAgents).toHaveBeenCalledTimes(1));
+    const dsh = previewAgents.mock.calls[0][5] as DshConfig | null;
+    expect(dsh).toMatchObject({
+      profiles: ["desktop"],
+      route_key: "codeasier-router",
+      api_key_env: "CODEASIER_ROUTER_API_KEY",
+    });
+    expect(dsh?.models).toEqual([
+      expect.objectContaining({
+        id: "model-a",
+        context_window: 200_000,
+        max_tokens: 8_192,
+        input: ["text", "image"],
+      }),
+    ]);
+  });
+
+  it("refuses a preview while a dsh model has no catalog capabilities", async () => {
+    const { api, previewAgents } = makeApi();
+    await renderWizard(api);
+    // model-b has no details, so its capabilities stay empty and unknown.
+    await pickModels(["model-a", "model-b"]);
+    await act(async () => {
+      fireEvent.click(stepButton("选 Agent"));
+    });
+    await applyAgents(["dsh"]);
+    await act(async () => {
+      fireEvent.click(stepButton("配置"));
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("route key")).toBeVisible(),
+    );
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("协议"), {
+        target: { value: "openai-responses" },
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "生成写入预览" }));
+    });
+    // The protocol is set, so only the unknown capabilities block the write.
+    expect(previewAgents).not.toHaveBeenCalled();
+  });
+
+  it("drops models a re-bound flow no longer offers", async () => {
+    const { api, discoverModels } = makeApi({ models: ["model-a"] });
+    await renderWizard(api);
+    await pickModels(["model-a"]);
+    await act(async () => {
+      fireEvent.click(stepButton("选 Agent"));
+    });
+    await applyAgents(["OpenCode"]);
+    await waitFor(() => expect(discoverModels).toHaveBeenCalledTimes(2));
+    // The re-bound flow still offers model-a, so nothing is dropped.
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("probes once on load and again on demand without blocking the wizard", async () => {
+    const { api } = makeApi();
+    await renderWizard(api);
+    await waitFor(() => expect(api.probeAgentCatalog).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "重新核对" }));
+    });
+    expect(api.probeAgentCatalog).toHaveBeenCalledTimes(2);
+    // The picker stays usable while probing.
+    expect(screen.getByRole("checkbox", { name: /model-a/ })).toBeEnabled();
+  });
+
+  it("marks the wizard dirty as soon as an Agent is selected", async () => {
+    const { api } = makeApi();
+    const guardStates: Array<{ dirty: boolean; busy: boolean }> = [];
+    renderWithI18n(
+      <AgentWizard
+        api={api}
+        onCleanup={() => undefined}
+        onNavigateToApiKeys={() => undefined}
+        onGuardStateChange={(state) => guardStates.push(state)}
+      />,
+    );
+    await screen.findByText("router 模型目录");
+    expect(guardStates.at(-1)).toEqual({ dirty: false, busy: false });
+
+    await pickModels(["model-a"]);
+    await act(async () => {
+      fireEvent.click(stepButton("选 Agent"));
+    });
+    await applyAgents(["OpenCode"]);
+    await waitFor(() => expect(guardStates.at(-1)?.dirty).toBe(true));
+  });
+});

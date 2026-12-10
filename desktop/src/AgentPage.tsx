@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { AgentOverview, type OverviewIssue } from "./AgentOverview";
 import { AgentCleanupPanel } from "./AgentCleanupPanel";
-import { AgentPanel, type AgentPanelGuardState } from "./AgentPanel";
-import { completeAgentDetection, type AgentTarget } from "./agentPresentation";
+import { AgentWizard, type AgentWizardGuardState } from "./AgentWizard";
+import { completeAgentDetection } from "./agentPresentation";
 import { useI18n } from "./i18n";
 import type { AgentDetection, AgentId, DesktopApi } from "./ipc";
 
@@ -22,35 +21,16 @@ const requestLeaveDirectly = (action: () => void) => action();
 const ignoreDirtyChange = () => undefined;
 const ignoreLeaveGuard = () => undefined;
 
-type WizardStep = "select" | "configure" | "preview" | "write" | "result";
-
-const WIZARD_STEPS = [
-  ["select", "agents.stage.select"],
-  ["configure", "agents.stage.configure"],
-  ["preview", "agents.stage.preview"],
-  ["write", "agents.stage.write"],
-  ["result", "agents.stage.result"],
-] as const satisfies readonly (readonly [WizardStep, string])[];
-
-/** The wizard step the page is on; the panel reports its own phase. */
-function wizardStep(
-  target: AgentTarget | null,
-  panel: { kind: string; hasResult: boolean } | null,
-): WizardStep {
-  if (!target) return "select";
-  const kind = panel?.kind ?? "loading";
-  if (kind === "writing" || kind === "reloading") return "write";
-  if (panel?.hasResult || kind === "reload-failed") return "result";
-  if (kind === "preview-loading" || kind === "previewing") return "preview";
-  return "configure";
-}
-
 function requireCompleteDetection(value: AgentDetection) {
   const complete = completeAgentDetection(value);
   if (!complete) throw { code: "AGENT_DETECT_FAILED" };
   return complete;
 }
 
+/**
+ * Agents page shell: the model-first wizard plus the independent cleanup entry.
+ * The wizard reports dirtiness and busyness; cleanup keeps its own guard.
+ */
 export function AgentPage({
   api,
   onNavigateToApiKeys,
@@ -60,27 +40,16 @@ export function AgentPage({
 }: AgentPageProps) {
   const { t } = useI18n();
   const [detection, setDetection] = useState<AgentDetection | null>(null);
-  const [target, setTarget] = useState<AgentTarget | null>(null);
   const [cleanupTarget, setCleanupTarget] = useState<AgentId | null>(null);
-  const [issue, setIssue] = useState<OverviewIssue | null>(null);
+  const [, setIssue] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [stale, setStale] = useState(false);
-  const [panelSession, setPanelSession] = useState(0);
-  const [panelPhase, setPanelPhase] = useState<{
-    kind: string;
-    hasResult: boolean;
-  } | null>(null);
-  const guardStateRef = useRef<AgentPanelGuardState>({
+  const guardStateRef = useRef<AgentWizardGuardState>({
     dirty: false,
     busy: false,
   });
   const cleanupBusyRef = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const restoreFocusRef = useRef<{
-    agent: AgentId;
-    preferred: "configure" | "cleanup";
-  } | null>(null);
+  const restoreFocusRef = useRef<AgentId | null>(null);
   const detectionGenerationRef = useRef(0);
 
   const refreshDetection = useCallback(async () => {
@@ -89,7 +58,6 @@ export function AgentPage({
     if (generation !== detectionGenerationRef.current)
       throw { code: "REQUEST_SUPERSEDED" };
     setDetection(value);
-    setStale(false);
     return value;
   }, [api]);
 
@@ -103,7 +71,7 @@ export function AgentPage({
         return refreshDetection();
       })
       .catch(() => {
-        if (active) setIssue({ kind: "detect", code: "AGENT_DETECT_FAILED" });
+        if (active) setIssue("AGENT_DETECT_FAILED");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -115,66 +83,36 @@ export function AgentPage({
   }, [refreshDetection]);
 
   useEffect(() => {
-    if (!target && !cleanupTarget) return;
-    registerLeaveGuard(() => {
-      if (cleanupTarget) return cleanupBusyRef.current ? "block" : "allow";
-      if (guardStateRef.current.busy) return "block";
-      return guardStateRef.current.dirty ? "confirm" : "allow";
-    });
+    if (cleanupTarget) {
+      registerLeaveGuard(() => (cleanupBusyRef.current ? "block" : "allow"));
+    } else {
+      registerLeaveGuard(() => {
+        if (guardStateRef.current.busy) return "block";
+        return guardStateRef.current.dirty ? "confirm" : "allow";
+      });
+    }
     return () => {
       registerLeaveGuard(null);
       guardStateRef.current = { dirty: false, busy: false };
       cleanupBusyRef.current = false;
       onDirtyChange(false);
     };
-  }, [cleanupTarget, onDirtyChange, registerLeaveGuard, target]);
+  }, [cleanupTarget, onDirtyChange, registerLeaveGuard]);
 
   useEffect(() => {
     const restore = restoreFocusRef.current;
-    if (target || cleanupTarget || loading || !detection || !restore) return;
+    if (cleanupTarget || loading || !detection || !restore) return;
     restoreFocusRef.current = null;
-    const ids =
-      restore.preferred === "cleanup"
-        ? [`agent-${restore.agent}-cleanup`, `agent-${restore.agent}-action`]
-        : [`agent-${restore.agent}-action`];
-    const action = ids
-      .map((id) => document.getElementById(id))
-      .find(
-        (element): element is HTMLButtonElement =>
-          element instanceof HTMLButtonElement && !element.disabled,
-      );
-    if (action) action.focus();
+    const action = document.getElementById(`agent-${restore}-apply`);
+    if (action instanceof HTMLInputElement && !action.disabled) action.focus();
     else headingRef.current?.focus();
-  }, [cleanupTarget, detection, loading, target]);
-
-  async function refreshOverview() {
-    if (refreshing) return;
-    setRefreshing(true);
-    setIssue(null);
-    try {
-      await refreshDetection();
-    } catch {
-      setStale(Boolean(detection));
-    } finally {
-      setRefreshing(false);
-    }
-  }
-
-  function leavePanel() {
-    if (!target) return;
-    const previous = target.agent;
-    onRequestLeave(() => {
-      restoreFocusRef.current = { agent: previous, preferred: "configure" };
-      setPanelPhase(null);
-      setTarget(null);
-    });
-  }
+  }, [cleanupTarget, detection, loading]);
 
   function leaveCleanup() {
     if (!cleanupTarget) return;
     const previous = cleanupTarget;
     onRequestLeave(() => {
-      restoreFocusRef.current = { agent: previous, preferred: "cleanup" };
+      restoreFocusRef.current = previous;
       setCleanupTarget(null);
     });
   }
@@ -182,17 +120,15 @@ export function AgentPage({
   async function completeCleanup() {
     if (!cleanupTarget) return;
     const previous = cleanupTarget;
-    restoreFocusRef.current = { agent: previous, preferred: "cleanup" };
+    restoreFocusRef.current = previous;
     try {
       await refreshDetection();
     } catch {
-      setStale(Boolean(detection));
+      setIssue("AGENT_DETECT_FAILED");
     } finally {
       setCleanupTarget(null);
     }
   }
-
-  const currentStep = wizardStep(target, panelPhase);
 
   return (
     <section className="agents-workbench" aria-labelledby="agents-heading">
@@ -204,52 +140,7 @@ export function AgentPage({
           </h2>
         </div>
       </header>
-      {/* Cleanup stays its own entry; the wizard steps belong to configuration. */}
-      {!cleanupTarget && (
-        <ol
-          className="agent-wizard-steps"
-          aria-label={t("agents.wizard.steps")}
-        >
-          {WIZARD_STEPS.map(([step, label]) => (
-            <li
-              key={step}
-              className={currentStep === step ? "is-current" : undefined}
-              aria-current={currentStep === step ? "step" : undefined}
-            >
-              {step === "select" && target ? (
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={leavePanel}
-                >
-                  {t(label)}
-                </button>
-              ) : (
-                t(label)
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-      {target ? (
-        <AgentPanel
-          key={`${target.agent}:${panelSession}`}
-          api={api}
-          target={target.agent}
-          embedded
-          onPhaseChange={setPanelPhase}
-          onBack={leavePanel}
-          onGuardStateChange={(state) => {
-            guardStateRef.current = state;
-            // Keep native quit routed through the live panel; its guard still skips
-            // the dialog for clean drafts and blocks active operations.
-            onDirtyChange(true);
-          }}
-          onNavigateToApiKeys={onNavigateToApiKeys}
-          onRetrySession={() => setPanelSession((value) => value + 1)}
-          onReloaded={setDetection}
-        />
-      ) : cleanupTarget ? (
+      {cleanupTarget ? (
         <AgentCleanupPanel
           api={api}
           agent={cleanupTarget}
@@ -259,34 +150,22 @@ export function AgentPage({
           }}
           onComplete={() => void completeCleanup()}
         />
-      ) : loading ? (
-        <div className="processing-stage" role="status">
-          <h3>{t("agents.detecting")}</h3>
-        </div>
-      ) : detection ? (
-        <AgentOverview
-          detection={detection}
-          refreshing={refreshing}
-          stale={stale}
-          issue={issue}
-          onRefresh={() => void refreshOverview()}
-          onConfigure={setTarget}
-          onCleanup={setCleanupTarget}
-          onRetry={setTarget}
-          onNavigateToApiKeys={onNavigateToApiKeys}
-        />
       ) : (
-        <div className="agent-alert" role="alert">
-          <span>{t("agents.error.detect")}</span>{" "}
-          <button
-            type="button"
-            className="text-button"
-            disabled={refreshing}
-            onClick={() => void refreshOverview()}
-          >
-            {t("agents.overview.refresh")}
-          </button>
-        </div>
+        <>
+          <AgentWizard
+            api={api}
+            onCleanup={setCleanupTarget}
+            onNavigateToApiKeys={onNavigateToApiKeys}
+            onGuardStateChange={(state) => {
+              guardStateRef.current = state;
+              // Native quit routes through the live wizard guard: only an
+              // unsaved draft or a running operation needs the app to ask.
+              onDirtyChange(state.dirty || state.busy);
+            }}
+            onDirtyChange={() => undefined}
+            onReloaded={setDetection}
+          />
+        </>
       )}
     </section>
   );

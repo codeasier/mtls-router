@@ -71,7 +71,7 @@ type NormalizedValue =
   | NormalizedValue[]
   | { [key: string]: NormalizedValue };
 
-function normalize(value: unknown): NormalizedValue {
+export function normalize(value: unknown): NormalizedValue {
   if (Array.isArray(value)) return value.map(normalize);
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(

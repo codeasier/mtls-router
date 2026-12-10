@@ -82,7 +82,7 @@ Rust 桌面运行时是 `installation.json` 的唯一所有者。稳定 installa
 
 ## 配置 Agent
 
-Agent 总览始终以独立卡片展示 Claude Code、OpenCode、Codex 和 dsh。每张卡片只显示配置文件是否存在、是否可写、是否有效、是否已配置以及恢复资格。检测只返回元数据，绝不返回已保存的 API key 明文，也不在 `PATH` 中查找或依赖 Agent CLI 命令。检测遵循 `CLAUDE_CONFIG_DIR`、`OPENCODE_CONFIG`、`CODEX_HOME` 和 `DSH_HOME`。
+Agent 向导第 2 步始终以独立卡片展示 Claude Code、OpenCode、Codex 和 dsh。每张卡片只显示配置文件是否存在、是否可写、是否有效、是否已配置以及恢复资格，并提供独立的清理入口。检测只返回元数据，绝不返回已保存的 API key 明文，也不在 `PATH` 中查找或依赖 Agent CLI 命令。检测遵循 `CLAUDE_CONFIG_DIR`、`OPENCODE_CONFIG`、`CODEX_HOME` 和 `DSH_HOME`。
 
 只要目标路径可写，每个受支持 Agent 都始终可以进入配置管理。每张卡片只会为对应的一个 Agent 打开持续面板；写入成功后编辑器仍然可用，可以反复维护配置。桌面端不会安装、启动或调用 Agent CLI，也不会在同一面板中选择或批量处理多个 Agent。
 
@@ -96,24 +96,24 @@ Agent 总览始终以独立卡片展示 Claude Code、OpenCode、Codex 和 dsh�
 
 正常**合并**会保留受支持的无关配置。**备份并重建**是独立的破坏性恢复操作，只会为符合条件的语法无效文件显示。它会用纯托管输出替换完整的已批准 Agent 文件集；无关设置、注释、格式以及有效伴随文件中的元数据都会丢失。备份可能包含 API key。继续前必须确认这些损失并保护每个备份。
 
-Agent 配置采用以下单 Agent 流程：
+Agent 配置采用模型优先的单页向导（选模型 → 选 Agent → 配置 → 预览 → 写入 → 结果）：
 
-1. 打开卡片。面板始终重新执行 `agent.detect`，只读取凭据摘要；存在 key 且目标可编辑时，再为该 Agent 调用 `agent.models`。有效且可写的 Agent 使用**合并**；无效 Agent 只有在检测标记为符合条件时才能使用**备份并重建**，其他无效配置必须手工修复。
-2. Rust 会加载由 API 密钥页面管理的全局 API key，并通过可信本地 router 仅为该 Agent 发现 manager 经过认证和构建过滤的模型目录。总览既不加载模型，也不使用凭据。初次或完整 reload discovery 没有 key、认证失败或目录不可用时，面板会保持打开，只展示安全检测 metadata 和恢复操作，不展示字段级配置。该边界是因为 render 和 preview 都需要由已认证 `agent.models` discovery 签发的 catalog token。后台刷新失败时则保留已有草稿与 active flow，提示无法验证外部状态，并继续允许仍然安全的操作。Webview 绝不会收到 key。
-3. 默认会排除包含 ASCII `/` 的有效模型 ID；使用 `SIMPLIFY=False` 构建的 release 会保留它们。该过滤目录是目标 Agent、导入配置、preset、预览和刷新的权威依据。这是不可变的 manager 构建策略，不是运行时偏好，也不是对 proxy 路由支持的限制。桌面端绝不会选择第一个模型、按模型名称或能力推断选择，也不会替换模型。可见的构建 preset 只有在 manager 根据该目录验证该 section 的全部精确 ID 后，才能提供该 section 作为可编辑初始值。
-4. 目标 Agent 采用 `existing > preset > empty` 初始化；界面会标明其 section 来自 existing 配置还是推荐 preset，并为不可用的完整 preset section 列出缺失 base ID。配置 Agent 原生选择：Claude 主模型/角色继承以及可选显示名称和 Standard/1M context、OpenCode 模型子集/默认/选项，或一个 Codex 模型/选项。Claude 提供本地化的**启用 Fable**控件。空 Claude 表单默认禁用 Fable；启用时创建 inherit-primary 选择，并显示与现有角色相同的继承/显式模型、显示名称和 Standard/1M 控件；禁用时删除完整 Fable 选择及其 metadata。Existing Claude 作为完整 section 优先于 preset Claude，因此不会把 preset Fable 合并进省略 Fable 的 existing Claude section。Preset 值始终可编辑且不代表任何批准。未设置的可选字段保持省略。可以导入或导出无 key 的规范 model config；导入会完整替换当前表单，而不是与 existing 或 preset 值合并，并在导出、预览与写入中精确保留已启用或省略的 Fable。
-5. 生成精确的结构化预览，审查脱敏片段以及每个创建、替换、保留、迁移、漂移批准、状态和备份操作。预览规范化后的 model config 会成为写入输入。正常 merge 在未设置显式 `OPENCODE_CONFIG` 时，会把标准 `~/.config/opencode/opencode.jsonc` 迁移到 sibling `opencode.json`；已有 sibling 会构成迁移冲突。显式 `.jsonc` override 会原地规范化。Rebuild 则在已批准 JSON 或 JSONC 路径原地替换为 strict JSON，不执行 sibling 迁移。Codex rebuild 始终替换 `config.toml` 和 `auth.json`，创建缺失的伴随文件并丢弃有效伴随 metadata；该文件对中每个现有文件都必须备份。
-6. 批准并写入。托管漂移和 Codex 认证变更仍需显式批准。Rebuild 需要单独的破坏性确认，并且必须与单 Agent 预览精确一致。创建任何写入产物前，Rust 会重新加载已保存的全局 key，manager 会刷新目录。事务成功会立即显示，然后面板重新执行 detection、凭据摘要和模型发现，用新 flow 加载实际文件。重载失败不会改变写入成功结论；重试会完整执行加载流程。结果可以关闭，无需离开面板。
+1. 进入向导即执行 `agent.detect` 并只读取凭据摘要；存在 key 时为全部四个 Agent 调用一次 `agent.models`，得到共享模型目录、目录详情与基线比对。没有 key、认证失败或目录不可用时，向导只展示安全检测 metadata 与恢复入口，不暴露字段级配置；这是因为 render 与 preview 都需要由已认证 `agent.models` discovery 签发的 catalog token。Webview 绝不会收到 key。
+2. 选模型：在目录中多选模型，并指定一个**主模型**。主模型填充 Codex 的单模型槽、Claude `primary` 与 OpenCode `default_model`；其余所选模型进入 OpenCode `models` 与 dsh route。每个模型展示目录给出的上下文窗口、输出上限、输入模态、推理与工具能力；目录未提供的项标注「未知」，绝不臆造默认值。
+3. 选 Agent：勾选要应用所选模型的目标，可多选。清理仍是独立入口，不参与写入事务。目标是否可写、是否具备恢复资格由检测决定。
+4. 配置：每个已选 Agent 只暴露其原生字段——Claude 的角色继承与 context/max output、OpenCode 的默认模型与逐模型高级字段、Codex 的选项，以及 dsh 的 profile 多选 + route key + 引用名 + 协议。能力字段由目录推导，但**只填未定义字段**：已填写的值视为用户覆盖，目录刷新或主模型变化都不会回退它；每个字段标注「目录推导 / 手动填写 / 目录未提供」。dsh 的 `api` 在 9router #45 落地前保持手动必填。目标集合变化会按所选 Agent 重新绑定 discovery flow；新 flow 中不存在的模型会从选择中移除并提示。
+5. 生成一次覆盖全部所选 Agent 的结构化预览，审查脱敏片段以及每个创建、替换、保留、迁移、漂移批准、状态与备份操作；预览必须精确属于所选 Agent 集合，跨 Agent 的片段、文件、漂移或碰撞都会让写入 fail-closed。
+6. 批准并写入：一次 `agent.write` 事务覆盖全部所选 Agent。托管漂移与 Codex 认证变更仍需显式批准；rebuild 需要单独的破坏性确认，并且必须与预览精确一致。写入前 Rust 会重新加载已保存的全局 key，manager 会刷新目录。成功后同页显示结果，并重新读取磁盘状态作为新的基线；结果可以关闭，无需离开向导。
 
 可编辑面板打开期间，原生窗口 focus 事件最多每 15 秒检查一次外部文件变化。手动刷新可以绕过该间隔，但所有刷新始终保持 single-flight。Clean 草稿会采用最新配置；未保存草稿绝不会被覆盖：外部状态未变时保留草稿，发生变化时必须选择保留草稿或加载磁盘状态，目标变为不兼容或不可写时则阻止编辑，直到在 active flow 仍有效时导出、放弃草稿或安全恢复。刷新不轮询，也绝不会写 Agent 文件。
 
-导入与导出仍是单 Agent、无 key 的规范 JSON 操作，但都要求有效 active model flow。导入会替换当前草稿并使已有 preview 失效；导出不改变草稿、preview 或 approval 状态。存在冲突时必须先解决冲突才能导入。如果 stale/expired flow 无法重新发现，内存草稿仍然可见，但在恢复有效 flow 前不能执行受 catalog 校验的导出。
+导入与导出是所选 Agent 集合的无 key 规范 JSON 操作，但都要求有效 active model flow。导入会替换当前草稿并使已有 preview 失效；导出不改变草稿、preview 或 approval 状态。存在冲突时必须先解决冲突才能导入。如果 stale/expired flow 无法重新发现，内存草稿仍然可见，但在恢复有效 flow 前不能执行受 catalog 校验的导出。
 
 重建资格要求至少一个文件语法无效，并且完整托管文件集没有其他 blocker。结构有效但不受支持、文件不可读或超限、非普通文件、链接、路径不可写、父目录不可用、存在待恢复事务或禁用写入时，都不符合条件。语法有效和 parser 兼容性问题必须修复，不能重建。重建只应用于打开当前工作流的 Agent；不存在自动恢复、解析绕过、全局强制覆盖，也不会在 merge 失败后 fallback 到 rebuild。
 
 Rebuild 输出有意只包含托管内容：Claude `settings.json` 只包含托管 `env`；opencode strict JSON 只包含根 `model` 和 `provider.mtls-router`；Codex `config.toml` 只包含托管 model/provider 设置，`auth.json` 只包含 `auth_mode` 和 `OPENAI_API_KEY`。精确输出和资格契约见 [Agent 模型配置](AGENT_MODELS.md#破坏性重建恢复)。
 
-写入前，manager 会再次确认文件仍与已批准的 revision 一致。`PREVIEW_STALE` 表示目标已变化；此时不会开始写入，必须重新预览。替换现有文件前会创建备份。桌面端只提交一个 Agent，同时保留该 Agent 完整文件集的事务安全：失败时会回滚本事务已经修改的文件，但保留诊断备份。如果无法证明回滚成功，后续 Agent 写入会安全失败。
+写入前，manager 会再次确认文件仍与已批准的 revision 一致。`PREVIEW_STALE` 表示目标已变化；此时不会开始写入，必须重新预览。替换现有文件前会创建备份。桌面端一次事务提交所选的全部 Agent，并保留每个 Agent 完整文件集的事务安全：失败时会回滚本事务已经修改的文件，但保留诊断备份。如果无法证明回滚成功，后续写入会安全失败。
 
 备份保留在原配置旁边，可能包含旧 API key。它们属于敏感恢复产物，应当像原 Agent 文件一样保护、保留或删除。预览只显示计划的 sibling 备份 pattern；创建并逐字节验证备份后，成功结果才显示实际路径。两者都绝不会显示备份内容，失败操作可能只显示错误。存在事务 journal 或未解决恢复时绝不能手工还原；应联系维护者，因为修改目标会导致恢复无法证明其身份。恢复问题解决后，应停止拥有文件的 Agent，保留当前文件，验证原路径及父目录仍是预期当前用户所有且不是链接，再通过同目录私有临时文件加原子替换恢复。对于 Codex，只恢复事务前存在的文件；只有已审查操作能证明伴随文件之前不存在时，才能删除该事务新建的文件，否则应联系维护者。
 

@@ -6,11 +6,12 @@ import { useI18n } from "./i18n";
 import {
   sanitizeSensitiveText,
   type AgentFileEffect,
+  type AgentId,
   type AgentPreview,
   type AgentWriteResult,
 } from "./ipc";
 import type { WriteApprovals } from "./agentPanelState";
-import { validateSingleTargetConfig } from "./AgentConfigFields";
+import { expectedApprovals, validatePreviewForTargets } from "./agentWizardState";
 
 function safe(value: string | undefined) {
   return sanitizeSensitiveText(value ?? "");
@@ -83,55 +84,8 @@ export function AgentFileEffectCard({ effect }: { effect: AgentFileEffect }) {
   );
 }
 
-// The workflow rechecks this immediately before dispatching the write request.
-// eslint-disable-next-line react-refresh/only-export-components
-export function validateRebuildPreview(
-  preview: AgentPreview | null,
-  target: AgentTarget,
-) {
-  if (
-    !preview ||
-    !validateSingleTargetConfig(preview.model_config, target.agent)
-  )
-    return false;
-  if (preview.fragments.some((fragment) => fragment.agent !== target.agent))
-    return false;
-  if (preview.drifted_agents.some((agent) => agent !== target.agent))
-    return false;
-  if (
-    preview.managed_collisions.some(
-      (collision) => collision.agent !== target.agent,
-    )
-  )
-    return false;
-  if (preview.files.some((effect) => effect.agent !== target.agent))
-    return false;
-  if (
-    [preview.state_change, preview.state_backup].some(
-      (effect) =>
-        effect && ((effect.agent ?? "") !== "" || (effect.mode ?? "") !== ""),
-    )
-  )
-    return false;
-  const rebuildEffects = preview.files.filter(
-    (effect) => effect.mode === "rebuild",
-  );
-  const unique = new Set(
-    rebuildEffects.map((effect) => `${effect.agent}\0${effect.path}`),
-  );
-  if (unique.size !== rebuildEffects.length) return false;
-  if (target.mode === "merge") return rebuildEffects.length === 0;
-  return (
-    rebuildEffects.length > 0 &&
-    rebuildEffects.every((effect) => effect.agent === target.agent) &&
-    !preview.files.some(
-      (effect) => effect.agent === target.agent && effect.mode === "merge",
-    )
-  );
-}
-
 export interface AgentPreviewPaneProps {
-  target: AgentTarget;
+  targets: AgentTarget[];
   preview: AgentPreview | null;
   result: AgentWriteResult | null;
   busy: boolean;
@@ -143,16 +97,19 @@ export interface AgentPreviewPaneProps {
 }
 
 export function AgentPreviewPane(props: AgentPreviewPaneProps) {
+  const scope = props.targets
+    .map((target) => `${target.agent}:${target.mode}`)
+    .join("+");
   const identity = props.preview
-    ? `${props.target.agent}:${props.target.mode}:${props.preview.revision_token}`
+    ? `${scope}:${props.preview.revision_token}`
     : props.result
-      ? `${props.target.agent}:result:${props.result.transaction_id}`
-      : `${props.target.agent}:empty`;
+      ? `${scope}:result:${props.result.transaction_id}`
+      : `${scope}:empty`;
   return <AgentPreviewPaneContent key={identity} {...props} />;
 }
 
 function AgentPreviewPaneContent({
-  target,
+  targets,
   preview,
   result,
   busy,
@@ -169,7 +126,10 @@ function AgentPreviewPaneContent({
   const cancelRebuildRef = useRef<HTMLButtonElement>(null);
   const confirmRebuildRef = useRef<HTMLButtonElement>(null);
   const rebuildTriggerRef = useRef<HTMLButtonElement>(null);
-  const previewValid = validateRebuildPreview(preview, target);
+  const previewValid = validatePreviewForTargets(preview, targets);
+  const rebuildTargets = targets.filter((target) => target.mode === "rebuild");
+  const modeOf = (agent: AgentId) =>
+    targets.find((target) => target.agent === agent)?.mode ?? "merge";
 
   useEffect(() => {
     if (!rebuildDialogOpen) return;
@@ -188,7 +148,9 @@ function AgentPreviewPaneContent({
     return {
       managedOverwrite: approveDrift,
       codexAuthChange: approveAuth,
-      rebuild: rebuild ? [target.agent] : [],
+      rebuild: rebuild
+        ? rebuildTargets.map((target) => target.agent)
+        : (preview ? expectedApprovals(preview, targets).rebuild : []),
     };
   }
 
@@ -209,7 +171,7 @@ function AgentPreviewPaneContent({
             <article key={agent.agent}>
               <div className="result-card__heading">
                 <h4>{agentNames[agent.agent]}</h4>
-                {target.mode === "rebuild" && (
+                {modeOf(agent.agent) === "rebuild" && (
                   <span className="result-mode">
                     {t("agents.mode.rebuild")}
                   </span>
@@ -347,7 +309,7 @@ function AgentPreviewPaneContent({
             }
             onClick={() => {
               if (!previewValid) return;
-              if (target.mode === "rebuild") setRebuildDialogOpen(true);
+              if (rebuildTargets.length > 0) setRebuildDialogOpen(true);
               else onWrite(approvals(false));
             }}
           >
@@ -398,7 +360,9 @@ function AgentPreviewPaneContent({
             </h2>
             <p>{t("agents.rebuildConfirm.description")}</p>
             <ul className="rebuild-dialog__agents">
-              <li>{agentNames[target.agent]}</li>
+              {targets.map((target) => (
+                <li key={target.agent}>{agentNames[target.agent]}</li>
+              ))}
             </ul>
             <p id="rebuild-dialog-warning" className="danger-dialog__warning">
               {t("agents.recovery.warning")}

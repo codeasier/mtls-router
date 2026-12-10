@@ -1,5 +1,5 @@
 import { useI18n } from "./i18n";
-import type { CatalogProbeState } from "./useAgentPanelController";
+import type { CatalogProbeState } from "./useAgentWizardController";
 
 interface AgentCatalogUpdateProps {
   probe: CatalogProbeState | null;
