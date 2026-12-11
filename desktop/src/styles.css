@@ -242,6 +242,34 @@ summary:focus-visible {
   transition: grid-template-columns 180ms ease;
 }
 
+/* The light Agent workspace follows the reference's cool slate surfaces. */
+[data-theme="light"] .app-frame:has(main[data-section="agents"]) {
+  color: var(--ink);
+  --ink: #0f172a;
+  --muted: #475569;
+  --paper: #f8fafc;
+  --paper-deep: #f8fafc;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --signal-soft: #eff6ff;
+  --warning: #92400e;
+  --warning-soft: #fffbeb;
+  --danger: #b91c1c;
+  --danger-hover: #991b1b;
+  --danger-soft: #fef2f2;
+  --good: #047857;
+  --good-soft: #ecfdf5;
+  --good-ring: 0 0 0 4px rgba(4, 120, 87, 0.12);
+  --topbar: rgba(255, 255, 255, 0.96);
+  --shadow-subtle: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="light"] .app-frame:has(main[data-section="agents"]) .sidebar {
+  background: var(--surface-raised);
+}
+
 .app-frame[data-sidebar="collapsed"] {
   grid-template-columns: 76px minmax(0, 1fr);
 }
@@ -4849,6 +4877,41 @@ main[data-section="images"] {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface-raised);
+}
+
+[data-theme="light"] .agent-wizard__summary {
+  background: #f8fafc;
+}
+
+[data-theme="light"] .agent-wizard__agent-tabs,
+[data-theme="light"] .claude-workbench .context-selector {
+  background: #f1f5f9;
+}
+
+[data-theme="light"] .agent-wizard__agent-tabs button.is-active,
+[data-theme="light"]
+  .claude-workbench
+  .context-selector
+  label:has(input:checked) {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+[data-theme="light"] .claude-workbench__card,
+[data-theme="light"] .claude-workbench__extra .advanced-editor,
+[data-theme="light"] .agent-wizard__configure > .claude-rank {
+  box-shadow: var(--shadow-subtle);
+}
+
+[data-theme="light"] .claude-selection-score {
+  justify-self: start;
+  padding: 2px 6px;
+  border: 1px solid #bfdbfe;
+  border-radius: 5px;
+  background: #eff6ff;
+}
+
+[data-theme="light"] .claude-workbench__budget input {
+  background: #f8fafc;
 }
 
 .claude-workbench__header {
