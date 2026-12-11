@@ -4737,6 +4737,280 @@ main[data-section="images"] {
   overflow-wrap: anywhere;
 }
 
+/* The configuration workbench keeps its controls aligned with their roles. */
+.agent-wizard__configure {
+  width: 100%;
+  max-width: 1160px;
+  margin-inline: auto;
+}
+
+.agent-wizard__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  align-items: baseline;
+  padding: 11px 14px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.agent-wizard__summary strong {
+  margin-left: 6px;
+  color: var(--ink);
+}
+
+.agent-wizard__summary details {
+  margin-left: auto;
+}
+
+.agent-wizard__summary summary {
+  color: var(--signal-hover);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.agent-wizard__summary details p {
+  max-width: 480px;
+  margin: 8px 0 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.agent-wizard__agent-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.agent-wizard__agent-tabs button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.agent-wizard__agent-tabs button.is-active {
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--surface-raised);
+}
+
+.agent-wizard__agent-tabs .agent-logo {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+  border-radius: 5px;
+}
+
+.agent-wizard__agent-section[hidden] {
+  display: none;
+}
+
+.agent-wizard__configure .config-panels {
+  padding: 0;
+}
+
+.agent-wizard__configure > .claude-rank {
+  padding: 10px 14px;
+}
+
+.agent-wizard__configure > .claude-rank .claude-rank__details {
+  margin-top: 0;
+}
+
+.claude-workbench {
+  display: grid;
+  gap: 14px;
+  container-type: inline-size;
+}
+
+.claude-workbench__card,
+.claude-workbench__extra .advanced-editor {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+
+.claude-workbench__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.claude-workbench__header h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.claude-workbench__header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.claude-workbench__assign {
+  flex-shrink: 0;
+}
+
+.claude-workbench__primary-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+  gap: 22px;
+  padding: 18px;
+}
+
+.claude-workbench__primary .claude-selection-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+}
+
+.claude-workbench__primary .context-selector {
+  grid-column: 1 / -1;
+}
+
+.claude-workbench__budget {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding-left: 22px;
+  border-left: 1px solid var(--line);
+}
+
+.claude-workbench__roles .role-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 0.45fr) minmax(130px, 0.8fr) minmax(
+      0,
+      3fr
+    );
+  gap: 12px;
+  align-items: center;
+  margin: 0;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.claude-workbench__roles .role-row:last-child {
+  border-bottom: 0;
+}
+
+.claude-workbench__role-name {
+  color: var(--ink);
+  font-size: 12px;
+  text-transform: capitalize;
+}
+
+.claude-workbench__roles .optional-role-editor {
+  display: contents;
+}
+
+.claude-workbench__roles .claude-selection-fields {
+  grid-template-columns: minmax(140px, 1.5fr) minmax(130px, 1fr) minmax(
+      145px,
+      auto
+    );
+}
+
+.claude-selection-score {
+  color: var(--signal-hover);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.claude-workbench .context-selector {
+  gap: 3px;
+  min-height: 0;
+  padding: 3px;
+  background: var(--paper);
+}
+
+.claude-workbench .context-selector label {
+  position: relative;
+  justify-content: center;
+  padding: 5px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.claude-workbench .context-selector label:has(input:checked) {
+  color: var(--ink);
+  background: var(--surface-raised);
+  font-weight: 700;
+}
+
+.claude-workbench .context-selector label:focus-within {
+  outline: 2px solid var(--signal);
+}
+
+.claude-workbench .context-selector input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.claude-workbench__extra .advanced-editor {
+  margin: 0;
+  padding: 15px 18px;
+}
+
+@container (max-width: 800px) {
+  .claude-workbench__roles .role-row {
+    grid-template-columns: minmax(70px, 1fr) minmax(130px, 2fr);
+  }
+
+  .claude-workbench__roles .claude-selection-fields {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 560px) {
+  .claude-workbench__primary-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .claude-workbench__primary .claude-selection-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .claude-workbench__primary .context-selector {
+    grid-column: auto;
+  }
+
+  .claude-workbench__budget {
+    padding: 14px 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .claude-workbench__roles .claude-selection-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @container (max-width: 700px) {
   .claude-rank__roles {
     grid-template-columns: repeat(2, minmax(0, 1fr));

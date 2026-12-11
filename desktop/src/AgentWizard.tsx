@@ -1,11 +1,14 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { AgentConfigFields } from "./AgentConfigFields";
+import {
+  AgentConfigFields,
+  type AgentConfigDraftState,
+} from "./AgentConfigFields";
 import { AgentDshFields } from "./AgentDshFields";
 import { AgentModelPicker } from "./AgentModelPicker";
 import { AgentPreviewPane } from "./AgentPreviewPane";
 import { AgentTargetPicker } from "./AgentTargetPicker";
-import { agentNames } from "./agentPresentation";
+import { AgentLogo, agentNames } from "./agentPresentation";
 import type { EditableStep, WizardStep } from "./agentWizardState";
 import { useI18n } from "./i18n";
 import {
@@ -165,22 +168,14 @@ function ClaudeMappingPanel({
 
   return (
     <section className="claude-rank" aria-label={t("agents.claudeRank.title")}>
-      <div className="claude-rank__header">
-        <div className="claude-rank__heading">
-          <h3>{t("agents.claudeRank.title")}</h3>
-          <p>{t("agents.claudeRank.intro")}</p>
+      {!editable && (
+        <div className="claude-rank__header">
+          <div className="claude-rank__heading">
+            <h3>{t("agents.claudeRank.title")}</h3>
+            <p>{t("agents.claudeRank.intro")}</p>
+          </div>
         </div>
-        {editable && (
-          <button
-            type="button"
-            className="text-button claude-rank__action"
-            disabled={!controller.canAutoAssignClaude}
-            onClick={controller.autoAssignClaude}
-          >
-            {t("agents.claudeRank.applyAutomatic")}
-          </button>
-        )}
-      </div>
+      )}
 
       {editable && unavailable.length > 0 && (
         <p className="claude-rank__alert" role="alert">
@@ -220,49 +215,51 @@ function ClaudeMappingPanel({
           </p>
         ))}
 
-      <dl className="claude-rank__roles">
-        {(["primary", "opus", "sonnet", "haiku", "fable"] as const).map(
-          (role) => {
-            const value = claude[role];
-            const inherited = value && "inherit_primary" in value;
-            const model = value
-              ? inherited
-                ? claude.primary.model
-                : "model" in value
-                  ? value.model
-                  : ""
-              : "";
-            const score = mapping.candidates.find(
-              (candidate) => candidate.id === model,
-            )?.score;
-            const source = inherited
-              ? t("agents.claudeRank.inherit")
-              : controller.claudeManualFields.includes(role)
-                ? t("agents.claudeRank.manual")
-                : t("agents.claudeRank.auto");
-            return (
-              <div className="claude-rank__role" key={role}>
-                <dt>{t(`agents.claudeRank.roleLabel.${role}`)}</dt>
-                <dd className="claude-rank__model">
-                  {value
-                    ? sanitizeSensitiveText(
-                        model || t("agents.claudeRank.missing"),
-                      )
-                    : t("agents.claudeRank.disabled")}
-                </dd>
-                {value && (
-                  <dd className="claude-rank__meta">
-                    {source} ·{" "}
-                    {t("agents.claudeRank.score", {
-                      score: score ?? t("agents.claudeRank.unknown"),
-                    })}
+      {!editable && (
+        <dl className="claude-rank__roles">
+          {(["primary", "opus", "sonnet", "haiku", "fable"] as const).map(
+            (role) => {
+              const value = claude[role];
+              const inherited = value && "inherit_primary" in value;
+              const model = value
+                ? inherited
+                  ? claude.primary.model
+                  : "model" in value
+                    ? value.model
+                    : ""
+                : "";
+              const score = mapping.candidates.find(
+                (candidate) => candidate.id === model,
+              )?.score;
+              const source = inherited
+                ? t("agents.claudeRank.inherit")
+                : controller.claudeManualFields.includes(role)
+                  ? t("agents.claudeRank.manual")
+                  : t("agents.claudeRank.auto");
+              return (
+                <div className="claude-rank__role" key={role}>
+                  <dt>{t(`agents.claudeRank.roleLabel.${role}`)}</dt>
+                  <dd className="claude-rank__model">
+                    {value
+                      ? sanitizeSensitiveText(
+                          model || t("agents.claudeRank.missing"),
+                        )
+                      : t("agents.claudeRank.disabled")}
                   </dd>
-                )}
-              </div>
-            );
-          },
-        )}
-      </dl>
+                  {value && (
+                    <dd className="claude-rank__meta">
+                      {source} ·{" "}
+                      {t("agents.claudeRank.score", {
+                        score: score ?? t("agents.claudeRank.unknown"),
+                      })}
+                    </dd>
+                  )}
+                </div>
+              );
+            },
+          )}
+        </dl>
+      )}
 
       {editable && (
         <details
@@ -339,6 +336,10 @@ export function AgentWizard({
   const controller = useAgentWizardController({ api, onDirtyChange });
   const reportGuardState = useEffectEvent(onGuardStateChange);
   const [resetToken, setResetToken] = useState(0);
+  const [activeAgent, setActiveAgent] = useState<AgentId | null>(null);
+  const agentDraftStates = useRef<
+    Partial<Record<AgentId, AgentConfigDraftState>>
+  >({});
   const configureRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -358,12 +359,30 @@ export function AgentWizard({
   )?.dsh;
   const busy = controller.busy;
   const editing = controller.phase.kind === "editing";
+  const displayedAgent =
+    activeAgent && controller.targets.includes(activeAgent)
+      ? activeAgent
+      : controller.targets.includes("claude")
+        ? "claude"
+        : controller.targets[0];
+  function reportAgentDraft(agent: AgentId, state: AgentConfigDraftState) {
+    agentDraftStates.current[agent] = state;
+    const states = Object.values(agentDraftStates.current);
+    controller.setDraftState({
+      error: states.find((item) => item.error)?.error ?? "",
+      hasLocalDraft: states.some((item) => item.hasLocalDraft),
+    });
+  }
 
   const configSections =
     controller.targetStates.map((target) => {
       if (target.agent === "dsh") {
         return controller.dshDraft ? (
-          <section className="model-agent-panel" key="dsh">
+          <section
+            className="model-agent-panel"
+            key="dsh"
+            hidden={displayedAgent !== "dsh"}
+          >
             <h3>{agentNames.dsh}</h3>
             <AgentDshFields
               draft={controller.dshDraft}
@@ -379,7 +398,11 @@ export function AgentWizard({
       }
       if (!restrictedDiscovery || !controller.config) return null;
       return (
-        <section className="model-agent-panel" key={target.agent}>
+        <section
+          className={`agent-wizard__agent-section agent-wizard__agent-section--${target.agent}`}
+          key={target.agent}
+          hidden={displayedAgent !== target.agent}
+        >
           <AgentConfigFields
             target={target}
             discovery={restrictedDiscovery}
@@ -391,8 +414,23 @@ export function AgentWizard({
             selectedAgents={controller.targets}
             capabilityDetails={controller.details}
             primaryModel={controller.selection.primary}
+            claudeManualFields={controller.claudeManualFields}
+            claudeRoleAction={
+              target.agent === "claude" ? (
+                <button
+                  type="button"
+                  className="control-button claude-workbench__assign"
+                  disabled={!controller.canAutoAssignClaude}
+                  onClick={controller.autoAssignClaude}
+                >
+                  {t("agents.claudeRank.applyAutomatic")}
+                </button>
+              ) : undefined
+            }
             onChange={controller.setConfig}
-            onDraftStateChange={controller.setDraftState}
+            onDraftStateChange={(state) =>
+              reportAgentDraft(target.agent, state)
+            }
           />
         </section>
       );
@@ -544,20 +582,56 @@ export function AgentWizard({
           ref={configureRef}
           tabIndex={-1}
         >
-          <p className="source-note" role="note">
-            {t("agents.wizard.selectedSummary", {
-              models: controller.selection.models
-                .map(sanitizeSensitiveText)
-                .join(", "),
-              primary: controller.selection.primary
-                ? sanitizeSensitiveText(controller.selection.primary)
-                : t("agents.wizard.noPrimary"),
-              agents: controller.targets
-                .map((agent) => agentNames[agent])
-                .join(", "),
-            })}
-          </p>
-          <ClaudeMappingPanel controller={controller} editable />
+          <div className="agent-wizard__summary" role="note">
+            <span>
+              {t("agents.primaryModel")}{" "}
+              <strong>
+                {controller.selection.primary
+                  ? sanitizeSensitiveText(controller.selection.primary)
+                  : t("agents.wizard.noPrimary")}
+              </strong>
+            </span>
+            <span>
+              {t("agents.claudeWorkspace.targets")}{" "}
+              <strong>
+                {controller.targets
+                  .map((agent) => agentNames[agent])
+                  .join(", ")}
+              </strong>
+            </span>
+            <details>
+              <summary>
+                {t("agents.claudeWorkspace.selectedModels", {
+                  count: controller.selection.models.length,
+                })}
+              </summary>
+              <p>
+                {controller.selection.models
+                  .map(sanitizeSensitiveText)
+                  .join(", ")}
+              </p>
+            </details>
+          </div>
+          <nav
+            className="agent-wizard__agent-tabs"
+            aria-label={t("agents.claudeWorkspace.agentsLabel")}
+          >
+            {controller.targetStates.map(({ agent }) => (
+              <button
+                type="button"
+                key={agent}
+                className={displayedAgent === agent ? "is-active" : undefined}
+                aria-pressed={displayedAgent === agent}
+                onClick={() => setActiveAgent(agent)}
+              >
+                <AgentLogo agent={agent} /> {agentNames[agent]}
+              </button>
+            ))}
+          </nav>
+          {(displayedAgent === "claude" ||
+            !controller.claudeMapping?.valid) && (
+            <ClaudeMappingPanel controller={controller} editable />
+          )}
           {configSections}
           {controller.draftState.error && (
             <p className="validation-path" role="alert">
@@ -569,9 +643,10 @@ export function AgentWizard({
           <div className="config-actions agent-panel__actions">
             <button
               type="button"
-              className="text-button"
+              className="control-button"
               disabled={
                 !controller.operations.preview ||
+                Boolean(controller.draftState.error) ||
                 Boolean(
                   controller.claudeMapping && !controller.claudeMapping.valid,
                 )

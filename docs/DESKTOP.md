@@ -127,6 +127,8 @@ For Claude, canonical configuration stores the authenticated base model ID and o
 
 For each explicit Claude model, the desktop defaults to **1M** when the catalog context window is strictly greater than 1,000,000; otherwise it defaults to Standard. You can change the mode. Inherited roles use the primary mode. Any 1M selection conflicts with the global numeric Claude context window: the wizard omits a catalog-derived window, but preserves a stored or manually overridden window for you to resolve. Catalog size does not guarantee runtime 1M support.
 
+In the configuration step, use the Agent buttons to switch between selected Agents. Claude groups its primary model and token budget separately from role assignments; model compatibility and scores can be expanded above them. Switching sections preserves unfinished text drafts and their validation state.
+
 ### dsh
 
 dsh is a fourth Agent target and is managed entirely by the in-process Rust manager. Its route configuration never enters the shared v1 model document, the frozen Go implementation, `modelcatalog::parse()`, the sidecar schema, or protocol version `4`; only additive optional `dsh` fields travel on `agent.config` and `agent.write`. It is reachable only through the desktop's in-process manager.

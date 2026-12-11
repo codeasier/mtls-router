@@ -1105,6 +1105,15 @@ export const en: Record<TranslationKey, string> = {
     "A dsh launcher overlay (--patch and friends) cannot be checked statically; if it overrides the same entry, dsh itself refuses the write.",
   "agents.wizard.steps": "Agent configuration wizard steps",
   "agents.claudeRank.title": "Claude protocol and capability mapping",
+  "agents.claudeWorkspace.primaryTitle": "Primary model & token budget",
+  "agents.claudeWorkspace.primaryHint":
+    "Default model and inheritance source for Claude roles.",
+  "agents.claudeWorkspace.rolesTitle": "Protocol roles & capability mapping",
+  "agents.claudeWorkspace.rolesHint":
+    "Assign models by capability or adjust each role manually.",
+  "agents.claudeWorkspace.agentsLabel": "Agent configuration sections",
+  "agents.claudeWorkspace.targets": "Target Agents",
+  "agents.claudeWorkspace.selectedModels": "{count} selected models",
   "agents.claudeRank.intro":
     "Roles use supported protocols and capability scores; adjust them below.",
   "agents.claudeRank.details":

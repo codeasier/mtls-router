@@ -1091,6 +1091,13 @@ export const zhCN = {
   "agents.dsh.error.homePatch.override":
     "主目录 patch 覆盖了 llm-pi-ai，不能写入 profile。",
   "agents.claudeRank.title": "Claude 协议与能力映射",
+  "agents.claudeWorkspace.primaryTitle": "主模型与 Token 预算",
+  "agents.claudeWorkspace.primaryHint": "Claude 默认模型与角色继承来源。",
+  "agents.claudeWorkspace.rolesTitle": "协议角色与能力映射",
+  "agents.claudeWorkspace.rolesHint": "按能力分配模型，或逐个调整角色。",
+  "agents.claudeWorkspace.agentsLabel": "Agent 配置分区",
+  "agents.claudeWorkspace.targets": "目标 Agent",
+  "agents.claudeWorkspace.selectedModels": "已选 {count} 个模型",
   "agents.claudeRank.intro": "按支持的协议和能力分分配角色，可在下方调整。",
   "agents.claudeRank.details":
     "模型兼容性与评分 · {supported}/{total} 可用于 Claude",

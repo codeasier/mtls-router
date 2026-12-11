@@ -127,6 +127,8 @@ Rebuild 输出有意只包含托管内容：Claude `settings.json` 只包含托�
 
 每个显式 Claude 模型在目录上下文窗口严格大于 1,000,000 时默认选择 **1M**，否则默认选择标准模式；可以手动修改，继承角色使用主模型模式。任一 1M 选择都与全局数字 Claude 上下文窗口冲突：向导会省略目录推导的数字值，已有或手动覆盖的数字值则保留，由用户处理冲突。目录窗口大小不保证运行时支持 1M。
 
+配置步骤可用 Agent 按钮切换所选 Agent。Claude 将主模型与 Token 预算和角色分配分别展示，模型兼容性与评分可在上方展开。切换分区会保留未完成的文本草稿及其校验状态。
+
 ### dsh
 
 dsh 是第四个 Agent 目标，完全由进程内 Rust manager 管理。它的 route 配置不会进入共享 v1 model 文档、冻结的 Go 实现、`modelcatalog::parse()`、sidecar schema 或协议版本 `4`；只有 additive 的可选 `dsh` 字段随 `agent.config` 与 `agent.write` 传输。它只能通过桌面的进程内 manager 使用。

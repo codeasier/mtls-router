@@ -198,6 +198,37 @@ async function applyAgents(names: string[]) {
 }
 
 describe("model-first Agent wizard", () => {
+  it("retains invalid local drafts and blocks preview across agent tabs", async () => {
+    const { api, discoverModels, previewAgents } = makeApi();
+    await renderWizard(api);
+    await pickModels(["model-a"]);
+    await act(async () => fireEvent.click(stepButton("选 Agent")));
+    await applyAgents(["Claude Code", "Codex"]);
+    await waitFor(() =>
+      expect(discoverModels).toHaveBeenLastCalledWith(["claude", "codex"]),
+    );
+    await act(async () => fireEvent.click(stepButton("配置")));
+    const claudePanel = screen
+      .getByText("主模型与 Token 预算")
+      .closest(".claude-workbench")!;
+    await act(async () =>
+      fireEvent.click(
+        within(claudePanel as HTMLElement).getByText("高级受限 extra"),
+      ),
+    );
+    const extra = screen.getByLabelText(/Claude Code extra JSON/);
+    await act(async () => fireEvent.change(extra, { target: { value: "{" } }));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Codex" })),
+    );
+    expect(screen.getByRole("button", { name: "生成写入预览" })).toBeDisabled();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Claude Code" })),
+    );
+    expect(screen.getByLabelText(/Claude Code extra JSON/)).toHaveValue("{");
+    expect(previewAgents).not.toHaveBeenCalled();
+  });
+
   it("preserves a stored numeric window and lets the user clear its 1M conflict", async () => {
     const modelDetails: ModelDetails[] = [
       {

@@ -12,7 +12,10 @@ import {
 
 import type { AgentTarget } from "./agentPresentation";
 import { agentNames } from "./agentPresentation";
-import { claudeProtocolStatus } from "./claudeModelRanking";
+import {
+  claudeCapabilityScore,
+  claudeProtocolStatus,
+} from "./claudeModelRanking";
 import { useI18n } from "./i18n";
 import {
   capabilityProvenance,
@@ -89,6 +92,7 @@ function ClaudeSelectionFields({
   models,
   modelLabel,
   details,
+  source,
   onChange,
 }: {
   id: string;
@@ -96,6 +100,7 @@ function ClaudeSelectionFields({
   models: string[];
   modelLabel: string;
   details: ModelDetails[];
+  source?: string;
   onChange(selection: ModelSelection): void;
 }) {
   const { t } = useI18n();
@@ -104,6 +109,7 @@ function ClaudeSelectionFields({
       <label className="option-field">
         <span>{modelLabel}</span>
         <AgentSelect
+          aria-label={modelLabel}
           value={selection.model}
           onChange={(event) =>
             onChange(claudeModelSelection(event.target.value, details))
@@ -119,6 +125,16 @@ function ClaudeSelectionFields({
             <option key={model}>{model}</option>
           ))}
         </AgentSelect>
+        {selection.model && (
+          <small className="claude-selection-score">
+            {source && `${source} · `}
+            {t("agents.claudeRank.score", {
+              score:
+                claudeCapabilityScore(detailsFor(details, selection.model)) ??
+                t("agents.claudeRank.unknown"),
+            })}
+          </small>
+        )}
       </label>
       <label className="option-field">
         <span>{t("agents.displayName")}</span>
@@ -777,6 +793,8 @@ export interface AgentConfigFieldsProps {
   /** Catalog details used to mark derived, manual, and unknown capabilities. */
   capabilityDetails?: ModelDetails[];
   primaryModel?: string | null;
+  claudeRoleAction?: ReactNode;
+  claudeManualFields?: string[];
   onChange(config: ModelConfig): void;
   onDraftStateChange(state: AgentConfigDraftState): void;
 }
@@ -798,6 +816,8 @@ export const AgentConfigFields = forwardRef<
     selectedAgents,
     capabilityDetails = [],
     primaryModel = null,
+    claudeRoleAction,
+    claudeManualFields = [],
     onChange,
     onDraftStateChange,
   },
@@ -945,174 +965,216 @@ export const AgentConfigFields = forwardRef<
           style={{ border: 0, margin: 0, minWidth: 0, padding: 0 }}
         >
           {target.agent === "claude" && config.claude && (
-            <section className="model-agent-panel">
-              <h3>Claude Code</h3>
-              <ClaudeSelectionFields
-                id="claude-primary"
-                selection={config.claude.primary}
-                models={claudeModels}
-                details={capabilityDetails}
-                modelLabel={t("agents.primaryModel")}
-                onChange={(primary) => {
-                  const current = config.claude!;
-                  const oldDerived = deriveClaudeCapabilities(
-                    detailsFor(capabilityDetails, current.primary.model),
-                  );
-                  const nextDerived = deriveClaudeCapabilities(
-                    detailsFor(capabilityDetails, primary.model),
-                  );
-                  emitConfig({
-                    ...config,
-                    claude: {
-                      ...current,
-                      primary,
-                      ...(primary.model !== current.primary.model &&
-                      discovery.existing.model_config.claude?.context_window ===
-                        undefined &&
-                      current.context_window !== undefined &&
-                      current.context_window === oldDerived.context_window
-                        ? { context_window: nextDerived.context_window }
-                        : {}),
-                    },
-                  });
-                }}
-              />
-              <div className="typed-grid">
-                <OptionalNumber
-                  label={t("agents.claudeContextWindow")}
-                  value={config.claude.context_window}
-                  onChange={(context_window) =>
-                    emitConfig({
-                      ...config,
-                      claude: { ...config.claude!, context_window },
-                    })
-                  }
-                />
-                <OptionalNumber
-                  label={t("agents.claudeMaxOutputTokens")}
-                  value={config.claude.max_output_tokens}
-                  onChange={(max_output_tokens) =>
-                    emitConfig({
-                      ...config,
-                      claude: { ...config.claude!, max_output_tokens },
-                    })
-                  }
-                />
-              </div>
-              <CapabilityHints
-                items={(() => {
-                  const derived = deriveClaudeCapabilities(
-                    detailsFor(capabilityDetails, config.claude!.primary.model),
-                  );
-                  return [
-                    {
-                      label: "context_window",
-                      current: config.claude!.context_window,
-                      derived: derived.context_window,
-                    },
-                    {
-                      label: "max_output_tokens",
-                      current: config.claude!.max_output_tokens,
-                      derived: derived.max_output_tokens,
-                    },
-                  ];
-                })()}
-              />
-              {roleNames.map((role) => (
-                <div className="role-row" key={role}>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={"inherit_primary" in config.claude![role]}
-                      onChange={(event) =>
-                        emitConfig({
-                          ...config,
-                          claude: {
-                            ...config.claude!,
-                            [role]: event.target.checked
-                              ? { inherit_primary: true }
-                              : { model: "" },
-                          },
-                        })
-                      }
-                    />
-                    {t("agents.inheritPrimary", { role })}
-                  </label>
-                  {!("inherit_primary" in config.claude![role]) && (
-                    <ClaudeSelectionFields
-                      id={`claude-${role}`}
-                      selection={config.claude![role] as ModelSelection}
-                      models={claudeModels}
-                      details={capabilityDetails}
-                      modelLabel={t("agents.roleModel", { role })}
-                      onChange={(selection) =>
-                        emitConfig({
-                          ...config,
-                          claude: { ...config.claude!, [role]: selection },
-                        })
-                      }
-                    />
-                  )}
-                </div>
-              ))}
-              <div className="role-row">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(config.claude.fable)}
-                    onChange={(event) => {
-                      const claude = { ...config.claude! };
-                      if (event.target.checked)
-                        claude.fable = { inherit_primary: true };
-                      else delete claude.fable;
-                      emitConfig({ ...config, claude });
+            <section className="claude-workbench">
+              <section className="claude-workbench__card claude-workbench__primary">
+                <header className="claude-workbench__header">
+                  <div>
+                    <h3>{t("agents.claudeWorkspace.primaryTitle")}</h3>
+                    <p>{t("agents.claudeWorkspace.primaryHint")}</p>
+                  </div>
+                </header>
+                <div className="claude-workbench__primary-grid">
+                  <ClaudeSelectionFields
+                    id="claude-primary"
+                    selection={config.claude.primary}
+                    models={claudeModels}
+                    details={capabilityDetails}
+                    source={t(
+                      claudeManualFields.includes("primary")
+                        ? "agents.claudeRank.manual"
+                        : "agents.claudeRank.auto",
+                    )}
+                    modelLabel={t("agents.primaryModel")}
+                    onChange={(primary) => {
+                      const current = config.claude!;
+                      const oldDerived = deriveClaudeCapabilities(
+                        detailsFor(capabilityDetails, current.primary.model),
+                      );
+                      const nextDerived = deriveClaudeCapabilities(
+                        detailsFor(capabilityDetails, primary.model),
+                      );
+                      emitConfig({
+                        ...config,
+                        claude: {
+                          ...current,
+                          primary,
+                          ...(primary.model !== current.primary.model &&
+                          discovery.existing.model_config.claude
+                            ?.context_window === undefined &&
+                          current.context_window !== undefined &&
+                          current.context_window === oldDerived.context_window
+                            ? { context_window: nextDerived.context_window }
+                            : {}),
+                        },
+                      });
                     }}
                   />
-                  {t("agents.enableFable")}
-                </label>
-                {config.claude.fable && (
-                  <div className="optional-role-editor">
+                  <div className="claude-workbench__budget">
+                    <OptionalNumber
+                      label={t("agents.claudeContextWindow")}
+                      value={config.claude.context_window}
+                      onChange={(context_window) =>
+                        emitConfig({
+                          ...config,
+                          claude: { ...config.claude!, context_window },
+                        })
+                      }
+                    />
+                    <OptionalNumber
+                      label={t("agents.claudeMaxOutputTokens")}
+                      value={config.claude.max_output_tokens}
+                      onChange={(max_output_tokens) =>
+                        emitConfig({
+                          ...config,
+                          claude: { ...config.claude!, max_output_tokens },
+                        })
+                      }
+                    />
+                    <CapabilityHints
+                      items={(() => {
+                        const derived = deriveClaudeCapabilities(
+                          detailsFor(
+                            capabilityDetails,
+                            config.claude!.primary.model,
+                          ),
+                        );
+                        return [
+                          {
+                            label: "context_window",
+                            current: config.claude!.context_window,
+                            derived: derived.context_window,
+                          },
+                          {
+                            label: "max_output_tokens",
+                            current: config.claude!.max_output_tokens,
+                            derived: derived.max_output_tokens,
+                          },
+                        ];
+                      })()}
+                    />
+                  </div>
+                </div>
+              </section>
+              <section className="claude-workbench__card claude-workbench__roles">
+                <header className="claude-workbench__header">
+                  <div>
+                    <h3>{t("agents.claudeWorkspace.rolesTitle")}</h3>
+                    <p>{t("agents.claudeWorkspace.rolesHint")}</p>
+                  </div>
+                  {claudeRoleAction}
+                </header>
+                {[...roleNames].reverse().map((role) => (
+                  <div className="role-row" key={role}>
+                    <strong className="claude-workbench__role-name">
+                      {role}
+                    </strong>
                     <label>
                       <input
                         type="checkbox"
-                        checked={"inherit_primary" in config.claude.fable}
+                        checked={"inherit_primary" in config.claude![role]}
                         onChange={(event) =>
                           emitConfig({
                             ...config,
                             claude: {
                               ...config.claude!,
-                              fable: event.target.checked
+                              [role]: event.target.checked
                                 ? { inherit_primary: true }
                                 : { model: "" },
                             },
                           })
                         }
                       />
-                      {t("agents.inheritPrimary", { role: "fable" })}
+                      {t("agents.inheritPrimary", { role })}
                     </label>
-                    {!("inherit_primary" in config.claude.fable) && (
+                    {!("inherit_primary" in config.claude![role]) && (
                       <ClaudeSelectionFields
-                        id="claude-fable"
-                        selection={config.claude.fable}
+                        id={`claude-${role}`}
+                        selection={config.claude![role] as ModelSelection}
                         models={claudeModels}
                         details={capabilityDetails}
-                        modelLabel={t("agents.roleModel", { role: "fable" })}
-                        onChange={(fable) =>
+                        source={t(
+                          claudeManualFields.includes(role)
+                            ? "agents.claudeRank.manual"
+                            : "agents.claudeRank.auto",
+                        )}
+                        modelLabel={t("agents.roleModel", { role })}
+                        onChange={(selection) =>
                           emitConfig({
                             ...config,
-                            claude: { ...config.claude!, fable },
+                            claude: { ...config.claude!, [role]: selection },
                           })
                         }
                       />
                     )}
                   </div>
-                )}
+                ))}
+                <div className="role-row">
+                  <strong className="claude-workbench__role-name">fable</strong>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(config.claude.fable)}
+                      onChange={(event) => {
+                        const claude = { ...config.claude! };
+                        if (event.target.checked)
+                          claude.fable = { inherit_primary: true };
+                        else delete claude.fable;
+                        emitConfig({ ...config, claude });
+                      }}
+                    />
+                    {t("agents.enableFable")}
+                  </label>
+                  {config.claude.fable && (
+                    <div className="optional-role-editor">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={"inherit_primary" in config.claude.fable}
+                          onChange={(event) =>
+                            emitConfig({
+                              ...config,
+                              claude: {
+                                ...config.claude!,
+                                fable: event.target.checked
+                                  ? { inherit_primary: true }
+                                  : { model: "" },
+                              },
+                            })
+                          }
+                        />
+                        {t("agents.inheritPrimary", { role: "fable" })}
+                      </label>
+                      {!("inherit_primary" in config.claude.fable) && (
+                        <ClaudeSelectionFields
+                          id="claude-fable"
+                          selection={config.claude.fable}
+                          models={claudeModels}
+                          details={capabilityDetails}
+                          source={t(
+                            claudeManualFields.includes("fable")
+                              ? "agents.claudeRank.manual"
+                              : "agents.claudeRank.auto",
+                          )}
+                          modelLabel={t("agents.roleModel", { role: "fable" })}
+                          onChange={(fable) =>
+                            emitConfig({
+                              ...config,
+                              claude: { ...config.claude!, fable },
+                            })
+                          }
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+              </section>
+              <div className="claude-workbench__extra">
+                <ExtraEditor
+                  agent="claude"
+                  value={extra}
+                  onChange={updateExtra}
+                />
               </div>
-              <ExtraEditor
-                agent="claude"
-                value={extra}
-                onChange={updateExtra}
-              />
             </section>
           )}
           {target.agent === "opencode" && config.opencode && (
