@@ -1149,15 +1149,25 @@ fn map_file_preview(file: &crate::manager_core::agent::FilePreview) -> Value {
 }
 
 fn map_write(result: &crate::manager_core::agent::WriteResult) -> Value {
+    let agents: Vec<Value> = result
+        .agents
+        .iter()
+        .map(|status| {
+            let mut value = json!({
+                "agent": status.agent.as_str(),
+                "success": status.success,
+                "changed": status.changed,
+                "backups": status.backups,
+            });
+            if let Some(code) = status.error_code {
+                value["error_code"] = json!(crate::manager_core::error_code_name(code));
+            }
+            value
+        })
+        .collect();
     json!({
         "transaction_id": result.transaction_id,
-        "agents": result.agents.iter().map(|status| json!({
-            "agent": status.agent.as_str(),
-            "success": status.success,
-            "changed": status.changed,
-            "backups": status.backups,
-            "error_code": status.error_code,
-        })).collect::<Vec<_>>(),
+        "agents": agents,
         "state_change": result.state_change.as_ref().map(|file| json!({
             "path": file.path,
             "role": "state",
@@ -1364,5 +1374,27 @@ mod tests {
         let mut changed = original;
         changed.protocols = None;
         assert_ne!(expected, claude_model_metadata(&[changed]));
+    }
+
+    #[test]
+    fn write_response_matches_the_desktop_contract() {
+        let result: crate::manager_core::agent::WriteResult = serde_json::from_value(json!({
+            "transaction_id": "transaction",
+            "agents": [
+                {"agent": "claude", "success": true, "files": [], "changed": ["/config"]},
+                {"agent": "opencode", "success": false, "files": [], "error_code": "WRITE_FAILED"}
+            ],
+            "sensitive_files": false,
+            "warning": ""
+        }))
+        .unwrap();
+
+        let value = map_write(&result);
+        let parsed: crate::types::AgentWriteResult = serde_json::from_value(value.clone()).unwrap();
+
+        assert_eq!(parsed.transaction_id, "transaction");
+        assert_eq!(parsed.agents[0].error_code, "");
+        assert_eq!(parsed.agents[1].error_code, "WRITE_FAILED");
+        assert!(value["agents"][0].get("error_code").is_none());
     }
 }
