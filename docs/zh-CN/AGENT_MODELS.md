@@ -17,7 +17,7 @@
 | 兼容客户端 | `POST /v1/completions` | OpenAI Completions 与可选流式响应 |
 | Codex | `POST /v1/responses` | OpenAI Responses 与 SSE 流式响应 |
 
-Claude deferred tool 字段以及未来开放列表 Anthropic 请求字段会原样透传。配置过程绝不调用 inference endpoint，也绝不会根据 ID、名称、目录位置或其他能力信号推断 1M context 支持。Router 会保留 authorization，但不选择模型，也不存储 key。历史 Go manager 按支持上述路由处理保留的 ID；桌面 Rust manager 则额外要求每个 Claude 选择在目录中明确包含 `anthropic-messages`，协议未知不等于已支持。构建过滤是目录策略，不是 proxy 能力限制或运行时模型偏好。
+Claude deferred tool 字段以及未来开放列表 Anthropic 请求字段会原样透传。配置过程不会调用 inference endpoint。桌面向导在目录上下文大于 1,000,000 时默认选择 1M，但这不证明运行时支持。Router 会保留 authorization，但不选择模型，也不存储 key。历史 Go manager 按支持上述路由处理保留的 ID；桌面 Rust manager 则额外要求每个 Claude 选择在目录中明确包含 `anthropic-messages`，协议未知不等于已支持。构建过滤是目录策略，不是 proxy 能力限制或运行时模型偏好。
 
 ## 交互流程
 
@@ -112,7 +112,7 @@ Claude section 还可包含彼此独立可选的 `context_window` 和 `max_outpu
 
 Manager 只拥有文档声明的 `env` key，将它们合并到现有 `env`，并保留无关顶层和环境值。所有权包括两个数值预算环境 key：省略之前由 manager 管理的字段时，会移除其旧值。只有当已有文件中的这些值是规范的正十进制字符串，且生成的 Claude section 满足相同预算与 context 规则时，才会将其投影回规范配置。
 
-Standard context 下，manager 原样渲染 base ID。使用 `context: "1m"` 时，仅在 Claude 文件渲染边界为 `ANTHROPIC_MODEL`、`ANTHROPIC_CUSTOM_MODEL_OPTION` 以及有效 Haiku、Sonnet、Opus 和已启用 Fable 模型值追加一个精确的末尾 `[1m]`。显示名称保持不变，manager 不写入 `CLAUDE_CODE_DISABLE_1M_CONTEXT`。已有值带一个精确末尾 `[1m]` 时，会投影回 base ID 加规范 context；错误、重复或位于中间的 marker 不会被修复。目录与写入时可用性校验始终使用 base ID。配置阶段不会推断模型是否支持 1M context；运行时拒绝不会触发模型 fallback 或配置重写。
+Standard context 下，manager 原样渲染 base ID。使用 `context: "1m"` 时，仅在 Claude 文件渲染边界为 `ANTHROPIC_MODEL`、`ANTHROPIC_CUSTOM_MODEL_OPTION` 以及有效 Haiku、Sonnet、Opus 和已启用 Fable 模型值追加一个精确的末尾 `[1m]`。显示名称保持不变，manager 不写入 `CLAUDE_CODE_DISABLE_1M_CONTEXT`。已有值带一个精确末尾 `[1m]` 时，会投影回 base ID 加规范 context；错误、重复或位于中间的 marker 不会被修复。目录与写入时可用性校验始终使用 base ID。Manager 不验证模型是否支持 1M context；运行时拒绝不会触发模型 fallback 或配置重写。
 
 启用 Fable 时，manager 始终渲染 `ANTHROPIC_DEFAULT_FABLE_MODEL`；只有继承或显式选择的有效结果包含名称时，才渲染 `ANTHROPIC_DEFAULT_FABLE_MODEL_NAME`。Fable model key 同时是投影启用信号：只有 name key 不会启用或投影 Fable。已有的已启用 Fable 只有在 model、name 和 context 都与 primary 精确相同时才投影为继承，否则保持显式选择。已启用 Fable 数据 malformed 或与数值 context 冲突时，整个 existing Claude section 都不可用。`configured=true` 仍不要求 Fable，因此 legacy Claude 文件不会变为不完整。
 

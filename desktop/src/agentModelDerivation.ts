@@ -45,6 +45,27 @@ export function contextWindow(
   return positiveToken(details?.context_window ?? details?.context_length);
 }
 
+/** Default a newly chosen Claude model to 1M only when the catalog proves it. */
+export function claudeModelSelection(
+  model: string,
+  details: ModelDetails[],
+): ModelSelection {
+  const context = contextWindow(detailsFor(details, model));
+  return context !== null && context > 1_000_000
+    ? { model, context: "1m" }
+    : { model };
+}
+
+function hasClaude1m(claude: NonNullable<ModelConfig["claude"]>): boolean {
+  return [
+    claude.primary,
+    claude.haiku,
+    claude.sonnet,
+    claude.opus,
+    claude.fable,
+  ].some((role) => role && "model" in role && role.context === "1m");
+}
+
 export function maxOutput(details: ModelDetails | undefined): number | null {
   return positiveToken(details?.max_output ?? details?.max_completion_tokens);
 }
@@ -227,26 +248,42 @@ function claudeSection(
   );
   const role = (name: "haiku" | "sonnet" | "opus"): ClaudeRole => {
     const current = stored?.[name];
-    if (manual.has(name) && current) return current;
+    if (manual.has(name) && current) {
+      if (!previous && "model" in current && !current.context)
+        return { ...current, ...claudeModelSelection(current.model, details) };
+      return current;
+    }
     return automatic
-      ? { model: automatic[name] }
+      ? claudeModelSelection(automatic[name], details)
       : (current ?? { inherit_primary: true });
   };
   const fable =
     manual.has("fable") && stored
-      ? stored.fable
+      ? !previous &&
+        stored.fable &&
+        "model" in stored.fable &&
+        !stored.fable.context
+        ? {
+            ...stored.fable,
+            ...claudeModelSelection(stored.fable.model, details),
+          }
+        : stored.fable
       : automatic
-        ? { model: automatic.fable }
+        ? claudeModelSelection(automatic.fable, details)
         : stored?.fable;
-  return {
+  const result: NonNullable<ModelConfig["claude"]> = {
     primary:
-      manual.has("primary") && stored ? stored.primary : { model: primary },
+      manual.has("primary") && stored
+        ? !previous && !stored.primary.context
+          ? { ...stored.primary, ...claudeModelSelection(primary, details) }
+          : stored.primary
+        : claudeModelSelection(primary, details),
     haiku: role("haiku"),
     sonnet: role("sonnet"),
     opus: role("opus"),
     ...(fable ? { fable } : {}),
     context_window: followDerivation(
-      previous?.context_window ?? existing?.context_window,
+      previous ? previous.context_window : existing?.context_window,
       previousDerived.context_window,
       derived.context_window,
     ) as number | undefined,
@@ -256,6 +293,18 @@ function claudeSection(
       derived.max_output_tokens,
     ) as number | undefined,
   };
+  // The protocol rejects a numeric global window alongside any 1M role.
+  // Never discard a stored or manually overridden window to resolve this.
+  if (
+    hasClaude1m(result) &&
+    ((previous && previous.context_window === undefined) ||
+      (existing?.context_window === undefined &&
+        (result.context_window === derived.context_window ||
+          result.context_window === previousDerived.context_window)))
+  ) {
+    result.context_window = undefined;
+  }
+  return result;
 }
 
 function openCodeSection(
@@ -420,7 +469,8 @@ export function adoptModelCapabilities(
   if (targets.includes("claude") && next.claude?.primary.model === modelId) {
     const derived = deriveClaudeCapabilities(details);
     const claude = { ...next.claude };
-    if (derived.context_window === undefined) delete claude.context_window;
+    if (derived.context_window === undefined || hasClaude1m(claude))
+      delete claude.context_window;
     else claude.context_window = derived.context_window;
     if (derived.max_output_tokens === undefined)
       delete claude.max_output_tokens;

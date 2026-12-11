@@ -1,4 +1,10 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { AgentWizard } from "./AgentWizard";
@@ -192,6 +198,97 @@ async function applyAgents(names: string[]) {
 }
 
 describe("model-first Agent wizard", () => {
+  it("preserves a stored numeric window and lets the user clear its 1M conflict", async () => {
+    const modelDetails: ModelDetails[] = [
+      {
+        id: "model-a",
+        protocols: ["anthropic-messages"],
+        capability_score: 90,
+        context_window: 1_024_000,
+      },
+    ];
+    const { api, discoverModels, previewAgents } = makeApi({
+      models: ["model-a"],
+      details: modelDetails,
+      existingClaude: {
+        primary: { model: "model-a" },
+        haiku: { inherit_primary: true },
+        sonnet: { inherit_primary: true },
+        opus: { inherit_primary: true },
+        context_window: 500_000,
+      },
+    });
+    await renderWizard(api);
+    await pickModels(["model-a"]);
+    await act(async () => fireEvent.click(stepButton("选 Agent")));
+    await applyAgents(["Claude Code"]);
+    await waitFor(() =>
+      expect(discoverModels).toHaveBeenLastCalledWith(["claude"]),
+    );
+    await act(async () => fireEvent.click(stepButton("配置")));
+    expect(
+      screen.getByText(
+        "Claude 的数字上下文窗口不能与角色的 1M 上下文模式同时使用。",
+      ),
+    ).toBeVisible();
+    const window = screen.getByLabelText("Claude 上下文窗口");
+    expect(window).toHaveValue(500_000);
+    await act(async () => fireEvent.change(window, { target: { value: "" } }));
+    expect(window).toHaveValue(null);
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "生成写入预览" })),
+    );
+    await waitFor(() => expect(previewAgents).toHaveBeenCalledTimes(1));
+    expect(
+      (previewAgents.mock.calls[0][3] as ModelConfig).claude?.context_window,
+    ).toBeUndefined();
+  });
+
+  it("previews per-role 1M defaults without a conflicting numeric context", async () => {
+    const modelDetails: ModelDetails[] = [
+      {
+        id: "model-a",
+        protocols: ["anthropic-messages"],
+        capability_score: 90,
+        context_window: 200_000,
+      },
+      {
+        id: "model-b",
+        protocols: ["anthropic-messages"],
+        capability_score: 80,
+        context_window: 1_024_000,
+      },
+    ];
+    const { api, discoverModels, previewAgents } = makeApi({
+      details: modelDetails,
+    });
+    await renderWizard(api);
+    await pickModels(["model-a", "model-b"]);
+    await act(async () => fireEvent.click(stepButton("选 Agent")));
+    await applyAgents(["Claude Code"]);
+    await waitFor(() =>
+      expect(discoverModels).toHaveBeenLastCalledWith(["claude"]),
+    );
+    await act(async () => fireEvent.click(stepButton("配置")));
+    const modes = screen.getAllByRole("group", { name: "上下文模式" });
+    expect(within(modes[0]).getByLabelText("标准")).toBeChecked();
+    expect(within(modes[1]).getByLabelText("1M")).toBeChecked();
+    await act(async () =>
+      fireEvent.change(screen.getByRole("combobox", { name: "主模型" }), {
+        target: { value: "model-b" },
+      }),
+    );
+    expect(within(modes[0]).getByLabelText("1M")).toBeChecked();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "生成写入预览" })),
+    );
+    await waitFor(() => expect(previewAgents).toHaveBeenCalledTimes(1));
+    const claude = (previewAgents.mock.calls[0][3] as ModelConfig).claude!;
+    expect(claude.primary).toEqual({ model: "model-b", context: "1m" });
+    expect(claude.haiku).toEqual({ model: "model-b", context: "1m" });
+    expect(claude.context_window).toBeUndefined();
+  });
+
   it("reassigns existing inherited Claude roles and follows later model selection", async () => {
     const modelDetails: ModelDetails[] = [
       {

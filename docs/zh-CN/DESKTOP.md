@@ -125,6 +125,8 @@ Rebuild 输出有意只包含托管内容：Claude `settings.json` 只包含托�
 
 对于 Claude，规范配置会分别存储认证 base model ID 和可选精确字段 `context: "1m"`。启用 Fable 会渲染 `ANTHROPIC_DEFAULT_FABLE_MODEL` 及可选的 `ANTHROPIC_DEFAULT_FABLE_MODEL_NAME`；省略 Fable 时不会渲染或认领这两个 key。启用 Fable 要认领已有未托管值时，预览会显示 collision；禁用时只删除能证明之前由 manager 所有的 stale 路径，并保留从未取得所有权的手工 key。Manager 只在渲染 Claude 模型环境变量时追加 `[1m]`；它不会推断 1M 支持，也不会写入 `CLAUDE_CODE_DISABLE_1M_CONTEXT`。运行时拒绝不会触发 fallback 或重写。Fable alias 要求 Claude Code 2.1.170 或更高版本。与此独立，数值 custom-model context override 从 Claude Code 2.1.193 起可直接作用于未知模型名称；更早版本可能忽略它。Preset discovery 本身不会写 Agent 文件或 manager 事务状态，preset 数据在桌面 flow 中只作为不含 key 的模型状态保存。
 
+每个显式 Claude 模型在目录上下文窗口严格大于 1,000,000 时默认选择 **1M**，否则默认选择标准模式；可以手动修改，继承角色使用主模型模式。任一 1M 选择都与全局数字 Claude 上下文窗口冲突：向导会省略目录推导的数字值，已有或手动覆盖的数字值则保留，由用户处理冲突。目录窗口大小不保证运行时支持 1M。
+
 ### dsh
 
 dsh 是第四个 Agent 目标，完全由进程内 Rust manager 管理。它的 route 配置不会进入共享 v1 model 文档、冻结的 Go 实现、`modelcatalog::parse()`、sidecar schema 或协议版本 `4`；只有 additive 的可选 `dsh` 字段随 `agent.config` 与 `agent.write` 传输。它只能通过桌面的进程内 manager 使用。

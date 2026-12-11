@@ -561,7 +561,9 @@ export function AgentWizard({
           {configSections}
           {controller.draftState.error && (
             <p className="validation-path" role="alert">
-              {controller.draftState.error}
+              {controller.draftState.error.endsWith(": context_conflict")
+                ? t("agents.error.config.contextConflict")
+                : controller.draftState.error}
             </p>
           )}
           <div className="config-actions agent-panel__actions">

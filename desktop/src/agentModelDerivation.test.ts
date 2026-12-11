@@ -5,6 +5,7 @@ import {
   buildModelConfig,
   capabilityProvenance,
   capabilitySummary,
+  claudeModelSelection,
   deriveOpenCodeModel,
   droppedDshModels,
   type ModelSelectionState,
@@ -39,6 +40,93 @@ const selection: ModelSelectionState = {
 };
 
 describe("model derivation", () => {
+  it("selects 1M only above one million, including the fallback catalog field", () => {
+    const catalog: ModelDetails[] = [
+      { id: "small", context_window: 999_999 },
+      { id: "boundary", context_window: 1_000_000 },
+      { id: "large", context_length: 1_000_001 },
+      { id: "unknown" },
+    ];
+    expect(claudeModelSelection("small", catalog)).toEqual({ model: "small" });
+    expect(claudeModelSelection("boundary", catalog)).toEqual({
+      model: "boundary",
+    });
+    expect(claudeModelSelection("large", catalog)).toEqual({
+      model: "large",
+      context: "1m",
+    });
+    expect(claudeModelSelection("unknown", catalog)).toEqual({
+      model: "unknown",
+    });
+  });
+
+  it("assigns 1M per ranked role without a conflicting derived numeric window", () => {
+    const catalog: ModelDetails[] = [
+      {
+        id: "large",
+        context_window: 1_024_000,
+        capability_score: 90,
+        protocols: ["anthropic-messages"],
+      },
+      {
+        id: "small",
+        context_window: 200_000,
+        capability_score: 80,
+        protocols: ["anthropic-messages"],
+      },
+    ];
+    const config = buildModelConfig({
+      targets: ["claude"],
+      selection: { models: ["large", "small"], primary: "large" },
+      details: catalog,
+      existing: {},
+    });
+    expect(config.claude?.primary).toEqual({ model: "large", context: "1m" });
+    expect(config.claude?.fable).toEqual({ model: "large", context: "1m" });
+    expect(config.claude?.haiku).toEqual({ model: "small" });
+    expect(config.claude?.context_window).toBeUndefined();
+    const edited = {
+      ...config,
+      claude: { ...config.claude!, primary: { model: "large" } },
+    };
+    const rebuilt = buildModelConfig({
+      targets: ["claude"],
+      selection: { models: ["large", "small"], primary: "large" },
+      details: catalog,
+      existing: {},
+      previous: { config: edited, primary: "large" },
+      claudeManualFields: new Set(["primary"]),
+    });
+    expect(rebuilt.claude?.primary.context).toBeUndefined();
+  });
+
+  it("preserves a stored numeric Claude window for explicit conflict resolution", () => {
+    const catalog: ModelDetails[] = [
+      {
+        id: "large",
+        context_window: 1_024_000,
+        capability_score: 90,
+        protocols: ["anthropic-messages"],
+      },
+    ];
+    const existing: ModelConfig["claude"] = {
+      primary: { model: "large" },
+      haiku: { inherit_primary: true },
+      sonnet: { inherit_primary: true },
+      opus: { inherit_primary: true },
+      context_window: 500_000,
+    };
+    const config = buildModelConfig({
+      targets: ["claude"],
+      selection: { models: ["large"], primary: "large" },
+      details: catalog,
+      existing: { claude: existing },
+    });
+    expect(config.claude?.primary.context).toBe("1m");
+    expect(config.claude?.context_window).toBe(500_000);
+    expect(config.claude?.haiku).toEqual({ inherit_primary: true });
+  });
+
   it("derives OpenCode capabilities and leaves unknown details empty", () => {
     expect(deriveOpenCodeModel(details[0])).toEqual({
       limit: { context: 200_000, output: 8_192 },

@@ -16,6 +16,7 @@ import { claudeProtocolStatus } from "./claudeModelRanking";
 import { useI18n } from "./i18n";
 import {
   capabilityProvenance,
+  claudeModelSelection,
   deriveClaudeCapabilities,
   deriveCodexCapabilities,
   deriveOpenCodeModel,
@@ -87,12 +88,14 @@ function ClaudeSelectionFields({
   selection,
   models,
   modelLabel,
+  details,
   onChange,
 }: {
   id: string;
   selection: ModelSelection;
   models: string[];
   modelLabel: string;
+  details: ModelDetails[];
   onChange(selection: ModelSelection): void;
 }) {
   const { t } = useI18n();
@@ -102,7 +105,9 @@ function ClaudeSelectionFields({
         <span>{modelLabel}</span>
         <AgentSelect
           value={selection.model}
-          onChange={(event) => onChange({ model: event.target.value })}
+          onChange={(event) =>
+            onChange(claudeModelSelection(event.target.value, details))
+          }
         >
           <option value="">{t("agents.chooseModel")}</option>
           {selection.model && !models.includes(selection.model) && (
@@ -618,6 +623,17 @@ export function validateSingleTargetConfig(
 function sectionError(config: ModelConfig, target: AgentId) {
   if (target === "claude" && config.claude) {
     if (!config.claude.primary.model) return "/claude/primary/model: required";
+    if (
+      config.claude.context_window !== undefined &&
+      [
+        config.claude.primary,
+        config.claude.haiku,
+        config.claude.sonnet,
+        config.claude.opus,
+        config.claude.fable,
+      ].some((role) => role && "model" in role && role.context === "1m")
+    )
+      return "/claude/context_window: context_conflict";
     for (const role of [
       ...roleNames,
       ...(config.claude.fable ? ["fable" as const] : []),
@@ -935,13 +951,31 @@ export const AgentConfigFields = forwardRef<
                 id="claude-primary"
                 selection={config.claude.primary}
                 models={claudeModels}
+                details={capabilityDetails}
                 modelLabel={t("agents.primaryModel")}
-                onChange={(primary) =>
+                onChange={(primary) => {
+                  const current = config.claude!;
+                  const oldDerived = deriveClaudeCapabilities(
+                    detailsFor(capabilityDetails, current.primary.model),
+                  );
+                  const nextDerived = deriveClaudeCapabilities(
+                    detailsFor(capabilityDetails, primary.model),
+                  );
                   emitConfig({
                     ...config,
-                    claude: { ...config.claude!, primary },
-                  })
-                }
+                    claude: {
+                      ...current,
+                      primary,
+                      ...(primary.model !== current.primary.model &&
+                      discovery.existing.model_config.claude?.context_window ===
+                        undefined &&
+                      current.context_window !== undefined &&
+                      current.context_window === oldDerived.context_window
+                        ? { context_window: nextDerived.context_window }
+                        : {}),
+                    },
+                  });
+                }}
               />
               <div className="typed-grid">
                 <OptionalNumber
@@ -1009,6 +1043,7 @@ export const AgentConfigFields = forwardRef<
                       id={`claude-${role}`}
                       selection={config.claude![role] as ModelSelection}
                       models={claudeModels}
+                      details={capabilityDetails}
                       modelLabel={t("agents.roleModel", { role })}
                       onChange={(selection) =>
                         emitConfig({
@@ -1060,6 +1095,7 @@ export const AgentConfigFields = forwardRef<
                         id="claude-fable"
                         selection={config.claude.fable}
                         models={claudeModels}
+                        details={capabilityDetails}
                         modelLabel={t("agents.roleModel", { role: "fable" })}
                         onChange={(fable) =>
                           emitConfig({
