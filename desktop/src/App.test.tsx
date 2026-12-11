@@ -64,6 +64,10 @@ const detection: AgentDetection = {
 const agentDiscovery: AgentModelsResult = {
   flow_id: "flow-guard",
   models: ["model-a", "model-b"],
+  model_details: [
+    { id: "model-a", protocols: ["anthropic-messages"], capability_score: 90 },
+    { id: "model-b", protocols: ["anthropic-messages"], capability_score: 80 },
+  ],
   catalog_token: "catalog-guard",
   router_base_url: "http://127.0.0.1:19099",
   api_base_url: "http://127.0.0.1:19099/v1",
@@ -287,6 +291,13 @@ describe("App navigation", () => {
       discoverModels: vi.fn().mockResolvedValue({
         flow_id: "flow-uninstalled-claude",
         models: ["model-a"],
+        model_details: [
+          {
+            id: "model-a",
+            protocols: ["anthropic-messages"],
+            capability_score: 90,
+          },
+        ],
         catalog_token: "catalog-token",
         router_base_url: "http://127.0.0.1:19099",
         api_base_url: "http://127.0.0.1:19099/v1",

@@ -58,6 +58,8 @@ pub struct ModelDetails {
     pub protocols: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended_protocol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_score: Option<u8>,
 }
 
 impl ModelDetails {
@@ -81,6 +83,7 @@ impl ModelDetails {
             && self.thinking_levels.is_none()
             && self.protocols.is_none()
             && self.recommended_protocol.is_none()
+            && self.capability_score.is_none()
     }
 }
 
@@ -135,32 +138,61 @@ fn details_for(id: &str, item: &Map<String, Value>) -> Option<ModelDetails> {
             return None;
         }
     }
-    let capabilities = item.get("capabilities")?.as_object()?;
+    let empty = Map::new();
+    let capabilities = item
+        .get("capabilities")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
     let mut details = ModelDetails {
         id: id.to_owned(),
         ..ModelDetails::default()
     };
-    details.context_window = optional_tokens(capabilities.get("contextWindow")).ok()?;
-    details.max_output = optional_tokens(capabilities.get("maxOutput")).ok()?;
-    details.vision = optional_bool(capabilities.get("vision")).ok()?;
-    details.pdf = optional_bool(capabilities.get("pdf")).ok()?;
-    details.audio_input = optional_bool(capabilities.get("audioInput")).ok()?;
-    details.video_input = optional_bool(capabilities.get("videoInput")).ok()?;
-    details.image_output = optional_bool(capabilities.get("imageOutput")).ok()?;
-    details.audio_output = optional_bool(capabilities.get("audioOutput")).ok()?;
-    details.search = optional_bool(capabilities.get("search")).ok()?;
-    details.tools = optional_bool(capabilities.get("tools")).ok()?;
-    details.reasoning = optional_bool(capabilities.get("reasoning")).ok()?;
-    details.thinking_format = optional_text(capabilities.get("thinkingFormat")).ok()?;
-    details.thinking_can_disable = optional_bool(capabilities.get("thinkingCanDisable")).ok()?;
-    details.thinking_range = optional_range(capabilities.get("thinkingRange")).ok()?;
-    details.thinking_levels = optional_list(capabilities.get("thinkingLevels")).ok()?;
-    details.context_length = optional_tokens(item.get("context_length")).ok()?;
-    details.max_completion_tokens = optional_tokens(item.get("max_completion_tokens")).ok()?;
-    details.protocols = optional_list(item.get("protocols")).ok()?;
+    details.context_window = optional_tokens(capabilities.get("contextWindow"))
+        .ok()
+        .flatten();
+    details.max_output = optional_tokens(capabilities.get("maxOutput"))
+        .ok()
+        .flatten();
+    details.vision = optional_bool(capabilities.get("vision")).ok().flatten();
+    details.pdf = optional_bool(capabilities.get("pdf")).ok().flatten();
+    details.audio_input = optional_bool(capabilities.get("audioInput")).ok().flatten();
+    details.video_input = optional_bool(capabilities.get("videoInput")).ok().flatten();
+    details.image_output = optional_bool(capabilities.get("imageOutput"))
+        .ok()
+        .flatten();
+    details.audio_output = optional_bool(capabilities.get("audioOutput"))
+        .ok()
+        .flatten();
+    details.search = optional_bool(capabilities.get("search")).ok().flatten();
+    details.tools = optional_bool(capabilities.get("tools")).ok().flatten();
+    details.reasoning = optional_bool(capabilities.get("reasoning")).ok().flatten();
+    details.thinking_format = optional_text(capabilities.get("thinkingFormat"))
+        .ok()
+        .flatten();
+    details.thinking_can_disable = optional_bool(capabilities.get("thinkingCanDisable"))
+        .ok()
+        .flatten();
+    details.thinking_range = optional_range(capabilities.get("thinkingRange"))
+        .ok()
+        .flatten();
+    details.thinking_levels = optional_list(capabilities.get("thinkingLevels"))
+        .ok()
+        .flatten();
+    details.context_length = optional_tokens(item.get("context_length")).ok().flatten();
+    details.max_completion_tokens = optional_tokens(item.get("max_completion_tokens"))
+        .ok()
+        .flatten();
+    details.protocols = optional_list(item.get("protocols")).ok().flatten();
+    details.capability_score = item
+        .get("capability_score")
+        .and_then(Value::as_u64)
+        .filter(|score| *score <= 100)
+        .map(|score| score as u8);
     details.recommended_protocol = match (
         details.protocols.as_ref(),
-        optional_text(item.get("recommended_protocol")).ok()?,
+        optional_text(item.get("recommended_protocol"))
+            .ok()
+            .flatten(),
     ) {
         (Some(protocols), Some(recommended)) if protocols.contains(&recommended) => {
             Some(recommended)
@@ -317,9 +349,77 @@ mod tests {
     }
 
     #[test]
-    fn missing_capabilities_yields_no_details() {
+    fn top_level_metadata_survives_missing_capabilities() {
         let body = r#"{"data":[{"id":"m","context_length":1000,"max_completion_tokens":10}]}"#;
-        assert!(details_of(body, "m").is_none());
+        let details = details_of(body, "m").expect("top-level details");
+        assert_eq!(details.context_length, Some(1000));
+        assert_eq!(details.max_completion_tokens, Some(10));
+    }
+
+    #[test]
+    fn score_and_protocol_fields_degrade_independently() {
+        // Shape based on 9router PR #47; boundary and malformed cases are synthetic.
+        let body = r#"{"data":[
+            {"id":"combo","owned_by":"combo","protocols":["openai-chat","anthropic-messages"],"recommended_protocol":"openai-chat","capability_score":71},
+            {"id":"zero","capabilities":null,"capability_score":0},
+            {"id":"hundred","capabilities":{},"capability_score":100},
+            {"id":"bad-score","capabilities":{"tools":true},"capability_score":101},
+            {"id":"bad-protocol","capabilities":{"tools":true},"protocols":["anthropic-messages",1],"capability_score":76}
+        ]}"#;
+        let combo = details_of(body, "combo").unwrap();
+        assert_eq!(combo.capability_score, Some(71));
+        assert_eq!(combo.recommended_protocol.as_deref(), Some("openai-chat"));
+        assert_eq!(details_of(body, "zero").unwrap().capability_score, Some(0));
+        assert_eq!(
+            details_of(body, "hundred").unwrap().capability_score,
+            Some(100)
+        );
+        let bad_score = details_of(body, "bad-score").unwrap();
+        assert_eq!(bad_score.capability_score, None);
+        assert_eq!(bad_score.tools, Some(true));
+        let bad_protocol = details_of(body, "bad-protocol").unwrap();
+        assert_eq!(bad_protocol.protocols, None);
+        assert_eq!(bad_protocol.capability_score, Some(76));
+        assert_eq!(bad_protocol.tools, Some(true));
+    }
+
+    #[test]
+    fn invalid_scores_do_not_hide_other_details() {
+        for score in ["null", "-1", "101", "1.5", "\"71\"", "true", "[]"] {
+            let body = format!(
+                r#"{{"data":[{{"id":"m","capabilities":{{"tools":true}},"capability_score":{score}}}]}}"#
+            );
+            let details = details_of(&body, "m").unwrap();
+            assert_eq!(details.capability_score, None, "{score}");
+            assert_eq!(details.tools, Some(true));
+        }
+    }
+
+    #[test]
+    fn malformed_capabilities_do_not_hide_top_level_metadata() {
+        for capabilities in [r#"{"tools":"bad","vision":true}"#, "[]"] {
+            let body = format!(
+                r#"{{"data":[{{"id":"m","capabilities":{capabilities},"protocols":["anthropic-messages"],"capability_score":71}}]}}"#
+            );
+            let details = details_of(&body, "m").unwrap();
+            assert_eq!(details.capability_score, Some(71));
+            assert_eq!(details.protocols, Some(vec!["anthropic-messages".into()]));
+        }
+    }
+
+    #[test]
+    fn score_round_trips_and_old_details_remain_readable() {
+        let detail = details_of(
+            r#"{"data":[{"id":"m","protocols":["anthropic-messages"],"capability_score":0}]}"#,
+            "m",
+        )
+        .unwrap();
+        let encoded = serde_json::to_vec(&detail).unwrap();
+        let decoded: ModelDetails = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded, detail);
+        assert_eq!(decoded.capability_score, Some(0));
+        let legacy: ModelDetails = serde_json::from_str(r#"{"id":"old","tools":true}"#).unwrap();
+        assert_eq!(legacy.capability_score, None);
     }
 
     #[test]

@@ -731,6 +731,7 @@ export interface ModelDetails {
   thinking_levels?: string[];
   protocols?: string[];
   recommended_protocol?: string;
+  capability_score?: number;
 }
 
 export interface CatalogDrift {
@@ -1184,6 +1185,7 @@ export interface DesktopApi {
     catalogToken: string,
     modelConfig: ModelConfig,
     dsh?: DshConfig | null,
+    selectedModels?: string[],
   ): Promise<{ model_config: ModelConfig; fragments: AgentFragment[] }>;
   previewAgents(
     agents: AgentId[],
@@ -1192,6 +1194,7 @@ export interface DesktopApi {
     modelConfig: ModelConfig,
     modes: AgentModes,
     dsh?: DshConfig | null,
+    selectedModels?: string[],
   ): Promise<AgentPreview>;
   writeAgents(
     agents: AgentId[],
@@ -1203,6 +1206,7 @@ export interface DesktopApi {
     approveCodexAuthChange: boolean,
     approveRebuild: AgentId[],
     dsh?: DshConfig | null,
+    selectedModels?: string[],
   ): Promise<AgentWriteResult>;
   previewAgentCleanup(agent: AgentId): Promise<AgentCleanupPreview>;
   writeAgentCleanup(
@@ -1397,23 +1401,40 @@ export function createDesktopApi(
     discoverModels: (agents) =>
       invoke(COMMANDS.agentModels, { request: { agents } }),
     probeAgentCatalog: () => invoke(COMMANDS.agentCatalogProbe),
-    renderAgentConfig: (agents, flowId, catalogToken, modelConfig, dsh) =>
+    renderAgentConfig: (
+      agents,
+      flowId,
+      catalogToken,
+      modelConfig,
+      dsh,
+      selectedModels,
+    ) =>
       invoke(COMMANDS.agentRender, {
         request: {
           agents,
           flow_id: flowId,
           catalog_token: catalogToken,
           model_config: modelConfig,
+          ...(selectedModels ? { selected_models: selectedModels } : {}),
           ...(dsh ? { dsh } : {}),
         },
       }),
-    previewAgents: (agents, flowId, catalogToken, modelConfig, modes, dsh) =>
+    previewAgents: (
+      agents,
+      flowId,
+      catalogToken,
+      modelConfig,
+      modes,
+      dsh,
+      selectedModels,
+    ) =>
       invoke(COMMANDS.agentPreview, {
         request: {
           agents,
           flow_id: flowId,
           catalog_token: catalogToken,
           model_config: modelConfig,
+          ...(selectedModels ? { selected_models: selectedModels } : {}),
           modes,
           ...(dsh ? { dsh } : {}),
         },
@@ -1428,6 +1449,7 @@ export function createDesktopApi(
       approveCodexAuthChange,
       approveRebuild,
       dsh,
+      selectedModels,
     ) =>
       invoke(COMMANDS.agentWrite, {
         request: {
@@ -1435,6 +1457,7 @@ export function createDesktopApi(
           flow_id: flowId,
           catalog_token: catalogToken,
           model_config: modelConfig,
+          ...(selectedModels ? { selected_models: selectedModels } : {}),
           revision_token: revisionToken,
           approve_managed_overwrite: approveManagedOverwrite,
           approve_codex_auth_change: approveCodexAuthChange,

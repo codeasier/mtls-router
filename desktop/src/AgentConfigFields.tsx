@@ -12,6 +12,7 @@ import {
 
 import type { AgentTarget } from "./agentPresentation";
 import { agentNames } from "./agentPresentation";
+import { claudeProtocolStatus } from "./claudeModelRanking";
 import { useI18n } from "./i18n";
 import {
   capabilityProvenance,
@@ -104,6 +105,11 @@ function ClaudeSelectionFields({
           onChange={(event) => onChange({ model: event.target.value })}
         >
           <option value="">{t("agents.chooseModel")}</option>
+          {selection.model && !models.includes(selection.model) && (
+            <option value={selection.model} disabled>
+              {selection.model}
+            </option>
+          )}
           {models.map((model) => (
             <option key={model}>{model}</option>
           ))}
@@ -801,6 +807,13 @@ export const AgentConfigFields = forwardRef<
     objectFieldErrors,
     selectedAgents,
   );
+  const claudeModels = hideModelPicker
+    ? discovery.models.filter(
+        (model) =>
+          claudeProtocolStatus(detailsFor(capabilityDetails, model)) ===
+          "supported",
+      )
+    : discovery.models;
 
   useEffect(() => {
     configRef.current = config;
@@ -921,7 +934,7 @@ export const AgentConfigFields = forwardRef<
               <ClaudeSelectionFields
                 id="claude-primary"
                 selection={config.claude.primary}
-                models={discovery.models}
+                models={claudeModels}
                 modelLabel={t("agents.primaryModel")}
                 onChange={(primary) =>
                   emitConfig({
@@ -955,7 +968,7 @@ export const AgentConfigFields = forwardRef<
               <CapabilityHints
                 items={(() => {
                   const derived = deriveClaudeCapabilities(
-                    detailsFor(capabilityDetails, primaryModel ?? ""),
+                    detailsFor(capabilityDetails, config.claude!.primary.model),
                   );
                   return [
                     {
@@ -995,7 +1008,7 @@ export const AgentConfigFields = forwardRef<
                     <ClaudeSelectionFields
                       id={`claude-${role}`}
                       selection={config.claude![role] as ModelSelection}
-                      models={discovery.models}
+                      models={claudeModels}
                       modelLabel={t("agents.roleModel", { role })}
                       onChange={(selection) =>
                         emitConfig({
@@ -1046,7 +1059,7 @@ export const AgentConfigFields = forwardRef<
                       <ClaudeSelectionFields
                         id="claude-fable"
                         selection={config.claude.fable}
-                        models={discovery.models}
+                        models={claudeModels}
                         modelLabel={t("agents.roleModel", { role: "fable" })}
                         onChange={(fable) =>
                           emitConfig({

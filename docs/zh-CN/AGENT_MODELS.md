@@ -17,7 +17,7 @@
 | 兼容客户端 | `POST /v1/completions` | OpenAI Completions 与可选流式响应 |
 | Codex | `POST /v1/responses` | OpenAI Responses 与 SSE 流式响应 |
 
-Claude deferred tool 字段以及未来开放列表 Anthropic 请求字段会原样透传。配置过程绝不调用 inference endpoint，也绝不会根据 ID、名称、目录位置或其他能力信号推断 1M context 支持。Router 会保留 authorization，但不选择模型，也不存储 key。Manager 目录中保留的每个 ID 都按支持上述全部路由处理；构建过滤是 manager 目录策略，不是 proxy 能力限制或运行时模型偏好。
+Claude deferred tool 字段以及未来开放列表 Anthropic 请求字段会原样透传。配置过程绝不调用 inference endpoint，也绝不会根据 ID、名称、目录位置或其他能力信号推断 1M context 支持。Router 会保留 authorization，但不选择模型，也不存储 key。历史 Go manager 按支持上述路由处理保留的 ID；桌面 Rust manager 则额外要求每个 Claude 选择在目录中明确包含 `anthropic-messages`，协议未知不等于已支持。构建过滤是目录策略，不是 proxy 能力限制或运行时模型偏好。
 
 ## 交互流程
 
@@ -83,7 +83,9 @@ Release 可以向 manager 注入一份不可变、无 key 的规范 preset。Man
 
 ### Claude Code
 
-`primary` 必填。`haiku`、`sonnet` 和 `opus` 各自继承 primary selection，或明确选择另一个目录模型。可选 `fable` 存在时使用相同的继承或显式选择 union；省略表示 Fable 已禁用且不受管理，decoder 和客户端不会隐式合成该字段。每个显式选择都可包含可选显示 `name` 和可选 `context`。省略 `context` 表示 Claude 的 standard/default 行为；唯一允许的值是精确字符串 `"1m"`。规范 `model` 始终是已认证 base ID，不得以 `[1m]` 结尾。继承角色只能包含 `{"inherit_primary":true}`，并同时继承 model、name 和 context。
+桌面向导的角色自动排序与未知分数处理见[桌面指南](DESKTOP.md)。进程内 Rust manager 的 Claude render、preview 和 write 请求须提供 `selected_models`；每个 Claude 角色都必须引用其中的 ID，且认证目录必须明确列出 `anthropic-messages`。预览绑定选择及可信协议/评分摘要，写入时目录变化或无法验证则拒绝。这些桌面增量不改变冻结 Go manager 或 model-config v1。
+
+`primary` 必填。`haiku`、`sonnet` 和 `opus` 各自继承 primary selection，或明确选择另一个目录模型。可选 `fable` 存在时使用相同的继承或显式选择 union；省略表示 Fable 已禁用且不受管理，decoder 不会隐式合成该字段。桌面向导首次生成自动映射时包含 FABLE，同时保留已有或显式关闭的 FABLE。每个显式选择都可包含可选显示 `name` 和可选 `context`。省略 `context` 表示 Claude 的 standard/default 行为；唯一允许的值是精确字符串 `"1m"`。规范 `model` 始终是已认证 base ID，不得以 `[1m]` 结尾。继承角色只能包含 `{"inherit_primary":true}`，并同时继承 model、name 和 context。
 
 例如，启用的 Fable 可以是：
 

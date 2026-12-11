@@ -192,6 +192,16 @@ fn catalog_tokens_bind_context_and_reject_tampering() {
             version: 0,
             models: vec!["z".into(), "a".into(), "a".into()],
             protocols: Default::default(),
+            model_metadata: [(
+                "a".into(),
+                CatalogModelMetadata::from_details(&crate::manager_core::ModelDetails {
+                    protocols: Some(vec!["openai-chat".into(), "anthropic-messages".into()]),
+                    capability_score: Some(0),
+                    ..Default::default()
+                }),
+            )]
+            .into_iter()
+            .collect(),
             agents: vec![Agent::Codex, Agent::Claude],
             owner: "cli".into(),
             router_base_url: "http://127.0.0.1:19099".into(),
@@ -205,6 +215,8 @@ fn catalog_tokens_bind_context_and_reject_tampering() {
     let verified = signer.verify_catalog(&token).unwrap();
     assert_eq!(verified.models, vec!["a", "z"]);
     assert_eq!(verified.agents, vec![Agent::Claude, Agent::Codex]);
+    assert_eq!(verified.model_metadata["a"].capability_score, Some(0));
+    assert!(verified.model_metadata["a"].supports_anthropic);
     assert!(verified.simplify);
     let parts: Vec<&str> = token.split('.').collect();
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -237,6 +249,7 @@ fn catalog_token_omits_false_simplify() {
             version: 0,
             models: vec!["provider/model".into()],
             protocols: Default::default(),
+            model_metadata: Default::default(),
             agents: vec![Agent::Claude],
             owner: "cli".into(),
             router_base_url: "http://127.0.0.1:19099".into(),
@@ -251,6 +264,60 @@ fn catalog_token_omits_false_simplify() {
         .decode(token.split('.').next().unwrap())
         .unwrap();
     assert!(!String::from_utf8(payload).unwrap().contains("simplify"));
+}
+
+#[test]
+fn protocol_commitments_are_bounded_and_detect_complete_protocol_changes() {
+    let mut details = crate::manager_core::ModelDetails {
+        protocols: Some(vec!["anthropic-messages".into(), "openai-chat".into()]),
+        capability_score: Some(50),
+        ..Default::default()
+    };
+    let original = CatalogModelMetadata::from_details(&details);
+    details
+        .protocols
+        .as_mut()
+        .unwrap()
+        .push("future-protocol".into());
+    let changed = CatalogModelMetadata::from_details(&details);
+    assert!(original.supports_anthropic && changed.supports_anthropic);
+    assert_ne!(original.protocols_hash, changed.protocols_hash);
+
+    details.protocols = Some(
+        (0..32)
+            .map(|index| format!("{index:02}{}", "x".repeat(126)))
+            .collect(),
+    );
+    let metadata = CatalogModelMetadata::from_details(&details);
+    let models: Vec<String> = (0..1000)
+        .map(|index| format!("model-{index:04}{}", "x".repeat(240)))
+        .collect();
+    let model_metadata = models
+        .iter()
+        .cloned()
+        .map(|id| (id, metadata.clone()))
+        .collect();
+    let signer = TokenSigner::new(&[7u8; 32], "generation-1234567890").unwrap();
+    let token = signer
+        .sign_catalog(CatalogClaims {
+            version: 0,
+            models,
+            model_metadata,
+            protocols: Default::default(),
+            agents: vec![Agent::Claude],
+            owner: "desktop".into(),
+            router_base_url: "http://127.0.0.1:19099".into(),
+            deployment_id: "test".into(),
+            protocol_version: "4".into(),
+            simplify: false,
+            canonicalization: String::new(),
+            key_generation: String::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        signer.verify_catalog(&token).unwrap().model_metadata.len(),
+        1000
+    );
 }
 
 #[test]

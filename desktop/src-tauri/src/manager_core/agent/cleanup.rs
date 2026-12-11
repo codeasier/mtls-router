@@ -74,6 +74,7 @@ pub fn build_cleanup_plan(
                 version: 1,
                 models: vec!["unused".into()],
                 protocols: Default::default(),
+                model_metadata: Default::default(),
                 agents: vec![kind],
                 owner: "desktop".into(),
                 router_base_url: "http://127.0.0.1:1".into(),

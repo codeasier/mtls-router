@@ -1025,7 +1025,7 @@ export const zhCN = {
   "agents.catalog.recheck": "重新核对",
   "agents.catalog.checking": "正在核对 router 目录…",
   "agents.catalog.unconfirmed":
-    "无法确认：router 目录未取到，配置与写入不受影响。",
+    "无法确认：未取到 router 目录。可以继续编辑，写入前仍须成功重新验证。",
   "agents.catalog.undeterminable":
     "无法判定：还没有可用的目录基线（首次成功写入后才会记录）。",
   "agents.catalog.unchanged": "router 目录与上次写入时一致。",
@@ -1090,6 +1090,33 @@ export const zhCN = {
   "agents.dsh.error.models.input": "输入模态至少选一项，且不能重复或不受支持。",
   "agents.dsh.error.homePatch.override":
     "主目录 patch 覆盖了 llm-pi-ai，不能写入 profile。",
+  "agents.claudeRank.title": "Claude 协议与能力映射",
+  "agents.claudeRank.refresh": "刷新目录并重新审阅",
+  "agents.claudeRank.stale":
+    "目录已变化或无法验证。请返回编辑、刷新目录并重新审阅预览。",
+  "agents.claudeRank.note":
+    "仅使用已选择且明确支持 Anthropic Messages 的模型。Claude 默认模型可与其他 Agent 的主模型不同。",
+  "agents.claudeRank.fable":
+    "FABLE 需要 Claude Code 2.1.170 或更高版本；如不支持可关闭。",
+  "agents.claudeRank.score": "能力分：{score}",
+  "agents.claudeRank.unknown": "未知",
+  "agents.claudeRank.supported": "支持 Anthropic Messages",
+  "agents.claudeRank.unsupported": "不支持 Anthropic Messages",
+  "agents.claudeRank.protocolUnknown": "协议未知，不能用于 Claude",
+  "agents.claudeRank.noCandidates":
+    "没有符合条件的 Claude 模型。请修改模型选择、刷新目录，或移除 Claude 后继续其他 Agent。",
+  "agents.claudeRank.oldUnavailable":
+    "已有 Claude 配置引用不可用模型：{models}。请明确选择新的 Claude 默认模型并审阅各角色。",
+  "agents.claudeRank.exclude": "从 Claude 自动排序中排除 {model}",
+  "agents.claudeRank.unhandled":
+    "以下模型支持协议但评分未知：请逐个排除或手动分配角色。",
+  "agents.claudeRank.invalid": "请修正角色 {role} 的模型 {model}：{reason}。",
+  "agents.claudeRank.missing": "尚未选择",
+  "agents.claudeRank.unselected": "未在模型步骤选中",
+  "agents.claudeRank.manual": "手动",
+  "agents.claudeRank.auto": "自动",
+  "agents.claudeRank.inherit": "继承默认模型",
+  "agents.claudeRank.role": "{role}：{model}（{source}，分数 {score}）",
 } as const;
 
 export type TranslationKey = keyof typeof zhCN;

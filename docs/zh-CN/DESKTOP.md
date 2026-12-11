@@ -99,11 +99,13 @@ Agent 向导第 2 步始终以独立卡片展示 Claude Code、OpenCode、Codex 
 Agent 配置采用模型优先的单页向导（选模型 → 选 Agent → 配置 → 预览 → 写入 → 结果）：
 
 1. 进入向导即执行 `agent.detect` 并只读取凭据摘要；存在 key 时为全部四个 Agent 调用一次 `agent.models`，得到共享模型目录、目录详情与基线比对。没有 key、认证失败或目录不可用时，向导只展示安全检测 metadata 与恢复入口，不暴露字段级配置；这是因为 render 与 preview 都需要由已认证 `agent.models` discovery 签发的 catalog token。Webview 绝不会收到 key。
-2. 选模型：在目录中多选模型，并指定一个**主模型**。主模型填充 Codex 的单模型槽、Claude `primary` 与 OpenCode `default_model`；其余所选模型进入 OpenCode `models` 与 dsh route。每个模型展示目录给出的上下文窗口、输出上限、输入模态、推理与工具能力；目录未提供的项标注「未知」，绝不臆造默认值。
+2. 选模型：在目录中多选模型，并指定 Codex 与 OpenCode 使用的**主模型**；Claude 单独选择默认模型，规则见下文。所选模型还会进入 OpenCode `models` 与 dsh route。每个模型展示目录给出的上下文窗口、输出上限、输入模态、推理与工具能力；目录未提供的项标注「未知」，绝不臆造默认值。
 3. 选 Agent：勾选要应用所选模型的目标，可多选。清理仍是独立入口，不参与写入事务。目标是否可写、是否具备恢复资格由检测决定。
-4. 配置：每个已选 Agent 只暴露其原生字段——Claude 的角色继承与 context/max output、OpenCode 的默认模型与逐模型高级字段、Codex 的选项，以及 dsh 的 profile 多选 + route key + 引用名 + 协议。能力字段由目录推导，但**只填未定义字段**：已填写的值视为用户覆盖，目录刷新或主模型变化都不会回退它；每个字段标注「目录推导 / 手动填写 / 目录未提供」。dsh 的 `api` 在 9router #45 落地前保持手动必填。目标集合变化会按所选 Agent 重新绑定 discovery flow；新 flow 中不存在的模型会从选择中移除并提示。
+4. 配置：每个已选 Agent 提供其原生字段。Claude 先从所选模型中筛选 `protocols` 明确包含 `anthropic-messages` 的模型，再按 `capability_score` 降序排序（同分按选择顺序）。默认模型和 FABLE 使用最高分，OPUS、SONNET、HAIKU 依次使用后续模型；不足时复用最低档的合格模型。已有或手动编辑的角色以及显式关闭的 FABLE 会保留。FABLE 要求 Claude Code 2.1.170 或更高版本。协议合格但评分未知时，须将该模型排除出 Claude 排序或手动分配给角色；协议未知或不合格时不能分配。没有合格模型时，可修改选择、刷新目录，或移除 Claude 后继续配置其他 Agent。这些字段依赖上游 9router 目录；缺失时保持未知。目标集合变化会重新绑定 discovery flow，新 flow 中不存在的模型会从选择中移除并提示。
 5. 生成一次覆盖全部所选 Agent 的结构化预览，审查脱敏片段以及每个创建、替换、保留、迁移、漂移批准、状态与备份操作；预览必须精确属于所选 Agent 集合，跨 Agent 的片段、文件、漂移或碰撞都会让写入 fail-closed。
 6. 批准并写入：一次 `agent.write` 事务覆盖全部所选 Agent。托管漂移与 Codex 认证变更仍需显式批准；rebuild 需要单独的破坏性确认，并且必须与预览精确一致。写入前 Rust 会重新加载已保存的全局 key，manager 会刷新目录。成功后同页显示结果，并重新读取磁盘状态作为新的基线；结果可以关闭，无需离开向导。
+
+Claude 预览绑定所选模型及其可信协议与评分快照。写入时目录变化或无法验证会拒绝写入，须刷新并重新审阅预览；manager 不信任 webview 自报的协议或评分。
 
 可编辑面板打开期间，原生窗口 focus 事件最多每 15 秒检查一次外部文件变化。手动刷新可以绕过该间隔，但所有刷新始终保持 single-flight。Clean 草稿会采用最新配置；未保存草稿绝不会被覆盖：外部状态未变时保留草稿，发生变化时必须选择保留草稿或加载磁盘状态，目标变为不兼容或不可写时则阻止编辑，直到在 active flow 仍有效时导出、放弃草稿或安全恢复。刷新不轮询，也绝不会写 Agent 文件。
 

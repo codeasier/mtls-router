@@ -4,6 +4,7 @@ import {
   refreshDshModelDraft,
   type DshModelDraft,
 } from "./dshConfig";
+import { rankClaudeModels } from "./claudeModelRanking";
 import type {
   AgentId,
   ClaudeRole,
@@ -186,32 +187,64 @@ function claudeSection(
   existing: ModelConfig["claude"] | undefined,
   previous: ModelConfig["claude"] | undefined,
   previousPrimary: string | null,
+  manualFields: ReadonlySet<string>,
+  excluded: ReadonlySet<string>,
+  requireManualPrimary: boolean,
 ): ModelConfig["claude"] {
-  const primary = selection.primary ?? "";
+  const stored = previous ?? existing;
+  const manual =
+    !previous && existing
+      ? new Set(["primary", "haiku", "sonnet", "opus", "fable"])
+      : manualFields;
+  const handledUnknown = new Set(excluded);
+  if (stored) {
+    for (const field of [
+      "primary",
+      "haiku",
+      "sonnet",
+      "opus",
+      "fable",
+    ] as const) {
+      const value = stored[field];
+      if (manual.has(field) && value && "model" in value)
+        handledUnknown.add(value.model);
+    }
+  }
+  const automatic = rankClaudeModels(
+    selection.models,
+    details,
+    handledUnknown,
+  ).mapping;
+  const primary =
+    manual.has("primary") && stored
+      ? stored.primary.model
+      : requireManualPrimary
+        ? ""
+        : (automatic?.primary ?? stored?.primary.model ?? "");
   const derived = deriveClaudeCapabilities(detailsFor(details, primary));
   const previousDerived = deriveClaudeCapabilities(
-    detailsFor(details, previousPrimary ?? primary),
+    detailsFor(details, previous?.primary.model ?? previousPrimary ?? primary),
   );
   const role = (name: "haiku" | "sonnet" | "opus"): ClaudeRole => {
-    const current = previous?.[name] ?? existing?.[name];
-    if (
-      current &&
-      "model" in current &&
-      selection.models.includes(current.model)
-    )
-      return current;
-    return { inherit_primary: true };
+    const current = stored?.[name];
+    if (manual.has(name) && current) return current;
+    return automatic
+      ? { model: automatic[name] }
+      : (current ?? { inherit_primary: true });
   };
-  const fable = previous?.fable ?? existing?.fable;
+  const fable =
+    manual.has("fable") && stored
+      ? stored.fable
+      : automatic
+        ? { model: automatic.fable }
+        : stored?.fable;
   return {
-    primary: { model: primary },
+    primary:
+      manual.has("primary") && stored ? stored.primary : { model: primary },
     haiku: role("haiku"),
     sonnet: role("sonnet"),
     opus: role("opus"),
-    ...(fable &&
-    ("inherit_primary" in fable || selection.models.includes(fable.model))
-      ? { fable }
-      : {}),
+    ...(fable ? { fable } : {}),
     context_window: followDerivation(
       previous?.context_window ?? existing?.context_window,
       previousDerived.context_window,
@@ -273,6 +306,9 @@ export interface BuildDraftInput {
   existing: Partial<ModelConfig>;
   /** Previous draft and primary, so user edits survive a re-derivation. */
   previous?: { config: ModelConfig | null; primary: string | null };
+  claudeManualFields?: ReadonlySet<string>;
+  claudeExcluded?: ReadonlySet<string>;
+  claudeRequireManualPrimary?: boolean;
 }
 
 /**
@@ -289,6 +325,9 @@ export function buildModelConfig(input: BuildDraftInput): ModelConfig {
       existing.claude,
       previous?.config?.claude,
       previous?.primary ?? null,
+      input.claudeManualFields ?? new Set(),
+      input.claudeExcluded ?? new Set(),
+      input.claudeRequireManualPrimary ?? false,
     );
   }
   if (targets.includes("opencode")) {
@@ -378,17 +417,17 @@ export function adoptModelCapabilities(
       models: { ...next.opencode.models, [modelId]: merged },
     };
   }
+  if (targets.includes("claude") && next.claude?.primary.model === modelId) {
+    const derived = deriveClaudeCapabilities(details);
+    const claude = { ...next.claude };
+    if (derived.context_window === undefined) delete claude.context_window;
+    else claude.context_window = derived.context_window;
+    if (derived.max_output_tokens === undefined)
+      delete claude.max_output_tokens;
+    else claude.max_output_tokens = derived.max_output_tokens;
+    next.claude = claude;
+  }
   if (primary === modelId) {
-    if (targets.includes("claude") && next.claude) {
-      const derived = deriveClaudeCapabilities(details);
-      const claude = { ...next.claude };
-      if (derived.context_window === undefined) delete claude.context_window;
-      else claude.context_window = derived.context_window;
-      if (derived.max_output_tokens === undefined)
-        delete claude.max_output_tokens;
-      else claude.max_output_tokens = derived.max_output_tokens;
-      next.claude = claude;
-    }
     if (targets.includes("codex") && next.codex) {
       const derived = deriveCodexCapabilities(details);
       const codex = { ...next.codex };

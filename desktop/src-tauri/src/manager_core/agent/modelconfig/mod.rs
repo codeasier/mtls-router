@@ -15,8 +15,8 @@ pub use canonical::{
 pub use decode::{decode, decode_structural, decode_value, object_from_value};
 pub use merge::deep_merge;
 pub use token::{
-    CatalogClaims, CleanupRevisionClaims, CleanupRevisionFile, RevisionAgent, RevisionClaims,
-    RevisionFile, RevisionState, TokenError, TokenSigner, CANONICALIZATION_JCS1,
+    CatalogClaims, CatalogModelMetadata, CleanupRevisionClaims, CleanupRevisionFile, RevisionAgent,
+    RevisionClaims, RevisionFile, RevisionState, TokenError, TokenSigner, CANONICALIZATION_JCS1,
     MAX_CATALOG_TOKEN_SIZE, MAX_CLEANUP_REVISION_TOKEN_SIZE, MAX_REVISION_TOKEN_SIZE,
     TOKEN_VERSION,
 };

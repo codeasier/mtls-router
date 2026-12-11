@@ -1104,6 +1104,34 @@ export const en: Record<TranslationKey, string> = {
   "agents.dsh.overlayNote":
     "A dsh launcher overlay (--patch and friends) cannot be checked statically; if it overrides the same entry, dsh itself refuses the write.",
   "agents.wizard.steps": "Agent configuration wizard steps",
+  "agents.claudeRank.title": "Claude protocol and capability mapping",
+  "agents.claudeRank.refresh": "Refresh catalog and review again",
+  "agents.claudeRank.stale":
+    "The catalog changed or could not be verified. Return to editing, refresh the catalog, and review a new preview.",
+  "agents.claudeRank.note":
+    "Only selected models explicitly supporting Anthropic Messages are eligible. Claude's default may differ from the primary model for other Agents.",
+  "agents.claudeRank.fable":
+    "FABLE requires Claude Code 2.1.170 or later; disable it if unsupported.",
+  "agents.claudeRank.score": "Capability score: {score}",
+  "agents.claudeRank.unknown": "unknown",
+  "agents.claudeRank.supported": "Supports Anthropic Messages",
+  "agents.claudeRank.unsupported": "Does not support Anthropic Messages",
+  "agents.claudeRank.protocolUnknown":
+    "Protocol unknown; unavailable for Claude",
+  "agents.claudeRank.noCandidates":
+    "No eligible Claude model. Change the model selection, refresh the catalog, or remove Claude to continue with other Agents.",
+  "agents.claudeRank.oldUnavailable":
+    "The existing Claude configuration references unavailable models: {models}. Select a new Claude default explicitly and review each role.",
+  "agents.claudeRank.exclude": "Exclude {model} from Claude automatic ranking",
+  "agents.claudeRank.unhandled":
+    "These models support the protocol but have unknown scores: exclude each one or assign it manually to a role.",
+  "agents.claudeRank.invalid": "Fix model {model} for role {role}: {reason}.",
+  "agents.claudeRank.missing": "not selected",
+  "agents.claudeRank.unselected": "not selected in the model step",
+  "agents.claudeRank.manual": "manual",
+  "agents.claudeRank.auto": "automatic",
+  "agents.claudeRank.inherit": "inherits the default",
+  "agents.claudeRank.role": "{role}: {model} ({source}, score {score})",
   "agents.capability.derived": "from catalog",
   "agents.capability.manual": "set by hand",
   "agents.capability.unknownShort": "unknown",
@@ -1139,7 +1167,7 @@ export const en: Record<TranslationKey, string> = {
   "agents.catalog.recheck": "Check again",
   "agents.catalog.checking": "Checking the router catalog…",
   "agents.catalog.unconfirmed":
-    "Cannot confirm: the router catalog was not fetched. Configuration and writing are unaffected.",
+    "Cannot confirm: the router catalog was not fetched. You can keep editing; the catalog must be verified before writing.",
   "agents.catalog.undeterminable":
     "Cannot determine: no usable catalog baseline yet (it is recorded after the first successful write).",
   "agents.catalog.unchanged": "The router catalog matches the last write.",

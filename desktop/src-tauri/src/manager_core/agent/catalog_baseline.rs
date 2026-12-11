@@ -38,6 +38,8 @@ pub struct BaselineModel {
     pub reasoning: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocols: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_score: Option<u8>,
 }
 
 impl BaselineModel {
@@ -50,6 +52,7 @@ impl BaselineModel {
             input_modalities,
             reasoning: details.reasoning,
             protocols: details.protocols.clone(),
+            capability_score: details.capability_score,
         }
     }
 }
@@ -282,6 +285,11 @@ fn changed_fields(baseline: &BaselineModel, current: &BaselineModel) -> Vec<Stri
             fields.push("protocols".to_owned());
         }
     }
+    if let (Some(left), Some(right)) = (baseline.capability_score, current.capability_score) {
+        if left != right {
+            fields.push("capability_score".to_owned());
+        }
+    }
     fields
 }
 
@@ -336,6 +344,42 @@ mod tests {
 
     fn signer() -> TokenSigner {
         TokenSigner::new(&[7u8; 32], "generation-1234567890").expect("signer")
+    }
+
+    #[test]
+    fn score_drift_is_reported_without_breaking_old_baselines() {
+        let old: BaselineModel = serde_json::from_str(r#"{"id":"a"}"#).unwrap();
+        assert_eq!(old.capability_score, None);
+        let mut before = details("a", 1000);
+        before.capability_score = Some(71);
+        let baseline = BaselineModel::from_details(&before);
+        before.capability_score = Some(76);
+        assert_eq!(
+            changed_fields(&baseline, &BaselineModel::from_details(&before)),
+            vec!["capability_score"]
+        );
+        assert!(changed_fields(&old, &BaselineModel::from_details(&before)).is_empty());
+    }
+
+    #[test]
+    fn legacy_mac_baseline_remains_readable_without_rewrite() {
+        let dir = temp_dir("legacy-score");
+        let signer = signer();
+        let payload = format!(
+            r#"{{"version":1,"key_generation":"{}","models":[{{"id":"a","protocols":["openai-chat"]}}]}}"#,
+            signer.generation()
+        );
+        let mac = signer
+            .revision_mac(BASELINE_CONTEXT, BASELINE_FILE_NAME, payload.as_bytes())
+            .unwrap();
+        let content = serde_json::to_vec(&Envelope { mac, payload }).unwrap();
+        std::fs::write(baseline_path(&dir), &content).unwrap();
+        let BaselineState::Present(baseline) = read_baseline(&signer, &dir) else {
+            panic!("legacy baseline rejected")
+        };
+        assert_eq!(baseline.models[0].capability_score, None);
+        assert_eq!(std::fs::read(baseline_path(&dir)).unwrap(), content);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn details(id: &str, window: u64) -> ModelDetails {

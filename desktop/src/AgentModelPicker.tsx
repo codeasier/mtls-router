@@ -19,6 +19,7 @@ interface AgentModelPickerProps {
   onToggle(model: string): void;
   onPrimary(model: string): void;
   onProbe(): void;
+  onRefresh(): void;
   onAdopt(modelId: string): void;
 }
 
@@ -48,6 +49,7 @@ export function AgentModelPicker({
   onToggle,
   onPrimary,
   onProbe,
+  onRefresh,
   onAdopt,
 }: AgentModelPickerProps) {
   const { t } = useI18n();
@@ -64,6 +66,7 @@ export function AgentModelPicker({
         draftModelIds={selection.models}
         disabled={disabled}
         onProbe={onProbe}
+        onRefresh={onRefresh}
         onAdopt={onAdopt}
       />
 

@@ -28,6 +28,7 @@ import {
   droppedDshModels,
   type ModelSelectionState,
 } from "./agentModelDerivation";
+import { inspectClaudeMapping } from "./claudeModelRanking";
 import { completeAgentDetection } from "./agentPresentation";
 import {
   ALL_AGENT_IDS,
@@ -113,6 +114,9 @@ interface WizardSnapshot {
   catalogProbe: CatalogProbeState | null;
   /** Selection entries a re-bound flow no longer offers. */
   droppedModels: string[];
+  claudeManualFields: string[];
+  claudeExcluded: string[];
+  claudeRetained: ModelConfig["claude"] | null;
   editableStep: EditableStep;
 }
 
@@ -138,6 +142,10 @@ export interface AgentWizardController {
   operations: PanelOperationAvailability;
   catalogProbe: CatalogProbeState | null;
   droppedModels: string[];
+  claudeExcluded: string[];
+  claudeMapping: ReturnType<typeof inspectClaudeMapping> | null;
+  claudeManualFields: string[];
+  toggleClaudeExcluded(model: string): void;
   flow: AgentModelsResult | null;
   toggleModel(model: string): void;
   setPrimary(model: string): void;
@@ -224,6 +232,9 @@ function emptySnapshot(): WizardSnapshot {
     issue: null,
     catalogProbe: null,
     droppedModels: [],
+    claudeManualFields: [],
+    claudeExcluded: [],
+    claudeRetained: null,
     editableStep: "models",
   };
 }
@@ -284,11 +295,18 @@ function rebuildDrafts(
     targets: AgentId[];
     source: AgentModelsResult;
   },
-): Pick<WizardSnapshot, "config" | "dshDraft"> {
+): { config: ModelConfig; dshDraft: DshDraft | null } {
   const details = next.source.model_details ?? [];
   const existing = next.source.existing.model_config;
-  const previous = current.config
-    ? { config: current.config, primary: current.selection.primary }
+  const previousConfig =
+    current.claudeRetained && !current.config?.claude
+      ? {
+          ...(current.config ?? { version: 1 as const }),
+          claude: current.claudeRetained,
+        }
+      : current.config;
+  const previous = previousConfig
+    ? { config: previousConfig, primary: current.selection.primary }
     : undefined;
   const config = buildModelConfig({
     targets: next.targets,
@@ -296,6 +314,11 @@ function rebuildDrafts(
     details,
     existing,
     previous,
+    claudeManualFields: new Set(current.claudeManualFields),
+    claudeExcluded: new Set(current.claudeExcluded),
+    claudeRequireManualPrimary:
+      (next.source.existing.unavailable_models.claude?.length ?? 0) > 0 &&
+      !current.claudeManualFields.includes("primary"),
   });
   if (!next.targets.includes("dsh")) return { config, dshDraft: null };
   const state = current.detection?.agents.find(
@@ -540,6 +563,11 @@ export function useAgentWizardController({
             selection,
             droppedModels: dropped,
             config: built.config,
+            claudeRetained: built.config.claude ?? latest.claudeRetained,
+            claudeManualFields:
+              !latest.config?.claude && discovered.existing.model_config.claude
+                ? ["primary", "haiku", "sonnet", "opus", "fable"]
+                : latest.claudeManualFields,
             dshDraft: built.dshDraft,
             dshBaseline: built.dshDraft ? buildDshConfig(built.dshDraft) : null,
             externalBaseline: createExternalSnapshot(
@@ -588,6 +616,7 @@ export function useAgentWizardController({
           ...current,
           selection,
           config: built.config,
+          claudeRetained: built.config.claude ?? current.claudeRetained,
           dshDraft: built.dshDraft,
           dshBaseline: built.dshDraft ? buildDshConfig(built.dshDraft) : null,
           preview: null,
@@ -638,6 +667,7 @@ export function useAgentWizardController({
       commit((latest) => ({
         ...latest,
         targets,
+        claudeRetained: latest.config?.claude ?? latest.claudeRetained,
         preview: null,
         result: null,
         issue: null,
@@ -668,9 +698,78 @@ export function useAgentWizardController({
           current.phase.refresh.kind !== "idle"
         )
           return current;
-        return {
+        const manual = new Set(current.claudeManualFields);
+        if (current.config?.claude && config.claude) {
+          for (const field of [
+            "primary",
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable",
+          ] as const) {
+            if (
+              JSON.stringify(current.config.claude[field]) !==
+              JSON.stringify(config.claude[field])
+            )
+              manual.add(field);
+          }
+        }
+        const updated = {
           ...current,
           config,
+          claudeManualFields: [...manual],
+          preview: null,
+          result: null,
+          issue: null,
+        };
+        if (!current.flow) return updated;
+        const built = rebuildDrafts(updated, {
+          selection: current.selection,
+          targets: current.targets,
+          source: current.flow,
+        });
+        const merged = {
+          ...config,
+          ...(built.config.claude ? { claude: built.config.claude } : {}),
+        };
+        return {
+          ...updated,
+          config: merged,
+          claudeRetained: merged.claude ?? updated.claudeRetained,
+        };
+      });
+    },
+    [commit],
+  );
+
+  const toggleClaudeExcluded = useCallback(
+    (model: string) => {
+      commit((current) => {
+        if (
+          current.phase.kind !== "editing" ||
+          !current.flow ||
+          !current.selection.models.includes(model)
+        )
+          return current;
+        const excluded = current.claudeExcluded.includes(model)
+          ? current.claudeExcluded.filter((id) => id !== model)
+          : [...current.claudeExcluded, model];
+        const updated = { ...current, claudeExcluded: excluded };
+        const built = rebuildDrafts(updated, {
+          selection: current.selection,
+          targets: current.targets,
+          source: current.flow,
+        });
+        const config = current.config
+          ? {
+              ...current.config,
+              ...(built.config.claude ? { claude: built.config.claude } : {}),
+            }
+          : built.config;
+        return {
+          ...updated,
+          config,
+          claudeRetained: config.claude ?? updated.claudeRetained,
           preview: null,
           result: null,
           issue: null,
@@ -805,6 +904,16 @@ export function useAgentWizardController({
       return;
     }
     if (current.draftState.error) return;
+    if (current.targets.includes("claude") && current.config.claude) {
+      const mapping = inspectClaudeMapping(
+        current.selection.models,
+        current.flow.model_details ?? [],
+        current.config.claude,
+        new Set(current.claudeManualFields),
+        new Set(current.claudeExcluded),
+      );
+      if (!mapping.valid) return;
+    }
 
     const generation = generationRef.current;
     const modes = Object.fromEntries(
@@ -825,6 +934,7 @@ export function useAgentWizardController({
         current.config,
         modes,
         dshConfig,
+        current.selection.models,
       );
       if (generation !== generationRef.current) return;
       commit((latest) => ({
@@ -953,12 +1063,21 @@ export function useAgentWizardController({
             latest.dshBaseline,
           );
         const blocked = externalChanged && draftDirty && !options.afterWrite;
+        const refreshedDraft = rebuildDrafts(latest, {
+          selection: latest.selection,
+          targets: latest.targets,
+          source: discovered,
+        });
         return {
           ...latest,
           detection: detected,
           catalog: latest.catalog ?? discovered,
           flow: discovered,
           flowTargets: [...targets],
+          config:
+            blocked || !latest.config || !refreshedDraft.config.claude
+              ? latest.config
+              : { ...latest.config, claude: refreshedDraft.config.claude },
           externalBaseline: external,
           configBaseline: baseline.config,
           dshBaseline: baseline.dshDraft
@@ -1024,6 +1143,7 @@ export function useAgentWizardController({
           approvals.codexAuthChange,
           approvals.rebuild,
           dshConfig,
+          current.selection.models,
         );
         if (generation !== generationRef.current) return;
         commit((latest) => ({
@@ -1112,18 +1232,6 @@ export function useAgentWizardController({
       );
       commit((latest) => {
         const models = new Set(latest.selection.models);
-        const claude = imported.claude;
-        if (claude) {
-          models.add(claude.primary.model);
-          for (const role of [
-            claude.haiku,
-            claude.sonnet,
-            claude.opus,
-            claude.fable,
-          ]) {
-            if (role && "model" in role) models.add(role.model);
-          }
-        }
         for (const model of Object.keys(imported.opencode?.models ?? {}))
           models.add(model);
         if (imported.codex) models.add(imported.codex.model);
@@ -1131,8 +1239,8 @@ export function useAgentWizardController({
         const nextModels = [...models].filter((model) => available.has(model));
         const primary =
           imported.codex?.model ??
-          imported.claude?.primary.model ??
           imported.opencode?.default_model ??
+          latest.selection.primary ??
           nextModels[0] ??
           null;
         const selection = {
@@ -1154,6 +1262,10 @@ export function useAgentWizardController({
           ...latest,
           selection,
           config: imported,
+          claudeRetained: imported.claude ?? latest.claudeRetained,
+          claudeManualFields: imported.claude
+            ? ["primary", "haiku", "sonnet", "opus", "fable"]
+            : [],
           dshDraft: built.dshDraft,
           preview: null,
           result: null,
@@ -1190,6 +1302,16 @@ export function useAgentWizardController({
     snapshot.phase,
     activeFlowRef.current !== null,
   );
+  const claudeMapping =
+    snapshot.targets.includes("claude") && snapshot.config?.claude
+      ? inspectClaudeMapping(
+          snapshot.selection.models,
+          snapshot.flow?.model_details ?? [],
+          snapshot.config.claude,
+          new Set(snapshot.claudeManualFields),
+          new Set(snapshot.claudeExcluded),
+        )
+      : null;
   const step: WizardStep = snapshot.result
     ? "result"
     : snapshot.phase.kind === "writing" || snapshot.phase.kind === "reloading"
@@ -1228,6 +1350,10 @@ export function useAgentWizardController({
     operations,
     catalogProbe: snapshot.catalogProbe,
     droppedModels: snapshot.droppedModels,
+    claudeExcluded: snapshot.claudeExcluded,
+    claudeManualFields: snapshot.claudeManualFields,
+    claudeMapping,
+    toggleClaudeExcluded,
     flow: snapshot.flow,
     toggleModel,
     setPrimary,
