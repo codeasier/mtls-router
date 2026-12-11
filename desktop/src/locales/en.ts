@@ -1112,6 +1112,9 @@ export const en: Record<TranslationKey, string> = {
     "Only selected models explicitly supporting Anthropic Messages are eligible. Claude's default may differ from the primary model for other Agents.",
   "agents.claudeRank.fable":
     "FABLE requires Claude Code 2.1.170 or later; disable it if unsupported.",
+  "agents.claudeRank.applyAutomatic": "Reassign Claude roles by capability",
+  "agents.claudeRank.applyAutomaticNote":
+    "Replace Claude's role choices using the selected models' protocols and scores; a disabled FABLE stays disabled. First exclude eligible models with unknown scores and resolve unfinished text drafts.",
   "agents.claudeRank.score": "Capability score: {score}",
   "agents.claudeRank.unknown": "unknown",
   "agents.claudeRank.supported": "Supports Anthropic Messages",

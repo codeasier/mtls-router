@@ -1098,6 +1098,9 @@ export const zhCN = {
     "仅使用已选择且明确支持 Anthropic Messages 的模型。Claude 默认模型可与其他 Agent 的主模型不同。",
   "agents.claudeRank.fable":
     "FABLE 需要 Claude Code 2.1.170 或更高版本；如不支持可关闭。",
+  "agents.claudeRank.applyAutomatic": "按能力分重新分配 Claude 角色",
+  "agents.claudeRank.applyAutomaticNote":
+    "用当前所选模型的协议和评分替换 Claude 的角色选择；已关闭的 FABLE 保持关闭。评分未知的合格模型须先排除，未完成的文本草稿须先处理。",
   "agents.claudeRank.score": "能力分：{score}",
   "agents.claudeRank.unknown": "未知",
   "agents.claudeRank.supported": "支持 Anthropic Messages",

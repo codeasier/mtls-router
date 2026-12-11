@@ -383,6 +383,15 @@ export function AgentWizard({
               <h3>{t("agents.claudeRank.title")}</h3>
               <p>{t("agents.claudeRank.note")}</p>
               <p>{t("agents.claudeRank.fable")}</p>
+              <button
+                type="button"
+                className="text-button"
+                disabled={!controller.canAutoAssignClaude}
+                onClick={controller.autoAssignClaude}
+              >
+                {t("agents.claudeRank.applyAutomatic")}
+              </button>
+              <p>{t("agents.claudeRank.applyAutomaticNote")}</p>
               {(controller.flow?.existing.unavailable_models.claude?.length ??
                 0) > 0 && (
                 <p role="alert">

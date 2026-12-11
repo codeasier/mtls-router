@@ -28,7 +28,7 @@ import {
   droppedDshModels,
   type ModelSelectionState,
 } from "./agentModelDerivation";
-import { inspectClaudeMapping } from "./claudeModelRanking";
+import { inspectClaudeMapping, rankClaudeModels } from "./claudeModelRanking";
 import { completeAgentDetection } from "./agentPresentation";
 import {
   ALL_AGENT_IDS,
@@ -117,6 +117,7 @@ interface WizardSnapshot {
   claudeManualFields: string[];
   claudeExcluded: string[];
   claudeRetained: ModelConfig["claude"] | null;
+  claudeAutoPrimaryApproved: boolean;
   editableStep: EditableStep;
 }
 
@@ -145,6 +146,8 @@ export interface AgentWizardController {
   claudeExcluded: string[];
   claudeMapping: ReturnType<typeof inspectClaudeMapping> | null;
   claudeManualFields: string[];
+  canAutoAssignClaude: boolean;
+  autoAssignClaude(): void;
   toggleClaudeExcluded(model: string): void;
   flow: AgentModelsResult | null;
   toggleModel(model: string): void;
@@ -235,6 +238,7 @@ function emptySnapshot(): WizardSnapshot {
     claudeManualFields: [],
     claudeExcluded: [],
     claudeRetained: null,
+    claudeAutoPrimaryApproved: false,
     editableStep: "models",
   };
 }
@@ -318,7 +322,8 @@ function rebuildDrafts(
     claudeExcluded: new Set(current.claudeExcluded),
     claudeRequireManualPrimary:
       (next.source.existing.unavailable_models.claude?.length ?? 0) > 0 &&
-      !current.claudeManualFields.includes("primary"),
+      !current.claudeManualFields.includes("primary") &&
+      !current.claudeAutoPrimaryApproved,
   });
   if (!next.targets.includes("dsh")) return { config, dshDraft: null };
   const state = current.detection?.agents.find(
@@ -565,7 +570,9 @@ export function useAgentWizardController({
             config: built.config,
             claudeRetained: built.config.claude ?? latest.claudeRetained,
             claudeManualFields:
-              !latest.config?.claude && discovered.existing.model_config.claude
+              !latest.config?.claude &&
+              !latest.claudeRetained &&
+              discovered.existing.model_config.claude
                 ? ["primary", "haiku", "sonnet", "opus", "fable"]
                 : latest.claudeManualFields,
             dshDraft: built.dshDraft,
@@ -778,6 +785,46 @@ export function useAgentWizardController({
     },
     [commit],
   );
+
+  const autoAssignClaude = useCallback(() => {
+    commit((current) => {
+      if (
+        current.phase.kind !== "editing" ||
+        current.phase.refresh.kind !== "idle" ||
+        !current.flow ||
+        !current.config?.claude ||
+        !current.targets.includes("claude") ||
+        current.draftState.hasLocalDraft ||
+        !rankClaudeModels(
+          current.selection.models,
+          current.flow.model_details ?? [],
+          new Set(current.claudeExcluded),
+        ).mapping
+      )
+        return current;
+
+      const updated = {
+        ...current,
+        // Keep FABLE disabled if it was explicitly or previously disabled.
+        claudeManualFields: current.config.claude.fable ? [] : ["fable"],
+        claudeAutoPrimaryApproved: true,
+      };
+      const built = rebuildDrafts(updated, {
+        selection: current.selection,
+        targets: current.targets,
+        source: current.flow,
+      });
+      const config = { ...current.config, claude: built.config.claude };
+      return {
+        ...updated,
+        config,
+        claudeRetained: config.claude ?? null,
+        preview: null,
+        result: null,
+        issue: null,
+      };
+    });
+  }, [commit]);
 
   const setDshDraft = useCallback(
     (dshDraft: DshDraft) => {
@@ -1312,6 +1359,16 @@ export function useAgentWizardController({
           new Set(snapshot.claudeExcluded),
         )
       : null;
+  const canAutoAssignClaude = Boolean(
+    claudeMapping &&
+    operations.edit &&
+    !snapshot.draftState.hasLocalDraft &&
+    rankClaudeModels(
+      snapshot.selection.models,
+      snapshot.flow?.model_details ?? [],
+      new Set(snapshot.claudeExcluded),
+    ).mapping,
+  );
   const step: WizardStep = snapshot.result
     ? "result"
     : snapshot.phase.kind === "writing" || snapshot.phase.kind === "reloading"
@@ -1353,6 +1410,8 @@ export function useAgentWizardController({
     claudeExcluded: snapshot.claudeExcluded,
     claudeManualFields: snapshot.claudeManualFields,
     claudeMapping,
+    canAutoAssignClaude,
+    autoAssignClaude,
     toggleClaudeExcluded,
     flow: snapshot.flow,
     toggleModel,

@@ -107,14 +107,24 @@ function makeApi(
     profiles?: string[];
     models?: string[];
     details?: ModelDetails[];
+    existingClaude?: ModelConfig["claude"];
+    unavailableClaude?: string[];
   } = {},
 ) {
   const models = options.models ?? ["model-a", "model-b"];
   const modelDetails = options.details ?? details;
   let flow = 0;
-  const discoverModels = vi.fn(async () => {
+  const discoverModels = vi.fn(async (agents: AgentId[]) => {
     flow += 1;
-    return discoveryFor(`flow-${flow}`, models, modelDetails);
+    const discovery = discoveryFor(`flow-${flow}`, models, modelDetails);
+    if (agents.length < 4 && agents.includes("claude")) {
+      discovery.existing.model_config.claude = options.existingClaude;
+      if (options.unavailableClaude) {
+        discovery.existing.unavailable_models.claude =
+          options.unavailableClaude;
+      }
+    }
+    return discovery;
   });
   const previewAgents = vi.fn(
     async (...args: unknown[]): Promise<AgentPreview> => ({
@@ -182,6 +192,90 @@ async function applyAgents(names: string[]) {
 }
 
 describe("model-first Agent wizard", () => {
+  it("reassigns existing inherited Claude roles and follows later model selection", async () => {
+    const modelDetails: ModelDetails[] = [
+      {
+        id: "model-a",
+        protocols: ["anthropic-messages"],
+        capability_score: 70,
+      },
+      {
+        id: "model-b",
+        protocols: ["anthropic-messages"],
+        capability_score: 90,
+      },
+      {
+        id: "model-c",
+        protocols: ["anthropic-messages"],
+        capability_score: 80,
+      },
+      {
+        id: "model-d",
+        protocols: ["anthropic-messages"],
+        capability_score: 95,
+      },
+      { id: "model-e", protocols: ["openai-chat"], capability_score: 99 },
+    ];
+    const { api, discoverModels, previewAgents } = makeApi({
+      models: modelDetails.map((detail) => detail.id),
+      details: modelDetails,
+      existingClaude: {
+        primary: { model: "model-a" },
+        opus: { inherit_primary: true },
+        sonnet: { inherit_primary: true },
+        haiku: { inherit_primary: true },
+      },
+      unavailableClaude: ["old-model"],
+    });
+    await renderWizard(api);
+    await pickModels(["model-a", "model-b", "model-c", "model-e"]);
+    await act(async () => fireEvent.click(stepButton("选 Agent")));
+    await applyAgents(["Claude Code", "Codex"]);
+    await waitFor(() =>
+      expect(discoverModels).toHaveBeenLastCalledWith(["claude", "codex"]),
+    );
+    await act(async () => fireEvent.click(stepButton("配置")));
+    expect(
+      screen.getByRole("checkbox", { name: "opus 继承主模型" }),
+    ).toBeChecked();
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "按能力分重新分配 Claude 角色" }),
+      ),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "opus 继承主模型" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "启用 Fable" }),
+    ).not.toBeChecked();
+    await act(async () => fireEvent.click(stepButton("选模型")));
+    await pickModels(["model-d"]);
+    await act(async () => fireEvent.click(stepButton("选 Agent")));
+    await applyAgents(["Claude Code"]);
+    await waitFor(() =>
+      expect(discoverModels).toHaveBeenLastCalledWith(["codex"]),
+    );
+    await applyAgents(["Claude Code"]);
+    await waitFor(() =>
+      expect(discoverModels).toHaveBeenLastCalledWith(["codex", "claude"]),
+    );
+    await act(async () => fireEvent.click(stepButton("配置")));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "生成写入预览" })),
+    );
+    await waitFor(() => expect(previewAgents).toHaveBeenCalledTimes(1));
+    const config = previewAgents.mock.calls[0][3] as ModelConfig;
+    expect(config.claude).toMatchObject({
+      primary: { model: "model-d" },
+      opus: { model: "model-b" },
+      sonnet: { model: "model-c" },
+      haiku: { model: "model-a" },
+    });
+    expect(config.claude?.fable).toBeUndefined();
+    expect(config.codex?.model).toBe("model-a");
+  });
+
   it("ranks only protocol-compatible selected models without changing Codex", async () => {
     const modelDetails: ModelDetails[] = [
       { id: "model-a", protocols: ["openai-chat"], capability_score: 99 },
@@ -229,6 +323,53 @@ describe("model-first Agent wizard", () => {
     ]);
   });
 
+  it("replaces manual role overrides and keeps enabled FABLE in the automatic mapping", async () => {
+    const modelDetails: ModelDetails[] = [
+      {
+        id: "model-a",
+        protocols: ["anthropic-messages"],
+        capability_score: 90,
+      },
+      {
+        id: "model-b",
+        protocols: ["anthropic-messages"],
+        capability_score: 80,
+      },
+    ];
+    const { api, discoverModels, previewAgents } = makeApi({
+      details: modelDetails,
+    });
+    await renderWizard(api);
+    await pickModels(["model-a", "model-b"]);
+    await act(async () => fireEvent.click(stepButton("选 Agent")));
+    await applyAgents(["Claude Code"]);
+    await waitFor(() =>
+      expect(discoverModels).toHaveBeenLastCalledWith(["claude"]),
+    );
+    await act(async () => fireEvent.click(stepButton("配置")));
+    await act(async () =>
+      fireEvent.change(screen.getByRole("combobox", { name: "opus 模型" }), {
+        target: { value: "model-a" },
+      }),
+    );
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "按能力分重新分配 Claude 角色" }),
+      ),
+    );
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "生成写入预览" })),
+    );
+    await waitFor(() => expect(previewAgents).toHaveBeenCalledTimes(1));
+    expect(
+      (previewAgents.mock.calls[0][3] as ModelConfig).claude,
+    ).toMatchObject({
+      primary: { model: "model-a" },
+      fable: { model: "model-a" },
+      opus: { model: "model-b" },
+    });
+  });
+
   it("blocks unknown scores until explicitly excluded, without unselecting the model", async () => {
     const modelDetails: ModelDetails[] = [
       {
@@ -250,6 +391,9 @@ describe("model-first Agent wizard", () => {
     );
     await act(async () => fireEvent.click(stepButton("配置")));
     expect(screen.getByRole("button", { name: "生成写入预览" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "按能力分重新分配 Claude 角色" }),
+    ).toBeDisabled();
     await act(async () =>
       fireEvent.click(
         screen.getByRole("checkbox", {
@@ -258,6 +402,9 @@ describe("model-first Agent wizard", () => {
       ),
     );
     expect(screen.getByRole("button", { name: "生成写入预览" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "按能力分重新分配 Claude 角色" }),
+    ).toBeEnabled();
     await act(async () =>
       fireEvent.click(screen.getByRole("button", { name: "生成写入预览" })),
     );
