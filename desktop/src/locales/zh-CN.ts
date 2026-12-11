@@ -1091,6 +1091,15 @@ export const zhCN = {
   "agents.dsh.error.homePatch.override":
     "主目录 patch 覆盖了 llm-pi-ai，不能写入 profile。",
   "agents.claudeRank.title": "Claude 协议与能力映射",
+  "agents.claudeRank.intro": "按支持的协议和能力分分配角色，可在下方调整。",
+  "agents.claudeRank.details":
+    "模型兼容性与评分 · {supported}/{total} 可用于 Claude",
+  "agents.claudeRank.disabled": "未启用",
+  "agents.claudeRank.roleLabel.primary": "默认模型",
+  "agents.claudeRank.roleLabel.opus": "OPUS",
+  "agents.claudeRank.roleLabel.sonnet": "SONNET",
+  "agents.claudeRank.roleLabel.haiku": "HAIKU",
+  "agents.claudeRank.roleLabel.fable": "FABLE",
   "agents.claudeRank.refresh": "刷新目录并重新审阅",
   "agents.claudeRank.stale":
     "目录已变化或无法验证。请返回编辑、刷新目录并重新审阅预览。",

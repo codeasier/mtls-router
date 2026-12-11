@@ -146,6 +146,188 @@ function ReadonlyNotice({
   );
 }
 
+function ClaudeMappingPanel({
+  controller,
+  editable,
+}: {
+  controller: AgentWizardController;
+  editable: boolean;
+}) {
+  const { t } = useI18n();
+  const mapping = controller.claudeMapping;
+  const claude = controller.config?.claude;
+  if (!mapping || !claude) return null;
+
+  const supported = mapping.candidates.filter(
+    (candidate) => candidate.protocol === "supported",
+  ).length;
+  const unavailable = controller.flow?.existing.unavailable_models.claude ?? [];
+
+  return (
+    <section className="claude-rank" aria-label={t("agents.claudeRank.title")}>
+      <div className="claude-rank__header">
+        <div className="claude-rank__heading">
+          <h3>{t("agents.claudeRank.title")}</h3>
+          <p>{t("agents.claudeRank.intro")}</p>
+        </div>
+        {editable && (
+          <button
+            type="button"
+            className="text-button claude-rank__action"
+            disabled={!controller.canAutoAssignClaude}
+            onClick={controller.autoAssignClaude}
+          >
+            {t("agents.claudeRank.applyAutomatic")}
+          </button>
+        )}
+      </div>
+
+      {editable && unavailable.length > 0 && (
+        <p className="claude-rank__alert" role="alert">
+          {t("agents.claudeRank.oldUnavailable", {
+            models: unavailable.map(sanitizeSensitiveText).join(", "),
+          })}
+        </p>
+      )}
+      {editable && supported === 0 && (
+        <p className="claude-rank__alert" role="alert">
+          {t("agents.claudeRank.noCandidates")}
+        </p>
+      )}
+      {editable && mapping.unhandled.length > 0 && (
+        <p className="claude-rank__alert" role="alert">
+          {t("agents.claudeRank.unhandled")}
+        </p>
+      )}
+      {editable &&
+        mapping.invalid.map((item) => (
+          <p className="claude-rank__alert" role="alert" key={item.role}>
+            {t("agents.claudeRank.invalid", {
+              role: item.role,
+              model: sanitizeSensitiveText(
+                item.model || t("agents.claudeRank.missing"),
+              ),
+              reason: t(
+                item.reason === "unselected"
+                  ? "agents.claudeRank.unselected"
+                  : item.reason === "unsupported"
+                    ? "agents.claudeRank.unsupported"
+                    : item.reason === "unknown"
+                      ? "agents.claudeRank.protocolUnknown"
+                      : "agents.claudeRank.missing",
+              ),
+            })}
+          </p>
+        ))}
+
+      <dl className="claude-rank__roles">
+        {(["primary", "opus", "sonnet", "haiku", "fable"] as const).map(
+          (role) => {
+            const value = claude[role];
+            const inherited = value && "inherit_primary" in value;
+            const model = value
+              ? inherited
+                ? claude.primary.model
+                : "model" in value
+                  ? value.model
+                  : ""
+              : "";
+            const score = mapping.candidates.find(
+              (candidate) => candidate.id === model,
+            )?.score;
+            const source = inherited
+              ? t("agents.claudeRank.inherit")
+              : controller.claudeManualFields.includes(role)
+                ? t("agents.claudeRank.manual")
+                : t("agents.claudeRank.auto");
+            return (
+              <div className="claude-rank__role" key={role}>
+                <dt>{t(`agents.claudeRank.roleLabel.${role}`)}</dt>
+                <dd className="claude-rank__model">
+                  {value
+                    ? sanitizeSensitiveText(
+                        model || t("agents.claudeRank.missing"),
+                      )
+                    : t("agents.claudeRank.disabled")}
+                </dd>
+                {value && (
+                  <dd className="claude-rank__meta">
+                    {source} ·{" "}
+                    {t("agents.claudeRank.score", {
+                      score: score ?? t("agents.claudeRank.unknown"),
+                    })}
+                  </dd>
+                )}
+              </div>
+            );
+          },
+        )}
+      </dl>
+
+      {editable && (
+        <details
+          className="claude-rank__details"
+          open={mapping.unhandled.length > 0 || undefined}
+        >
+          <summary>
+            {t("agents.claudeRank.details", {
+              supported,
+              total: mapping.candidates.length,
+            })}
+          </summary>
+          <p className="claude-rank__explanation">
+            {t("agents.claudeRank.note")} {t("agents.claudeRank.fable")}
+          </p>
+          <ul className="claude-rank__candidates">
+            {mapping.candidates.map((candidate) => (
+              <li className="claude-rank__candidate" key={candidate.id}>
+                <code>{sanitizeSensitiveText(candidate.id)}</code>
+                <span
+                  className={`claude-rank__status claude-rank__status--${candidate.protocol}`}
+                >
+                  {t(
+                    candidate.protocol === "supported"
+                      ? "agents.claudeRank.supported"
+                      : candidate.protocol === "unsupported"
+                        ? "agents.claudeRank.unsupported"
+                        : "agents.claudeRank.protocolUnknown",
+                  )}
+                </span>
+                <span className="claude-rank__score">
+                  {t("agents.claudeRank.score", {
+                    score: candidate.score ?? t("agents.claudeRank.unknown"),
+                  })}
+                </span>
+                {candidate.protocol === "supported" &&
+                  candidate.score === null && (
+                    <label className="claude-rank__exclude">
+                      <input
+                        type="checkbox"
+                        checked={controller.claudeExcluded.includes(
+                          candidate.id,
+                        )}
+                        onChange={() =>
+                          controller.toggleClaudeExcluded(candidate.id)
+                        }
+                        disabled={!controller.operations.edit}
+                      />
+                      {t("agents.claudeRank.exclude", {
+                        model: sanitizeSensitiveText(candidate.id),
+                      })}
+                    </label>
+                  )}
+              </li>
+            ))}
+          </ul>
+          <p className="claude-rank__explanation">
+            {t("agents.claudeRank.applyAutomaticNote")}
+          </p>
+        </details>
+      )}
+    </section>
+  );
+}
+
 export function AgentWizard({
   api,
   onCleanup,
@@ -375,131 +557,7 @@ export function AgentWizard({
                 .join(", "),
             })}
           </p>
-          {controller.claudeMapping && controller.config?.claude && (
-            <section
-              className="model-agent-panel"
-              aria-label={t("agents.claudeRank.title")}
-            >
-              <h3>{t("agents.claudeRank.title")}</h3>
-              <p>{t("agents.claudeRank.note")}</p>
-              <p>{t("agents.claudeRank.fable")}</p>
-              <button
-                type="button"
-                className="text-button"
-                disabled={!controller.canAutoAssignClaude}
-                onClick={controller.autoAssignClaude}
-              >
-                {t("agents.claudeRank.applyAutomatic")}
-              </button>
-              <p>{t("agents.claudeRank.applyAutomaticNote")}</p>
-              {(controller.flow?.existing.unavailable_models.claude?.length ??
-                0) > 0 && (
-                <p role="alert">
-                  {t("agents.claudeRank.oldUnavailable", {
-                    models: controller
-                      .flow!.existing.unavailable_models.claude!.map(
-                        sanitizeSensitiveText,
-                      )
-                      .join(", "),
-                  })}
-                </p>
-              )}
-              {!controller.claudeMapping.candidates.some(
-                (candidate) => candidate.protocol === "supported",
-              ) && <p role="alert">{t("agents.claudeRank.noCandidates")}</p>}
-              <ul>
-                {controller.claudeMapping.candidates.map((candidate) => (
-                  <li key={candidate.id}>
-                    <code>{sanitizeSensitiveText(candidate.id)}</code>
-                    {" — "}
-                    {t(
-                      candidate.protocol === "supported"
-                        ? "agents.claudeRank.supported"
-                        : candidate.protocol === "unsupported"
-                          ? "agents.claudeRank.unsupported"
-                          : "agents.claudeRank.protocolUnknown",
-                    )}
-                    {"; "}
-                    {t("agents.claudeRank.score", {
-                      score: candidate.score ?? t("agents.claudeRank.unknown"),
-                    })}
-                    {candidate.protocol === "supported" &&
-                      candidate.score === null && (
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={controller.claudeExcluded.includes(
-                              candidate.id,
-                            )}
-                            onChange={() =>
-                              controller.toggleClaudeExcluded(candidate.id)
-                            }
-                            disabled={!controller.operations.edit}
-                          />
-                          {t("agents.claudeRank.exclude", {
-                            model: sanitizeSensitiveText(candidate.id),
-                          })}
-                        </label>
-                      )}
-                  </li>
-                ))}
-              </ul>
-              {controller.claudeMapping.unhandled.length > 0 && (
-                <p role="alert">{t("agents.claudeRank.unhandled")}</p>
-              )}
-              <ul>
-                {(["primary", "fable", "opus", "sonnet", "haiku"] as const).map(
-                  (role) => {
-                    const value = controller.config!.claude![role];
-                    if (!value) return null;
-                    const inherited = "inherit_primary" in value;
-                    const model = inherited
-                      ? controller.config!.claude!.primary.model
-                      : value.model;
-                    const score = controller.claudeMapping!.candidates.find(
-                      (candidate) => candidate.id === model,
-                    )?.score;
-                    const source = inherited
-                      ? t("agents.claudeRank.inherit")
-                      : controller.claudeManualFields.includes(role)
-                        ? t("agents.claudeRank.manual")
-                        : t("agents.claudeRank.auto");
-                    return (
-                      <li key={role}>
-                        {t("agents.claudeRank.role", {
-                          role,
-                          model: sanitizeSensitiveText(
-                            model || t("agents.claudeRank.missing"),
-                          ),
-                          source,
-                          score: score ?? t("agents.claudeRank.unknown"),
-                        })}
-                      </li>
-                    );
-                  },
-                )}
-              </ul>
-              {controller.claudeMapping.invalid.map((item) => (
-                <p role="alert" key={item.role}>
-                  {t("agents.claudeRank.invalid", {
-                    role: item.role,
-                    model: sanitizeSensitiveText(
-                      item.model || t("agents.claudeRank.missing"),
-                    ),
-                    reason: t(
-                      item.reason === "unselected"
-                        ? "agents.claudeRank.unselected"
-                        : item.reason === "unsupported"
-                          ? "agents.claudeRank.unsupported"
-                          : item.reason === "unknown"
-                            ? "agents.claudeRank.protocolUnknown"
-                            : "agents.claudeRank.missing",
-                    ),
-                  })}
-                </p>
-              ))}
-            </section>
-          )}
+          <ClaudeMappingPanel controller={controller} editable />
           {configSections}
           {controller.draftState.error && (
             <p className="validation-path" role="alert">
@@ -548,46 +606,9 @@ export function AgentWizard({
         controller.step === "result") &&
         controller.targetStates.length > 0 && (
           <div className="agent-wizard__preview">
-            {controller.preview &&
-              controller.claudeMapping &&
-              controller.config?.claude && (
-                <section
-                  className="model-agent-panel"
-                  aria-label={t("agents.claudeRank.title")}
-                >
-                  <h3>{t("agents.claudeRank.title")}</h3>
-                  <ul>
-                    {(
-                      ["primary", "fable", "opus", "sonnet", "haiku"] as const
-                    ).map((role) => {
-                      const value = controller.config!.claude![role];
-                      if (!value) return null;
-                      const inherited = "inherit_primary" in value;
-                      const model = inherited
-                        ? controller.config!.claude!.primary.model
-                        : value.model;
-                      const score = controller.claudeMapping!.candidates.find(
-                        (candidate) => candidate.id === model,
-                      )?.score;
-                      const source = inherited
-                        ? t("agents.claudeRank.inherit")
-                        : controller.claudeManualFields.includes(role)
-                          ? t("agents.claudeRank.manual")
-                          : t("agents.claudeRank.auto");
-                      return (
-                        <li key={role}>
-                          {t("agents.claudeRank.role", {
-                            role,
-                            model: sanitizeSensitiveText(model),
-                            source,
-                            score: score ?? t("agents.claudeRank.unknown"),
-                          })}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              )}
+            {controller.preview && (
+              <ClaudeMappingPanel controller={controller} editable={false} />
+            )}
             {busy && (
               <div className="processing-stage" role="status">
                 <h3>{t(phaseMessage(controller.phase.kind))}</h3>

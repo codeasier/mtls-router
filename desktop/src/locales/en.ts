@@ -1105,6 +1105,16 @@ export const en: Record<TranslationKey, string> = {
     "A dsh launcher overlay (--patch and friends) cannot be checked statically; if it overrides the same entry, dsh itself refuses the write.",
   "agents.wizard.steps": "Agent configuration wizard steps",
   "agents.claudeRank.title": "Claude protocol and capability mapping",
+  "agents.claudeRank.intro":
+    "Roles use supported protocols and capability scores; adjust them below.",
+  "agents.claudeRank.details":
+    "Model compatibility and scores · {supported}/{total} eligible for Claude",
+  "agents.claudeRank.disabled": "Disabled",
+  "agents.claudeRank.roleLabel.primary": "Default",
+  "agents.claudeRank.roleLabel.opus": "OPUS",
+  "agents.claudeRank.roleLabel.sonnet": "SONNET",
+  "agents.claudeRank.roleLabel.haiku": "HAIKU",
+  "agents.claudeRank.roleLabel.fable": "FABLE",
   "agents.claudeRank.refresh": "Refresh catalog and review again",
   "agents.claudeRank.stale":
     "The catalog changed or could not be verified. Return to editing, refresh the catalog, and review a new preview.",

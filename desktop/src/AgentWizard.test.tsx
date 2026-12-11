@@ -261,6 +261,11 @@ describe("model-first Agent wizard", () => {
       expect(discoverModels).toHaveBeenLastCalledWith(["codex", "claude"]),
     );
     await act(async () => fireEvent.click(stepButton("配置")));
+    expect(screen.getByText("不支持 Anthropic Messages")).not.toBeVisible();
+    await act(async () =>
+      fireEvent.click(screen.getByText(/模型兼容性与评分/)),
+    );
+    expect(screen.getByText("不支持 Anthropic Messages")).toBeVisible();
     await act(async () =>
       fireEvent.click(screen.getByRole("button", { name: "生成写入预览" })),
     );
