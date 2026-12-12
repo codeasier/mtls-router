@@ -556,18 +556,12 @@ summary:focus-visible {
   position: relative;
   margin-left: auto;
   flex: none;
-}
-
-.appearance-menu .theme-option__swatch {
-  position: absolute;
-  top: calc(50% - 8px);
-  left: 9px;
-  pointer-events: none;
-}
-
-.appearance-menu select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-height: 32px;
-  padding: 0 6px 0 31px;
+  padding: 0 11px;
+  white-space: nowrap;
   color: var(--secondary);
   background: var(--surface-raised);
   border: 1px solid var(--line);
@@ -576,7 +570,30 @@ summary:focus-visible {
   cursor: pointer;
 }
 
-.appearance-menu select:hover {
+.appearance-menu::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.appearance-menu select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.appearance-menu:focus-within {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.appearance-menu:hover {
   border-color: var(--signal);
 }
 

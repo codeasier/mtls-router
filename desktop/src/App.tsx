@@ -95,6 +95,7 @@ function AppearanceMenu() {
   return (
     <label className="appearance-menu" data-theme-preview={theme}>
       <span className="theme-option__swatch" aria-hidden="true" />
+      <span aria-hidden="true">{t(`settings.theme.${theme}`)}</span>
       <select
         aria-label={t("settings.theme")}
         value={theme}

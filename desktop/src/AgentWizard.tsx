@@ -371,6 +371,43 @@ export function AgentWizard({
       : controller.targets.includes("claude")
         ? "claude"
         : controller.targets[0];
+  const previewReasons: string[] = [];
+  const { phase, claudeMapping, draftState } = controller;
+  if (!controller.operations.preview) {
+    previewReasons.push(
+      phase.kind === "editing" && phase.refresh.kind === "checking"
+        ? t("agents.catalog.checking")
+        : phase.kind === "editing" && phase.refresh.kind === "conflict"
+          ? t("agents.panel.refreshConflict")
+          : t("agents.error.preview"),
+    );
+  }
+  if (draftState.error) {
+    previewReasons.push(
+      draftState.error.endsWith(": context_conflict")
+        ? t("agents.error.config.contextConflict")
+        : draftState.error,
+    );
+  }
+  if (controller.dshErrors.length) previewReasons.push(t("agents.previewDsh"));
+  if (claudeMapping && !claudeMapping.valid && displayedAgent !== "claude") {
+    previewReasons.push(t("agents.previewClaude"));
+  } else if (claudeMapping?.unhandled.length) {
+    previewReasons.push(
+      t("agents.previewScores", {
+        models: claudeMapping.unhandled
+          .map(({ id }) => sanitizeSensitiveText(id))
+          .join(", "),
+      }),
+    );
+  }
+  if (displayedAgent === "claude" && claudeMapping?.invalid.length) {
+    previewReasons.push(
+      t("agents.previewRoles", {
+        roles: claudeMapping.invalid.map(({ role }) => role).join(", "),
+      }),
+    );
+  }
   function reportAgentDraft(agent: AgentId, state: AgentConfigDraftState) {
     agentDraftStates.current[agent] = state;
     const states = Object.values(agentDraftStates.current);
@@ -645,23 +682,20 @@ export function AgentWizard({
             <ClaudeMappingPanel controller={controller} editable />
           )}
           {configSections}
-          {controller.draftState.error && (
-            <p className="validation-path" role="alert">
-              {controller.draftState.error.endsWith(": context_conflict")
-                ? t("agents.error.config.contextConflict")
-                : controller.draftState.error}
-            </p>
+          {previewReasons.length > 0 && (
+            <div id="preview-reasons" className="validation-path" role="alert">
+              {previewReasons.map((reason) => (
+                <div key={reason}>{reason}</div>
+              ))}
+            </div>
           )}
           <div className="config-actions agent-panel__actions">
             <button
               type="button"
               className="control-button"
-              disabled={
-                !controller.operations.preview ||
-                Boolean(controller.draftState.error) ||
-                Boolean(
-                  controller.claudeMapping && !controller.claudeMapping.valid,
-                )
+              disabled={previewReasons.length > 0}
+              aria-describedby={
+                previewReasons.length ? "preview-reasons" : undefined
               }
               onClick={() => void controller.generatePreview()}
             >

@@ -772,6 +772,12 @@ export const zhCN = {
   "agents.selectAgent": "选择 {agent}",
   "agents.selectedCount": "已选择 {count} 个 Agent",
   "agents.generatePreview": "生成写入预览",
+  "agents.previewClaude": "请切换到 Claude Code，处理待确认的模型或角色。",
+  "agents.previewScores":
+    "Claude Code：{models} 缺少能力评分。请手动分配角色，或在「模型兼容性与评分」中将其排除出自动排序。",
+  "agents.previewRoles":
+    "Claude Code：请为以下角色选择支持 anthropic-messages 的已选模型：{roles}。",
+  "agents.previewDsh": "请在 dsh 标签中修正标出的配置项。",
   "agents.fileCount": "{count} 个文件",
   "agents.approvalBoundary": "批准边界",
   "agents.reviewScope": "确认变更范围",

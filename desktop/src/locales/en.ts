@@ -859,6 +859,13 @@ export const en: Record<TranslationKey, string> = {
   "agents.selectAgent": "Select {agent}",
   "agents.selectedCount": "{count} Agents selected",
   "agents.generatePreview": "Generate write preview",
+  "agents.previewClaude":
+    "Switch to Claude Code to resolve pending models or roles.",
+  "agents.previewScores":
+    "Claude Code: {models} lack capability scores. Assign them manually or exclude them from automatic ranking in the model compatibility and scores section.",
+  "agents.previewRoles":
+    "Claude Code: choose selected models that support anthropic-messages for these roles: {roles}.",
+  "agents.previewDsh": "Correct the marked fields on the dsh tab.",
   "agents.fileCount": "{count} files",
   "agents.approvalBoundary": "APPROVAL BOUNDARY",
   "agents.reviewScope": "Review change scope",

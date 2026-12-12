@@ -541,11 +541,13 @@ describe("model-first Agent wizard", () => {
     );
     expect(screen.queryByText(/评分未知：/)).toBeNull();
     expect(screen.queryByText(/模型兼容性与评分/)).toBeNull();
+    expect(screen.getByText(/请切换到 Claude Code/)).toBeVisible();
     expect(screen.getByRole("button", { name: "生成写入预览" })).toBeDisabled();
     await act(async () =>
       fireEvent.click(screen.getByRole("button", { name: "Claude Code" })),
     );
     expect(screen.getByText(/评分未知：/)).toBeVisible();
+    expect(screen.getByText(/model-b 缺少能力评分/)).toBeVisible();
     expect(screen.getByRole("button", { name: "生成写入预览" })).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "按能力分重新分配 Claude 角色" }),
@@ -557,6 +559,7 @@ describe("model-first Agent wizard", () => {
         }),
       ),
     );
+    expect(screen.queryByText(/model-b 缺少能力评分/)).toBeNull();
     expect(screen.getByRole("button", { name: "生成写入预览" })).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "按能力分重新分配 Claude 角色" }),
