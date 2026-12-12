@@ -1,5 +1,5 @@
 import { createRef, useState, type RefObject } from "react";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -54,6 +54,94 @@ function ControlledFields({
 }
 
 describe("AgentConfigFields", () => {
+  it("defaults the selected role model to 1M and preserves manual mode changes", () => {
+    const initial: ModelConfig = {
+      version: 1,
+      claude: {
+        primary: { model: "model-a" },
+        haiku: { model: "model-a" },
+        sonnet: { inherit_primary: true },
+        opus: { inherit_primary: true },
+      },
+    };
+    function Fields() {
+      const [value, setValue] = useState(initial);
+      return (
+        <AgentConfigFields
+          target={{ agent: "claude", mode: "merge" }}
+          discovery={{
+            ...discovery,
+            model_details: [
+              { id: "model-a", context_window: 200_000 },
+              { id: "model-b", context_window: 1_024_000 },
+            ],
+          }}
+          config={value}
+          capabilityDetails={[
+            { id: "model-a", context_window: 200_000 },
+            { id: "model-b", context_window: 1_024_000 },
+          ]}
+          disabled={false}
+          resetToken={0}
+          onChange={setValue}
+          onDraftStateChange={vi.fn()}
+        />
+      );
+    }
+    renderWithI18n(<Fields />);
+    fireEvent.change(screen.getByLabelText("haiku 模型"), {
+      target: { value: "model-b" },
+    });
+    const modes = screen.getAllByRole("group", { name: "上下文模式" });
+    expect(within(modes[1]).getByLabelText("1M")).toBeChecked();
+    fireEvent.click(within(modes[1]).getByLabelText("标准"));
+    expect(within(modes[1]).getByLabelText("标准")).toBeChecked();
+    fireEvent.change(screen.getByLabelText("haiku 模型"), {
+      target: { value: "model-a" },
+    });
+    expect(within(modes[1]).getByLabelText("标准")).toBeChecked();
+  });
+
+  it("does not replace a stored numeric window when the primary changes", () => {
+    const claude: NonNullable<ModelConfig["claude"]> = {
+      primary: { model: "model-a" },
+      haiku: { inherit_primary: true },
+      sonnet: { inherit_primary: true },
+      opus: { inherit_primary: true },
+      context_window: 200_000,
+    };
+    const onChange = vi.fn();
+    renderWithI18n(
+      <AgentConfigFields
+        target={{ agent: "claude", mode: "merge" }}
+        discovery={{
+          ...discovery,
+          existing: { ...discovery.existing, model_config: { claude } },
+        }}
+        config={{ version: 1, claude }}
+        capabilityDetails={[
+          { id: "model-a", context_window: 200_000 },
+          { id: "model-b", context_window: 1_024_000 },
+        ]}
+        disabled={false}
+        resetToken={0}
+        onChange={onChange}
+        onDraftStateChange={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("主模型"), {
+      target: { value: "model-b" },
+    });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        claude: expect.objectContaining({
+          primary: { model: "model-b", context: "1m" },
+          context_window: 200_000,
+        }),
+      }),
+    );
+  });
+
   it.each([
     ["claude", /Claude Code extra JSON/],
     ["codex", /Codex extra JSON/],

@@ -455,6 +455,7 @@ pub struct PreviewRequest {
     pub modes: HashMap<Agent, ConfigMode>,
     pub catalog_token: String,
     pub model_config: Vec<u8>,
+    pub selected_models: Option<Vec<String>>,
     pub dsh: Option<super::dsh::DshRequest>,
 }
 
@@ -467,6 +468,7 @@ pub struct WriteRequest {
     pub api_key: String,
     pub catalog_token: String,
     pub model_config: Vec<u8>,
+    pub selected_models: Option<Vec<String>>,
     pub approve_managed_overwrite: bool,
     pub approve_codex_auth_change: bool,
     pub dsh: Option<super::dsh::DshRequest>,
@@ -481,6 +483,8 @@ pub struct CatalogBinding {
     pub deployment_id: String,
     pub protocol_version: String,
     pub models: Vec<String>,
+    pub model_metadata:
+        std::collections::BTreeMap<String, super::modelconfig::CatalogModelMetadata>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -301,6 +301,8 @@ pub struct AgentConfigParams {
     pub catalog_token: String,
     pub model_config: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_models: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh: Option<DshParams>,
 }
 
@@ -314,6 +316,8 @@ pub struct AgentWriteParams {
     pub approve_rebuild: Vec<String>,
     pub catalog_token: String,
     pub model_config: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_models: Option<Vec<String>>,
     pub revision_token: String,
     pub approve_managed_overwrite: Option<bool>,
     pub approve_codex_auth_change: Option<bool>,
@@ -560,5 +564,24 @@ mod tests {
         let mut payload = base_config;
         payload["dsh"] = unknown;
         assert!(serde_json::from_value::<AgentConfigParams>(payload).is_err());
+    }
+
+    #[test]
+    fn selected_models_are_optional_and_round_trip() {
+        let base =
+            json!({"agents":["claude"],"catalog_token":"token","model_config":{"version":1}});
+        let legacy: AgentConfigParams = serde_json::from_value(base.clone()).unwrap();
+        assert!(legacy.selected_models.is_none());
+        assert!(serde_json::to_value(legacy)
+            .unwrap()
+            .get("selected_models")
+            .is_none());
+        let mut value = base;
+        value["selected_models"] = json!(["model-b", "model-a"]);
+        let params: AgentConfigParams = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            params.selected_models,
+            Some(vec!["model-b".into(), "model-a".into()])
+        );
     }
 }

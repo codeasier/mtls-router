@@ -248,7 +248,7 @@ describe("SettingsPage", () => {
       screen.queryByRole("button", { name: /v0\.5\.3/ }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("combobox"), {
+    fireEvent.change(screen.getByRole("combobox", { name: /界面语言/ }), {
       target: { value: "en" },
     });
     expect(

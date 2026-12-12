@@ -41,6 +41,8 @@ pub struct CatalogClaims {
     /// Recommended protocol per model id, taken from the catalog details at
     /// discovery time so preview and write group providers identically.
     pub protocols: std::collections::BTreeMap<String, String>,
+    /// Authenticated protocol commitments and scores used for Claude mapping.
+    pub model_metadata: std::collections::BTreeMap<String, CatalogModelMetadata>,
     pub agents: Vec<Agent>,
     pub owner: String,
     pub router_base_url: String,
@@ -49,6 +51,45 @@ pub struct CatalogClaims {
     pub simplify: bool,
     pub canonicalization: String,
     pub key_generation: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CatalogModelMetadata {
+    pub protocols_hash: Option<String>,
+    pub supports_anthropic: bool,
+    pub capability_score: Option<u8>,
+}
+
+impl CatalogModelMetadata {
+    pub fn from_details(details: &crate::manager_core::modelcatalog::ModelDetails) -> Self {
+        let inputs = details
+            .accepted_protocols
+            .as_ref()
+            .or(details.protocols.as_ref());
+        let protocols_hash = inputs.map(|protocols| {
+            let mut hash = Sha256::new();
+            if details.accepted_protocols.is_some() {
+                hash.update(b"claude-inputs-v1\0");
+                hash.update(serde_json::to_vec(&details.protocols).expect("protocol strings"));
+            }
+            hash.update(b"claude-protocols-v1\0");
+            hash.update((protocols.len() as u64).to_be_bytes());
+            for protocol in protocols {
+                hash.update((protocol.len() as u64).to_be_bytes());
+                hash.update(protocol.as_bytes());
+            }
+            URL_SAFE_NO_PAD.encode(hash.finalize())
+        });
+        Self {
+            protocols_hash,
+            supports_anthropic: inputs.is_some_and(|protocols| {
+                protocols
+                    .iter()
+                    .any(|protocol| protocol == "anthropic-messages")
+            }),
+            capability_score: details.capability_score,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -359,6 +400,9 @@ fn normalize_catalog_claims(mut claims: CatalogClaims) -> CatalogClaims {
         .protocols
         .retain(|model, _| models.contains(model.as_str()));
     claims
+        .model_metadata
+        .retain(|model, _| models.contains(model.as_str()));
+    claims
 }
 
 fn normalize_revision_claims(mut claims: RevisionClaims) -> RevisionClaims {
@@ -427,6 +471,24 @@ fn validate_catalog_claims(claims: &CatalogClaims) -> Result<(), TokenError> {
         if !claims.models.iter().any(|value| value == model)
             || !valid_token_field(model)
             || !valid_token_field(protocol)
+        {
+            return Err(TokenError::Invalid);
+        }
+    }
+    if claims.model_metadata.len() > MAX_CATALOG_TOKEN_MODELS {
+        return Err(TokenError::Invalid);
+    }
+    for (model, metadata) in &claims.model_metadata {
+        if !claims.models.contains(model)
+            || !valid_token_field(model)
+            || metadata.capability_score.is_some_and(|score| score > 100)
+            || (metadata.supports_anthropic && metadata.protocols_hash.is_none())
+            || metadata.protocols_hash.as_ref().is_some_and(|hash| {
+                hash.len() != 43
+                    || URL_SAFE_NO_PAD
+                        .decode(hash)
+                        .map_or(true, |bytes| bytes.len() != 32)
+            })
         {
             return Err(TokenError::Invalid);
         }
@@ -681,6 +743,29 @@ fn catalog_to_value(claims: &CatalogClaims) -> JsonValue {
         }
         object.insert("protocols".to_owned(), JsonValue::Object(protocols));
     }
+    if !claims.model_metadata.is_empty() {
+        let metadata = claims
+            .models
+            .iter()
+            .enumerate()
+            .filter_map(|(index, model)| {
+                claims.model_metadata.get(model).map(|details| {
+                    JsonValue::Array(vec![
+                        number(index as i64),
+                        details
+                            .protocols_hash
+                            .as_ref()
+                            .map_or(JsonValue::Null, |hash| JsonValue::String(hash.clone())),
+                        JsonValue::Bool(details.supports_anthropic),
+                        details
+                            .capability_score
+                            .map_or(JsonValue::Null, |score| number(i64::from(score))),
+                    ])
+                })
+            })
+            .collect();
+        object.insert("model_metadata".into(), JsonValue::Array(metadata));
+    }
     object.insert("owner".to_owned(), JsonValue::String(claims.owner.clone()));
     object.insert(
         "router_base_url".to_owned(),
@@ -724,11 +809,14 @@ fn catalog_from_value(value: &JsonValue) -> Result<CatalogClaims, TokenError> {
             "canonicalization",
             "key_generation",
             "protocols",
+            "model_metadata",
         ],
     )?;
+    let models = required_string_array(object, "models")?;
     Ok(CatalogClaims {
         version: required_int(object, "version")?,
-        models: required_string_array(object, "models")?,
+        model_metadata: optional_model_metadata(object, &models)?,
+        models,
         protocols: optional_string_map(object, "protocols")?,
         agents: required_agents(object, "agents")?,
         owner: required_string(object, "owner")?,
@@ -1204,6 +1292,55 @@ fn optional_string_map(
             Ok(map)
         }
     }
+}
+
+fn optional_model_metadata(
+    object: &HashMap<String, JsonValue>,
+    models: &[String],
+) -> Result<std::collections::BTreeMap<String, CatalogModelMetadata>, TokenError> {
+    let Some(value) = object.get("model_metadata") else {
+        return Ok(Default::default());
+    };
+    let entries = value.as_array().ok_or(TokenError::Invalid)?;
+    let mut result = std::collections::BTreeMap::new();
+    for value in entries {
+        let entry = value
+            .as_array()
+            .filter(|row| row.len() == 4)
+            .ok_or(TokenError::Invalid)?;
+        let index: usize = entry[0]
+            .as_number()
+            .and_then(|value| value.as_str().parse().ok())
+            .ok_or(TokenError::Invalid)?;
+        let model = models.get(index).ok_or(TokenError::Invalid)?;
+        let protocols_hash = match &entry[1] {
+            JsonValue::Null => None,
+            value => Some(value.as_str().ok_or(TokenError::Invalid)?.to_owned()),
+        };
+        let capability_score = match &entry[3] {
+            JsonValue::Null => None,
+            value => Some(
+                value
+                    .as_number()
+                    .and_then(|value| value.as_str().parse::<u8>().ok())
+                    .ok_or(TokenError::Invalid)?,
+            ),
+        };
+        if result
+            .insert(
+                model.clone(),
+                CatalogModelMetadata {
+                    protocols_hash,
+                    supports_anthropic: entry[2].as_bool().ok_or(TokenError::Invalid)?,
+                    capability_score,
+                },
+            )
+            .is_some()
+        {
+            return Err(TokenError::Invalid);
+        }
+    }
+    Ok(result)
 }
 
 fn optional_bool(object: &HashMap<String, JsonValue>, key: &str) -> Result<bool, TokenError> {

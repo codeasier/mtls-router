@@ -1,7 +1,8 @@
 use chrono::{TimeZone, Utc};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::Mutex;
 
 use super::agent::StaticCatalog;
 use super::apikeyusage::{Model, Period, Quota, QuotaUnit, Snapshot, Summary};
@@ -62,6 +63,205 @@ fn error_of(response: Value) -> Value {
         "unexpected result {response}"
     );
     response.get("error").cloned().expect("error")
+}
+
+#[derive(Clone)]
+struct MutableCatalog(Arc<Mutex<super::agent::TrustedModels>>, Arc<AtomicBool>);
+
+impl super::agent::TrustedCatalog for MutableCatalog {
+    fn fetch(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<super::agent::TrustedModels, crate::protocol::ProtocolError> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err(crate::protocol::ProtocolError {
+                code: ErrorCode::ModelCatalogStale,
+                message: "catalog unavailable".into(),
+                details: None,
+            });
+        }
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn revalidate(
+        &self,
+        _: &str,
+        _: &str,
+        _: &super::agent::TrustedBinding,
+    ) -> Result<super::agent::TrustedModels, crate::protocol::ProtocolError> {
+        self.fetch("", "")
+    }
+}
+
+#[tokio::test]
+async fn claude_catalog_changes_after_preview_leave_all_files_untouched() {
+    let home =
+        std::env::temp_dir().join(format!("claude-contract-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    let config_path = home.join(".claude/settings.json");
+    let original = br#"{"unrelated":true}"#;
+    std::fs::write(&config_path, original).unwrap();
+    let agent = super::agent::AgentService::new(super::agent::Options {
+        state_dir: home.join("state"),
+        detector: super::agent::Detector::isolated(home.clone()),
+        preset: None,
+        simplify: false,
+    })
+    .unwrap();
+    let detail = super::ModelDetails {
+        id: "model-a".into(),
+        protocols: Some(vec!["anthropic-messages".into()]),
+        capability_score: Some(71),
+        ..Default::default()
+    };
+    let catalog = MutableCatalog(
+        Arc::new(Mutex::new(super::agent::TrustedModels {
+            models: vec!["model-a".into(), "model-b".into()],
+            details: vec![
+                detail.clone(),
+                super::ModelDetails {
+                    id: "model-b".into(),
+                    protocols: Some(vec!["openai-chat".into()]),
+                    accepted_protocols: Some(vec!["anthropic-messages".into()]),
+                    ..detail
+                },
+            ],
+            binding: super::agent::TrustedBinding {
+                router_base_url: "http://127.0.0.1:19099".into(),
+                api_base_url: "http://127.0.0.1:19099/v1".into(),
+                deployment_id: "deploy-test".into(),
+                protocol_version: MANAGEMENT_PROTOCOL_VERSION.into(),
+            },
+        })),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let manager = manager_with(FakeBackend::default())
+        .with_agent(agent)
+        .with_trusted(Arc::new(catalog.clone()));
+    let discovered = result_of(
+        call(
+            &manager,
+            Method::AgentModels,
+            json!({"owner":"desktop","agents":["claude"],"api_key":INTEGRATION_KEY}),
+        )
+        .await,
+    );
+    assert_eq!(discovered["model_details"][0]["capability_score"], 71);
+    assert_eq!(
+        discovered["model_details"][0]["protocols"][0],
+        "anthropic-messages"
+    );
+    let token = discovered["catalog_token"].as_str().unwrap();
+    let config = json!({"version":1,"claude":{"primary":{"model":"model-a"},"fable":{"inherit_primary":true},"haiku":{"inherit_primary":true},"sonnet":{"inherit_primary":true},"opus":{"inherit_primary":true}}});
+    let preview = result_of(call(&manager, Method::AgentPreview, json!({"agents":["claude"],"catalog_token":token,"model_config":config,"selected_models":["model-a"]})).await);
+    let revision = preview["revision_token"].as_str().unwrap();
+    let mut translated = config.clone();
+    translated["claude"]["primary"]["model"] = json!("model-b");
+    let translated_preview = result_of(call(&manager, Method::AgentPreview, json!({
+        "agents":["claude"],"catalog_token":token,"model_config":translated,"selected_models":["model-b"]
+    })).await);
+    catalog.0.lock().unwrap().details[1].accepted_protocols = Some(vec![]);
+    let revoked = call(&manager, Method::AgentWrite, json!({
+        "agents":["claude"],"catalog_token":token,"model_config":translated,"selected_models":["model-b"],
+        "revision_token":translated_preview["revision_token"],"api_key":INTEGRATION_KEY,
+        "approve_managed_overwrite":false,"approve_codex_auth_change":false
+    })).await;
+    assert_eq!(error_of(revoked)["code"], "MODEL_CATALOG_STALE");
+    assert_eq!(std::fs::read(&config_path).unwrap(), original);
+    catalog.0.lock().unwrap().details[1].accepted_protocols =
+        Some(vec!["anthropic-messages".into()]);
+    let ranked_preview = result_of(call(&manager, Method::AgentPreview, json!({"agents":["claude"],"catalog_token":token,"model_config":config,"selected_models":["model-a","model-b"]})).await);
+    catalog.0.lock().unwrap().details[1].capability_score = Some(88);
+    let candidate_changed = call(&manager, Method::AgentWrite, json!({
+        "agents":["claude"],"catalog_token":token,"model_config":config,"selected_models":["model-a","model-b"],
+        "revision_token":ranked_preview["revision_token"],"api_key":INTEGRATION_KEY,
+        "approve_managed_overwrite":false,"approve_codex_auth_change":false
+    })).await;
+    assert_eq!(error_of(candidate_changed)["code"], "MODEL_CATALOG_STALE");
+    assert_eq!(std::fs::read(&config_path).unwrap(), original);
+    catalog.0.lock().unwrap().details[1].capability_score = Some(71);
+    for change in ["score", "inputs", "protocol"] {
+        {
+            let mut snapshot = catalog.0.lock().unwrap();
+            snapshot.details[0].accepted_protocols =
+                (change == "inputs").then(|| vec!["anthropic-messages".into()]);
+            snapshot.details[0].capability_score = Some(if change == "score" { 72 } else { 71 });
+            snapshot.details[0].protocols = Some(vec![if change == "protocol" {
+                "openai-chat"
+            } else {
+                "anthropic-messages"
+            }
+            .into()]);
+        }
+        let response = call(&manager, Method::AgentWrite, json!({
+            "agents":["claude"],"catalog_token":token,"model_config":config,"selected_models":["model-a"],
+            "revision_token":revision,"api_key":INTEGRATION_KEY,
+            "approve_managed_overwrite":false,"approve_codex_auth_change":false
+        })).await;
+        let error = error_of(response);
+        assert_eq!(error["code"], "MODEL_CATALOG_STALE");
+        assert!(!error.to_string().contains(INTEGRATION_KEY));
+        assert_eq!(std::fs::read(&config_path).unwrap(), original);
+        assert!(!home.join("state/catalog-baseline.json").exists());
+        assert!(!home.join("state/last-applied-model-config.json").exists());
+    }
+    catalog.1.store(true, Ordering::SeqCst);
+    let unavailable = call(&manager, Method::AgentWrite, json!({
+        "agents":["claude"],"catalog_token":token,"model_config":config,"selected_models":["model-a"],
+        "revision_token":revision,"api_key":INTEGRATION_KEY,
+        "approve_managed_overwrite":false,"approve_codex_auth_change":false
+    })).await;
+    assert_eq!(error_of(unavailable)["code"], "MODEL_CATALOG_STALE");
+    assert_eq!(std::fs::read(&config_path).unwrap(), original);
+    assert!(!home.join("state/catalog-baseline.json").exists());
+    assert!(!home.join("state/last-applied-model-config.json").exists());
+    catalog.1.store(false, Ordering::SeqCst);
+    {
+        let mut snapshot = catalog.0.lock().unwrap();
+        snapshot.details[0].capability_score = Some(71);
+        snapshot.details[0].protocols = Some(vec!["anthropic-messages".into()]);
+        snapshot.details[1].capability_score = Some(88);
+    }
+    let changed_selection = call(&manager, Method::AgentWrite, json!({
+        "agents":["claude"],"catalog_token":token,"model_config":config,"selected_models":["model-a","model-b"],
+        "revision_token":revision,"api_key":INTEGRATION_KEY,
+        "approve_managed_overwrite":false,"approve_codex_auth_change":false
+    })).await;
+    assert_eq!(error_of(changed_selection)["code"], "PREVIEW_STALE");
+    assert_eq!(std::fs::read(&config_path).unwrap(), original);
+    let unchanged_selection = call(&manager, Method::AgentWrite, json!({
+        "agents":["claude"],"catalog_token":token,"model_config":config,"selected_models":["model-a"],
+        "revision_token":revision,"api_key":INTEGRATION_KEY,
+        "approve_managed_overwrite":false,"approve_codex_auth_change":false
+    })).await;
+    assert!(result_of(unchanged_selection)["transaction_id"].is_string());
+    let written_content = std::fs::read(&config_path).unwrap();
+    catalog.0.lock().unwrap().details[0].protocols = Some(vec!["openai-chat".into()]);
+    let refreshed = result_of(
+        call(
+            &manager,
+            Method::AgentModels,
+            json!({"owner":"desktop","agents":["claude"],"api_key":INTEGRATION_KEY}),
+        )
+        .await,
+    );
+    let rejected = call(&manager, Method::AgentPreview, json!({"agents":["claude"],"catalog_token":refreshed["catalog_token"],"model_config":config,"selected_models":["model-a"]})).await;
+    assert_eq!(error_of(rejected)["code"], "MODEL_CONFIG_INVALID");
+    assert_eq!(std::fs::read(&config_path).unwrap(), written_content);
+    catalog.0.lock().unwrap().details[0].protocols = Some(vec!["anthropic-messages".into()]);
+    let refreshed = result_of(
+        call(
+            &manager,
+            Method::AgentModels,
+            json!({"owner":"desktop","agents":["claude"],"api_key":INTEGRATION_KEY}),
+        )
+        .await,
+    );
+    let preview_again = result_of(call(&manager, Method::AgentPreview, json!({"agents":["claude"],"catalog_token":refreshed["catalog_token"],"model_config":config,"selected_models":["model-a"]})).await);
+    assert!(preview_again["revision_token"].is_string());
+    assert_eq!(std::fs::read(&config_path).unwrap(), written_content);
+    std::fs::remove_dir_all(home).unwrap();
 }
 
 #[tokio::test]

@@ -295,6 +295,7 @@ export const zhCN = {
   "router.upstreamHealthLastKnown": "上游健康（上次已知）",
   "router.localAddress": "本地地址",
   "router.actionsAria": "路由操作",
+  "router.diagnostics": "诊断与导出",
   "router.start": "启动路由",
   "router.stop": "停止路由",
   "router.retryHealth": "重试健康检查",
@@ -771,6 +772,12 @@ export const zhCN = {
   "agents.selectAgent": "选择 {agent}",
   "agents.selectedCount": "已选择 {count} 个 Agent",
   "agents.generatePreview": "生成写入预览",
+  "agents.previewClaude": "请切换到 Claude Code，处理待确认的模型或角色。",
+  "agents.previewScores":
+    "Claude Code：{models} 缺少能力评分。请手动分配角色，或在「模型兼容性与评分」中将其排除出自动排序。",
+  "agents.previewRoles":
+    "Claude Code：请为以下角色选择支持 anthropic-messages 的已选模型：{roles}。",
+  "agents.previewDsh": "请在 dsh 标签中修正标出的配置项。",
   "agents.fileCount": "{count} 个文件",
   "agents.approvalBoundary": "批准边界",
   "agents.reviewScope": "确认变更范围",
@@ -999,6 +1006,17 @@ export const zhCN = {
   "agents.stage.agents": "选 Agent",
   "agents.wizard.models": "可选模型",
   "agents.wizard.catalogTitle": "router 模型目录",
+  "agents.pick.all": "全部",
+  "agents.pick.chosen": "已选",
+  "agents.pick.unknown": "协议未知",
+  "agents.pick.multi": "仅看多模态",
+  "agents.pick.visible": "全选当前列表",
+  "agents.pick.clear": "清空选择",
+  "agents.pick.empty": "没有匹配的模型，点击重置筛选",
+  "agents.pick.name": "模型名称与协议",
+  "agents.pick.caps": "能力与输入模态",
+  "agents.review.all": "全部变更",
+  "agents.review.scope": "写入范围包含以下全部 Agent：",
   "agents.wizard.searchPlaceholder": "按模型名筛选",
   "agents.wizard.primary": "主模型",
   "agents.wizard.context": "上下文",
@@ -1025,7 +1043,7 @@ export const zhCN = {
   "agents.catalog.recheck": "重新核对",
   "agents.catalog.checking": "正在核对 router 目录…",
   "agents.catalog.unconfirmed":
-    "无法确认：router 目录未取到，配置与写入不受影响。",
+    "无法确认：未取到 router 目录。可以继续编辑，写入前仍须成功重新验证。",
   "agents.catalog.undeterminable":
     "无法判定：还没有可用的目录基线（首次成功写入后才会记录）。",
   "agents.catalog.unchanged": "router 目录与上次写入时一致。",
@@ -1090,6 +1108,53 @@ export const zhCN = {
   "agents.dsh.error.models.input": "输入模态至少选一项，且不能重复或不受支持。",
   "agents.dsh.error.homePatch.override":
     "主目录 patch 覆盖了 llm-pi-ai，不能写入 profile。",
+  "agents.claudeRank.title": "Claude 协议与能力映射",
+  "agents.claudeWorkspace.primaryTitle": "主模型与 Token 预算",
+  "agents.claudeWorkspace.primaryHint": "Claude 默认模型与角色继承来源。",
+  "agents.claudeWorkspace.rolesTitle": "协议角色与能力映射",
+  "agents.claudeWorkspace.rolesHint": "按能力分配模型，或逐个调整角色。",
+  "agents.claudeWorkspace.agentsLabel": "Agent 配置分区",
+  "agents.claudeWorkspace.targets": "目标 Agent",
+  "agents.claudeWorkspace.selectedModels": "已选 {count} 个模型",
+  "agents.claudeRank.intro": "按支持的协议和能力分分配角色，可在下方调整。",
+  "agents.claudeRank.details":
+    "模型兼容性与评分 · {supported}/{total} 可用于 Claude",
+  "agents.claudeRank.disabled": "未启用",
+  "agents.claudeRank.roleLabel.primary": "默认模型",
+  "agents.claudeRank.roleLabel.opus": "OPUS",
+  "agents.claudeRank.roleLabel.sonnet": "SONNET",
+  "agents.claudeRank.roleLabel.haiku": "HAIKU",
+  "agents.claudeRank.roleLabel.fable": "FABLE",
+  "agents.claudeRank.refresh": "刷新目录并重新审阅",
+  "agents.claudeRank.stale":
+    "目录已变化或无法验证。请返回编辑、刷新目录并重新审阅预览。",
+  "agents.claudeRank.note":
+    "仅使用已选择且明确支持 Anthropic Messages 的模型。Claude 默认模型可与其他 Agent 的主模型不同。",
+  "agents.claudeRank.fable":
+    "FABLE 需要 Claude Code 2.1.170 或更高版本；如不支持可关闭。",
+  "agents.claudeRank.applyAutomatic": "按能力分重新分配 Claude 角色",
+  "agents.claudeRank.applyAutomaticNote":
+    "用当前所选模型的协议和评分替换 Claude 的角色选择；已关闭的 FABLE 保持关闭。评分未知的合格模型须先排除，未完成的文本草稿须先处理。",
+  "agents.claudeRank.score": "能力分：{score}",
+  "agents.claudeRank.unknown": "未知",
+  "agents.claudeRank.supported": "原生支持 Anthropic Messages",
+  "agents.claudeRank.converted": "路由支持 Anthropic Messages（可经转换）",
+  "agents.claudeRank.unsupported": "不支持 Anthropic Messages",
+  "agents.claudeRank.protocolUnknown": "目录未确认支持 Anthropic Messages",
+  "agents.claudeRank.noCandidates":
+    "没有符合条件的 Claude 模型。若模型需要协议转换，请确认 9router 已提供输入协议信息并刷新目录。也可更换模型或移除 Claude 后继续。",
+  "agents.claudeRank.oldUnavailable":
+    "已有 Claude 配置引用不可用模型：{models}。请明确选择新的 Claude 默认模型并审阅各角色。",
+  "agents.claudeRank.exclude": "从 Claude 自动排序中排除 {model}",
+  "agents.claudeRank.unhandled":
+    "以下模型支持协议但评分未知：请逐个排除或手动分配角色。",
+  "agents.claudeRank.invalid": "请修正角色 {role} 的模型 {model}：{reason}。",
+  "agents.claudeRank.missing": "尚未选择",
+  "agents.claudeRank.unselected": "未在模型步骤选中",
+  "agents.claudeRank.manual": "手动",
+  "agents.claudeRank.auto": "自动",
+  "agents.claudeRank.inherit": "继承默认模型",
+  "agents.claudeRank.role": "{role}：{model}（{source}，分数 {score}）",
 } as const;
 
 export type TranslationKey = keyof typeof zhCN;

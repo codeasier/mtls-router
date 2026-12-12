@@ -4,6 +4,7 @@ import {
   refreshDshModelDraft,
   type DshModelDraft,
 } from "./dshConfig";
+import { rankClaudeModels } from "./claudeModelRanking";
 import type {
   AgentId,
   ClaudeRole,
@@ -42,6 +43,27 @@ export function contextWindow(
   details: ModelDetails | undefined,
 ): number | null {
   return positiveToken(details?.context_window ?? details?.context_length);
+}
+
+/** Default a newly chosen Claude model to 1M only when the catalog proves it. */
+export function claudeModelSelection(
+  model: string,
+  details: ModelDetails[],
+): ModelSelection {
+  const context = contextWindow(detailsFor(details, model));
+  return context !== null && context > 1_000_000
+    ? { model, context: "1m" }
+    : { model };
+}
+
+function hasClaude1m(claude: NonNullable<ModelConfig["claude"]>): boolean {
+  return [
+    claude.primary,
+    claude.haiku,
+    claude.sonnet,
+    claude.opus,
+    claude.fable,
+  ].some((role) => role && "model" in role && role.context === "1m");
 }
 
 export function maxOutput(details: ModelDetails | undefined): number | null {
@@ -186,34 +208,80 @@ function claudeSection(
   existing: ModelConfig["claude"] | undefined,
   previous: ModelConfig["claude"] | undefined,
   previousPrimary: string | null,
+  manualFields: ReadonlySet<string>,
+  excluded: ReadonlySet<string>,
+  requireManualPrimary: boolean,
 ): ModelConfig["claude"] {
-  const primary = selection.primary ?? "";
+  const stored = previous ?? existing;
+  const manual =
+    !previous && existing
+      ? new Set(["primary", "haiku", "sonnet", "opus", "fable"])
+      : manualFields;
+  const handledUnknown = new Set(excluded);
+  if (stored) {
+    for (const field of [
+      "primary",
+      "haiku",
+      "sonnet",
+      "opus",
+      "fable",
+    ] as const) {
+      const value = stored[field];
+      if (manual.has(field) && value && "model" in value)
+        handledUnknown.add(value.model);
+    }
+  }
+  const ranking = rankClaudeModels(selection.models, details, handledUnknown);
+  // A catalog refresh with missing scores must not replace an existing mapping.
+  const automatic = stored?.primary.model ? ranking.mapping : ranking.suggested;
+  const primary =
+    manual.has("primary") && stored
+      ? stored.primary.model
+      : requireManualPrimary
+        ? ""
+        : (automatic?.primary ?? stored?.primary.model ?? "");
   const derived = deriveClaudeCapabilities(detailsFor(details, primary));
   const previousDerived = deriveClaudeCapabilities(
-    detailsFor(details, previousPrimary ?? primary),
+    detailsFor(details, previous?.primary.model ?? previousPrimary ?? primary),
   );
   const role = (name: "haiku" | "sonnet" | "opus"): ClaudeRole => {
-    const current = previous?.[name] ?? existing?.[name];
-    if (
-      current &&
-      "model" in current &&
-      selection.models.includes(current.model)
-    )
+    const current = stored?.[name];
+    if (manual.has(name) && current) {
+      if (!previous && "model" in current && !current.context)
+        return { ...current, ...claudeModelSelection(current.model, details) };
       return current;
-    return { inherit_primary: true };
+    }
+    return automatic
+      ? claudeModelSelection(automatic[name], details)
+      : (current ?? { model: "" });
   };
-  const fable = previous?.fable ?? existing?.fable;
-  return {
-    primary: { model: primary },
+  const fable =
+    manual.has("fable") && stored
+      ? !previous &&
+        stored.fable &&
+        "model" in stored.fable &&
+        !stored.fable.context
+        ? {
+            ...stored.fable,
+            ...claudeModelSelection(stored.fable.model, details),
+          }
+        : stored.fable
+      : automatic
+        ? claudeModelSelection(automatic.fable, details)
+        : stored?.fable;
+  const result: NonNullable<ModelConfig["claude"]> = {
+    primary:
+      manual.has("primary") && stored
+        ? !previous && !stored.primary.context
+          ? { ...stored.primary, ...claudeModelSelection(primary, details) }
+          : stored.primary
+        : claudeModelSelection(primary, details),
     haiku: role("haiku"),
     sonnet: role("sonnet"),
     opus: role("opus"),
-    ...(fable &&
-    ("inherit_primary" in fable || selection.models.includes(fable.model))
-      ? { fable }
-      : {}),
+    ...(fable ? { fable } : {}),
     context_window: followDerivation(
-      previous?.context_window ?? existing?.context_window,
+      previous ? previous.context_window : existing?.context_window,
       previousDerived.context_window,
       derived.context_window,
     ) as number | undefined,
@@ -223,6 +291,18 @@ function claudeSection(
       derived.max_output_tokens,
     ) as number | undefined,
   };
+  // The protocol rejects a numeric global window alongside any 1M role.
+  // Never discard a stored or manually overridden window to resolve this.
+  if (
+    hasClaude1m(result) &&
+    ((previous && previous.context_window === undefined) ||
+      (existing?.context_window === undefined &&
+        (result.context_window === derived.context_window ||
+          result.context_window === previousDerived.context_window)))
+  ) {
+    result.context_window = undefined;
+  }
+  return result;
 }
 
 function openCodeSection(
@@ -273,6 +353,9 @@ export interface BuildDraftInput {
   existing: Partial<ModelConfig>;
   /** Previous draft and primary, so user edits survive a re-derivation. */
   previous?: { config: ModelConfig | null; primary: string | null };
+  claudeManualFields?: ReadonlySet<string>;
+  claudeExcluded?: ReadonlySet<string>;
+  claudeRequireManualPrimary?: boolean;
 }
 
 /**
@@ -289,6 +372,9 @@ export function buildModelConfig(input: BuildDraftInput): ModelConfig {
       existing.claude,
       previous?.config?.claude,
       previous?.primary ?? null,
+      input.claudeManualFields ?? new Set(),
+      input.claudeExcluded ?? new Set(),
+      input.claudeRequireManualPrimary ?? false,
     );
   }
   if (targets.includes("opencode")) {
@@ -378,17 +464,18 @@ export function adoptModelCapabilities(
       models: { ...next.opencode.models, [modelId]: merged },
     };
   }
+  if (targets.includes("claude") && next.claude?.primary.model === modelId) {
+    const derived = deriveClaudeCapabilities(details);
+    const claude = { ...next.claude };
+    if (derived.context_window === undefined || hasClaude1m(claude))
+      delete claude.context_window;
+    else claude.context_window = derived.context_window;
+    if (derived.max_output_tokens === undefined)
+      delete claude.max_output_tokens;
+    else claude.max_output_tokens = derived.max_output_tokens;
+    next.claude = claude;
+  }
   if (primary === modelId) {
-    if (targets.includes("claude") && next.claude) {
-      const derived = deriveClaudeCapabilities(details);
-      const claude = { ...next.claude };
-      if (derived.context_window === undefined) delete claude.context_window;
-      else claude.context_window = derived.context_window;
-      if (derived.max_output_tokens === undefined)
-        delete claude.max_output_tokens;
-      else claude.max_output_tokens = derived.max_output_tokens;
-      next.claude = claude;
-    }
     if (targets.includes("codex") && next.codex) {
       const derived = deriveCodexCapabilities(details);
       const codex = { ...next.codex };

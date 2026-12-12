@@ -692,6 +692,13 @@ impl<B: Backend> Manager<B> {
                     version: 0,
                     models: catalog.models.clone(),
                     protocols: recommended_protocols(&catalog.details),
+                    model_metadata: if selected
+                        .contains(&crate::manager_core::agent::modelconfig::Agent::Claude)
+                    {
+                        claude_model_metadata(&catalog.details)
+                    } else {
+                        Default::default()
+                    },
                     agents: selected.clone(),
                     owner: request.owner.as_str().to_owned(),
                     router_base_url: catalog.binding.router_base_url.clone(),
@@ -752,7 +759,14 @@ impl<B: Backend> Manager<B> {
         let dsh = dsh_config(request.dsh.as_ref())?;
         let result = self
             .agent
-            .render(&selected, &request.catalog_token, &raw, dsh, None)
+            .render(
+                &selected,
+                &request.catalog_token,
+                &raw,
+                request.selected_models.as_deref(),
+                dsh,
+                None,
+            )
             .map_err(map_agent_error)?;
         Ok(json!({
             "model_config": serde_json::from_slice::<Value>(&result.model_config).unwrap_or(json!({})),
@@ -784,6 +798,7 @@ impl<B: Backend> Manager<B> {
                     modes,
                     catalog_token: request.catalog_token,
                     model_config: raw,
+                    selected_models: request.selected_models,
                     dsh: dsh_config(request.dsh.as_ref())?,
                 },
                 None,
@@ -830,6 +845,7 @@ impl<B: Backend> Manager<B> {
             api_key: request.api_key.clone(),
             catalog_token: request.catalog_token.clone(),
             model_config: raw.clone(),
+            selected_models: request.selected_models.clone(),
             approve_managed_overwrite: request.approve_managed_overwrite.unwrap_or(false),
             approve_codex_auth_change: request.approve_codex_auth_change.unwrap_or(false),
             dsh: dsh_config(request.dsh.as_ref())?,
@@ -840,7 +856,14 @@ impl<B: Backend> Manager<B> {
             .map_err(map_agent_error)?;
         let binding = self
             .agent
-            .catalog_binding(&selected, &request.catalog_token, &raw, None)
+            .catalog_binding(
+                &selected,
+                &request.catalog_token,
+                &raw,
+                request.selected_models.as_deref(),
+                write_request.dsh.as_ref(),
+                None,
+            )
             .map_err(map_agent_error)?;
         let api = crate::manager_core::agent::api_url(&binding.router_base_url).map_err(|_| {
             closed_error(ErrorCode::ModelCatalogStale, "Agent model catalog is stale")
@@ -856,6 +879,16 @@ impl<B: Backend> Manager<B> {
             },
         )?;
         validate_refreshed_models(&selected, &raw, &refreshed.models).map_err(map_agent_error)?;
+        if selected.contains(&crate::manager_core::agent::modelconfig::Agent::Claude) {
+            let mut refreshed_metadata = claude_model_metadata(&refreshed.details);
+            refreshed_metadata.retain(|id, _| binding.models.contains(id));
+            if refreshed_metadata != binding.model_metadata {
+                return Err(closed_error(
+                    ErrorCode::ModelCatalogStale,
+                    "Claude model catalog changed; refresh and preview again",
+                ));
+            }
+        }
         // The catalog snapshot in effect at write time becomes the drift baseline.
         write_request.baseline_details = refreshed.details;
         let result = self
@@ -1116,15 +1149,25 @@ fn map_file_preview(file: &crate::manager_core::agent::FilePreview) -> Value {
 }
 
 fn map_write(result: &crate::manager_core::agent::WriteResult) -> Value {
+    let agents: Vec<Value> = result
+        .agents
+        .iter()
+        .map(|status| {
+            let mut value = json!({
+                "agent": status.agent.as_str(),
+                "success": status.success,
+                "changed": status.changed,
+                "backups": status.backups,
+            });
+            if let Some(code) = status.error_code {
+                value["error_code"] = json!(crate::manager_core::error_code_name(code));
+            }
+            value
+        })
+        .collect();
     json!({
         "transaction_id": result.transaction_id,
-        "agents": result.agents.iter().map(|status| json!({
-            "agent": status.agent.as_str(),
-            "success": status.success,
-            "changed": status.changed,
-            "backups": status.backups,
-            "error_code": status.error_code,
-        })).collect::<Vec<_>>(),
+        "agents": agents,
         "state_change": result.state_change.as_ref().map(|file| json!({
             "path": file.path,
             "role": "state",
@@ -1275,6 +1318,26 @@ pub fn health(status: impl Into<String>) -> HealthInfo {
 
 /// Recommended protocol per model id, carried in the catalog token so preview
 /// and write group providers identically without another router round trip.
+fn claude_model_metadata(
+    details: &[crate::manager_core::ModelDetails],
+) -> std::collections::BTreeMap<String, crate::manager_core::agent::modelconfig::CatalogModelMetadata>
+{
+    details
+        .iter()
+        .filter(|detail| {
+            detail.protocols.is_some()
+                || detail.accepted_protocols.is_some()
+                || detail.capability_score.is_some()
+        })
+        .map(|detail| {
+            (
+                detail.id.clone(),
+                crate::manager_core::agent::modelconfig::CatalogModelMetadata::from_details(detail),
+            )
+        })
+        .collect()
+}
+
 fn recommended_protocols(
     details: &[crate::manager_core::ModelDetails],
 ) -> std::collections::BTreeMap<String, String> {
@@ -1291,4 +1354,51 @@ fn recommended_protocols(
         }
     }
     protocols
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_catalog_snapshot_changes_when_protocol_or_score_changes() {
+        let original = crate::manager_core::ModelDetails {
+            id: "m".into(),
+            protocols: Some(vec!["openai-chat".into(), "anthropic-messages".into()]),
+            capability_score: Some(71),
+            ..Default::default()
+        };
+        let expected = claude_model_metadata(std::slice::from_ref(&original));
+        let mut changed = original.clone();
+        changed.capability_score = Some(72);
+        assert_ne!(expected, claude_model_metadata(&[changed]));
+        let mut changed = original.clone();
+        changed.protocols = Some(vec!["openai-chat".into()]);
+        assert_ne!(expected, claude_model_metadata(&[changed]));
+        let mut changed = original;
+        changed.protocols = None;
+        assert_ne!(expected, claude_model_metadata(&[changed]));
+    }
+
+    #[test]
+    fn write_response_matches_the_desktop_contract() {
+        let result: crate::manager_core::agent::WriteResult = serde_json::from_value(json!({
+            "transaction_id": "transaction",
+            "agents": [
+                {"agent": "claude", "success": true, "files": [], "changed": ["/config"]},
+                {"agent": "opencode", "success": false, "files": [], "error_code": "WRITE_FAILED"}
+            ],
+            "sensitive_files": false,
+            "warning": ""
+        }))
+        .unwrap();
+
+        let value = map_write(&result);
+        let parsed: crate::types::AgentWriteResult = serde_json::from_value(value.clone()).unwrap();
+
+        assert_eq!(parsed.transaction_id, "transaction");
+        assert_eq!(parsed.agents[0].error_code, "");
+        assert_eq!(parsed.agents[1].error_code, "WRITE_FAILED");
+        assert!(value["agents"][0].get("error_code").is_none());
+    }
 }

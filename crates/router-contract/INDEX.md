@@ -4,7 +4,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/protocol.rs` | management v4 方法、deadline、稳定错误映射 |
+| `src/protocol.rs` | management v4 方法、deadline、稳定错误映射；Agent 配置请求可选 `selected_models`，桌面 Claude 路径要求提供 |
 | `src/error.rs` | `CommandError` 与安全错误结构，桌面凭据错误转换留在桌面适配 |
 | `src/process.rs` | PID/OS start/executable 关联与完整身份下的信号 |
 | `src/cli_state.rs` | schema 1 无秘密 `ProcessRecord`、预期 XDG 路径及代码拥有的认证标记 |

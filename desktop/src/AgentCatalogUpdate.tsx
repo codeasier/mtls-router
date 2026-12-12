@@ -7,6 +7,7 @@ interface AgentCatalogUpdateProps {
   draftModelIds: string[];
   disabled: boolean;
   onProbe(): void;
+  onRefresh(): void;
   onAdopt(modelId: string): void;
 }
 
@@ -21,6 +22,7 @@ export function AgentCatalogUpdate({
   draftModelIds,
   disabled,
   onProbe,
+  onRefresh,
   onAdopt,
 }: AgentCatalogUpdateProps) {
   const { t } = useI18n();
@@ -87,7 +89,24 @@ export function AgentCatalogUpdate({
                 <span className="catalog-update__fields">
                   {entry.fields.join(", ")}
                 </span>
-                {draftModelIds.includes(entry.id) ? (
+                {entry.fields.some(
+                  (field) =>
+                    field === "protocols" || field === "capability_score",
+                ) && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={disabled}
+                    onClick={onRefresh}
+                  >
+                    {t("agents.claudeRank.refresh")}
+                  </button>
+                )}
+                {draftModelIds.includes(entry.id) &&
+                entry.fields.some(
+                  (field) =>
+                    field !== "protocols" && field !== "capability_score",
+                ) ? (
                   <button
                     type="button"
                     className="text-button"
@@ -96,11 +115,11 @@ export function AgentCatalogUpdate({
                   >
                     {t("agents.catalog.adopt")}
                   </button>
-                ) : (
+                ) : !draftModelIds.includes(entry.id) ? (
                   <span className="catalog-update__hint">
                     {t("agents.catalog.notInDraft")}
                   </span>
-                )}
+                ) : null}
               </li>
             ))}
           </ul>

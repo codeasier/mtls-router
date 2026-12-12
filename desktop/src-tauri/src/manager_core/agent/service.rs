@@ -173,6 +173,7 @@ impl AgentService {
         selected: &[Agent],
         catalog_token: &str,
         raw_config: &[u8],
+        selected_models: Option<&[String]>,
         dsh: Option<crate::manager_core::agent::dsh::DshRequest>,
         deadline: Option<Instant>,
     ) -> Result<RenderResult, OperationError> {
@@ -182,7 +183,7 @@ impl AgentService {
             return Err(timeout());
         }
         inner.ensure_existing_signer()?;
-        let claims = inner.verify_catalog_token(catalog_token)?;
+        let mut claims = inner.verify_catalog_token(catalog_token)?;
         let normalized = normalize_selection(selected)?;
         if !same_model_agents(&normalized, &claims.agents) {
             return Err(OperationError::new(
@@ -190,7 +191,9 @@ impl AgentService {
                 "model catalog Agent scope changed",
             ));
         }
+        restrict_selected_models(&normalized, &mut claims, selected_models)?;
         let config = decode_shared_config(raw_config, &normalized, &claims.models)?;
+        validate_claude_protocols(&normalized, &config, &claims)?;
         let canonical_config = canonical(&config).map_err(|_| {
             OperationError::new(
                 ErrorCode::ModelConfigInvalid,
@@ -285,6 +288,7 @@ impl AgentService {
             &request.agents,
             &request.catalog_token,
             &request.model_config,
+            request.selected_models.as_deref(),
             request.dsh.as_ref(),
         )?;
         let api = api_base_url(&claims.router_base_url).map_err(|_| {
@@ -328,6 +332,7 @@ impl AgentService {
             &request.agents,
             &request.catalog_token,
             &request.model_config,
+            request.selected_models.as_deref(),
             request.dsh.as_ref(),
         )?;
         let api = api_base_url(&claims.router_base_url).map_err(|_| {
@@ -377,18 +382,22 @@ impl AgentService {
         selected: &[Agent],
         token: &str,
         raw_config: &[u8],
+        selected_models: Option<&[String]>,
+        dsh: Option<&crate::manager_core::agent::dsh::DshRequest>,
         deadline: Option<Instant>,
     ) -> Result<CatalogBinding, OperationError> {
         let mut inner = self.inner.lock().expect("agent service lock");
         let _lock = acquire_transaction_lock(&inner.state_dir, deadline)?;
         inner.ensure_existing_signer()?;
-        let (claims, _, _, _) = inner.validate_v2(selected, token, raw_config, None)?;
+        let (claims, _, _, _) =
+            inner.validate_v2(selected, token, raw_config, selected_models, dsh)?;
         Ok(CatalogBinding {
             owner: claims.owner,
             router_base_url: claims.router_base_url,
             deployment_id: claims.deployment_id,
             protocol_version: claims.protocol_version,
             models: claims.models,
+            model_metadata: claims.model_metadata,
         })
     }
 
@@ -418,6 +427,7 @@ impl AgentService {
             &request.agents,
             &request.catalog_token,
             &request.model_config,
+            request.selected_models.as_deref(),
             request.dsh.as_ref(),
         )?;
         let api = api_base_url(&claims.router_base_url).map_err(|_| {
@@ -820,6 +830,7 @@ impl ServiceInner {
         selected: &[Agent],
         catalog_token: &str,
         raw_config: &[u8],
+        selected_models: Option<&[String]>,
         dsh: Option<&crate::manager_core::agent::dsh::DshRequest>,
     ) -> Result<
         (
@@ -830,7 +841,7 @@ impl ServiceInner {
         ),
         OperationError,
     > {
-        let claims = self.verify_catalog_token(catalog_token)?;
+        let mut claims = self.verify_catalog_token(catalog_token)?;
         let normalized = normalize_selection(selected)?;
         if !same_model_agents(&normalized, &claims.agents) {
             return Err(OperationError::new(
@@ -838,6 +849,7 @@ impl ServiceInner {
                 "model catalog Agent scope changed",
             ));
         }
+        restrict_selected_models(&normalized, &mut claims, selected_models)?;
         if normalized.contains(&Agent::Dsh) != dsh.is_some() {
             return Err(OperationError::new(
                 ErrorCode::InvalidParams,
@@ -870,6 +882,7 @@ impl ServiceInner {
             None => None,
         };
         let config = decode_shared_config(raw_config, &normalized, &claims.models)?;
+        validate_claude_protocols(&normalized, &config, &claims)?;
         let canonical = canonical(&config).map_err(|_| {
             OperationError::new(
                 ErrorCode::ModelConfigInvalid,
@@ -1007,6 +1020,82 @@ fn decode_shared_config(
         )
         .with_details(error.path, error.rule)
     })
+}
+
+fn restrict_selected_models(
+    agents: &[Agent],
+    claims: &mut CatalogClaims,
+    selected_models: Option<&[String]>,
+) -> Result<(), OperationError> {
+    if !agents.contains(&Agent::Claude) {
+        return Ok(());
+    }
+    let selected = selected_models.ok_or_else(|| {
+        OperationError::new(
+            ErrorCode::ModelConfigInvalid,
+            "Claude model selection is required",
+        )
+    })?;
+    let mut unique = std::collections::HashSet::new();
+    if selected.is_empty()
+        || selected.len() > claims.models.len()
+        || selected
+            .iter()
+            .any(|id| !claims.models.contains(id) || !unique.insert(id.as_str()))
+    {
+        return Err(OperationError::new(
+            ErrorCode::ModelConfigInvalid,
+            "Claude model selection is invalid or no longer available",
+        ));
+    }
+    claims.models.retain(|id| unique.contains(id.as_str()));
+    claims
+        .protocols
+        .retain(|id, _| unique.contains(id.as_str()));
+    claims
+        .model_metadata
+        .retain(|id, _| unique.contains(id.as_str()));
+    Ok(())
+}
+
+fn validate_claude_protocols(
+    selected: &[Agent],
+    config: &Config,
+    claims: &CatalogClaims,
+) -> Result<(), OperationError> {
+    if !selected.contains(&Agent::Claude) {
+        return Ok(());
+    }
+    let claude = config.claude.as_ref().ok_or_else(|| {
+        OperationError::new(
+            ErrorCode::ModelConfigInvalid,
+            "Claude configuration is missing",
+        )
+    })?;
+    let mut models = vec![claude.primary.model.as_str()];
+    for role in [&claude.haiku, &claude.sonnet, &claude.opus]
+        .into_iter()
+        .chain(claude.fable.iter())
+    {
+        if let Some(selection) = &role.selection {
+            models.push(selection.model.as_str());
+        } else if role.inherit_primary {
+            models.push(claude.primary.model.as_str());
+        }
+    }
+    if models.iter().any(|model| {
+        !claims.models.iter().any(|id| id == model)
+            || !claims
+                .model_metadata
+                .get(*model)
+                .is_some_and(|entry| entry.supports_anthropic)
+    }) {
+        return Err(OperationError::new(
+            ErrorCode::ModelConfigInvalid,
+            "Claude model protocol is unknown or incompatible; refresh the catalog and review the configuration",
+        ));
+    }
+    Ok(())
 }
 
 pub fn normalize_selection(selected: &[Agent]) -> Result<Vec<Agent>, OperationError> {
@@ -1289,11 +1378,28 @@ mod tests {
         br#"{"claude":{"haiku":{"inherit_primary":true},"opus":{"inherit_primary":true},"primary":{"model":"model-a"},"sonnet":{"inherit_primary":true}},"version":1}"#.to_vec()
     }
 
+    fn metadata(
+        protocols: &[&str],
+        score: Option<u8>,
+    ) -> super::super::modelconfig::CatalogModelMetadata {
+        super::super::modelconfig::CatalogModelMetadata::from_details(&ModelDetails {
+            protocols: Some(protocols.iter().map(|value| (*value).to_owned()).collect()),
+            capability_score: score,
+            ..ModelDetails::default()
+        })
+    }
+
     fn catalog_claims(agents: &[Agent]) -> CatalogClaims {
         CatalogClaims {
             version: 1,
             models: vec!["model-a".into()],
             protocols: Default::default(),
+            model_metadata: [(
+                "model-a".into(),
+                metadata(&["anthropic-messages"], Some(71)),
+            )]
+            .into_iter()
+            .collect(),
             agents: agents.to_vec(),
             owner: "desktop".into(),
             router_base_url: "http://127.0.0.1:19099".into(),
@@ -1303,6 +1409,94 @@ mod tests {
             canonicalization: String::new(),
             key_generation: String::new(),
         }
+    }
+
+    #[test]
+    fn claude_rejects_unknown_or_unsupported_protocols() {
+        let agents = [Agent::Claude];
+        let mut claims = catalog_claims(&agents);
+        let config = decode_shared_config(&claude_config(), &agents, &claims.models).unwrap();
+        assert!(validate_claude_protocols(&agents, &config, &claims).is_ok());
+        claims
+            .model_metadata
+            .insert("model-a".into(), metadata(&["openai-chat"], Some(71)));
+        assert!(validate_claude_protocols(&agents, &config, &claims).is_err());
+        claims.model_metadata.clear();
+        assert!(validate_claude_protocols(&agents, &config, &claims).is_err());
+        assert!(validate_claude_protocols(&[Agent::Codex], &config, &claims).is_ok());
+    }
+
+    #[test]
+    fn claude_checks_explicit_role_and_optional_fable() {
+        let agents = [Agent::Claude];
+        let mut claims = catalog_claims(&agents);
+        claims.models.push("model-b".into());
+        let raw = br#"{"version":1,"claude":{"primary":{"model":"model-a"},"fable":{"model":"model-b"},"haiku":{"inherit_primary":true},"sonnet":{"inherit_primary":true},"opus":{"inherit_primary":true}}}"#;
+        let config = decode_shared_config(raw, &agents, &claims.models).unwrap();
+        assert!(validate_claude_protocols(&agents, &config, &claims).is_err());
+        claims.model_metadata.insert(
+            "model-b".into(),
+            metadata(&["openai-chat", "anthropic-messages"], None),
+        );
+        assert!(validate_claude_protocols(&agents, &config, &claims).is_ok());
+    }
+
+    #[test]
+    fn claude_selection_is_bounded_to_signed_models_and_changes_revision_identity() {
+        let agents = [Agent::Claude];
+        let mut claims = catalog_claims(&agents);
+        claims.models.push("model-b".into());
+        claims.model_metadata.insert(
+            "model-b".into(),
+            metadata(&["anthropic-messages"], Some(80)),
+        );
+        let mut a = claims.clone();
+        restrict_selected_models(&agents, &mut a, Some(&["model-a".into()])).unwrap();
+        assert_eq!(a.models, ["model-a"]);
+        assert!(!a.model_metadata.contains_key("model-b"));
+        let mut both = claims.clone();
+        restrict_selected_models(
+            &agents,
+            &mut both,
+            Some(&["model-a".into(), "model-b".into()]),
+        )
+        .unwrap();
+        assert_ne!(
+            TokenSigner::catalog_identity(&a),
+            TokenSigner::catalog_identity(&both)
+        );
+        assert!(restrict_selected_models(&agents, &mut claims.clone(), None).is_err());
+        assert!(
+            restrict_selected_models(&agents, &mut claims.clone(), Some(&["model-z".into()]))
+                .is_err()
+        );
+        assert!(restrict_selected_models(
+            &agents,
+            &mut claims.clone(),
+            Some(&["model-a".into(), "model-a".into()])
+        )
+        .is_err());
+        let raw = br#"{"version":1,"claude":{"primary":{"model":"model-b"},"haiku":{"inherit_primary":true},"sonnet":{"inherit_primary":true},"opus":{"inherit_primary":true}}}"#;
+        assert!(decode_shared_config(raw, &agents, &a.models).is_err());
+    }
+
+    #[test]
+    fn mixed_agents_can_use_a_non_anthropic_model_outside_claude() {
+        let agents = [Agent::Claude, Agent::Codex];
+        let mut claims = catalog_claims(&agents);
+        claims.models.push("model-b".into());
+        claims
+            .model_metadata
+            .insert("model-b".into(), metadata(&["openai-responses"], Some(99)));
+        restrict_selected_models(
+            &agents,
+            &mut claims,
+            Some(&["model-a".into(), "model-b".into()]),
+        )
+        .unwrap();
+        let raw = br#"{"version":1,"claude":{"primary":{"model":"model-a"},"haiku":{"inherit_primary":true},"sonnet":{"inherit_primary":true},"opus":{"inherit_primary":true}},"codex":{"model":"model-b"}}"#;
+        let config = decode_shared_config(raw, &agents, &claims.models).unwrap();
+        assert!(validate_claude_protocols(&agents, &config, &claims).is_ok());
     }
 
     #[test]
@@ -1347,6 +1541,7 @@ mod tests {
                     modes: HashMap::new(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw.clone(),
+                    selected_models: Some(vec!["model-a".into()]),
                     dsh: None,
                 },
                 None,
@@ -1364,6 +1559,7 @@ mod tests {
                     api_key: "secret-key".into(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw,
+                    selected_models: Some(vec!["model-a".into()]),
                     approve_managed_overwrite: preview.managed_config_drift,
                     approve_codex_auth_change: preview.requires_codex_auth_approval,
                     dsh: None,
@@ -1433,6 +1629,7 @@ mod dsh_tests {
             version: 1,
             models: vec!["model-a".into()],
             protocols: Default::default(),
+            model_metadata: Default::default(),
             agents: vec![Agent::Dsh],
             owner: "desktop".into(),
             router_base_url: "http://127.0.0.1:19099".into(),
@@ -1474,6 +1671,7 @@ mod dsh_tests {
                     modes: HashMap::new(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw.clone(),
+                    selected_models: None,
                     dsh: Some(dsh_request()),
                 },
                 None,
@@ -1521,6 +1719,7 @@ mod dsh_tests {
                     api_key: "secret-key".into(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw.clone(),
+                    selected_models: None,
                     approve_managed_overwrite: preview.managed_config_drift,
                     approve_codex_auth_change: preview.requires_codex_auth_approval,
                     dsh: Some(dsh_request()),
@@ -1600,6 +1799,7 @@ mod dsh_tests {
                     modes: HashMap::new(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw.clone(),
+                    selected_models: None,
                     dsh: Some(dsh_request()),
                 },
                 None,
@@ -1615,6 +1815,7 @@ mod dsh_tests {
                     api_key: "secret-key".into(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw.clone(),
+                    selected_models: None,
                     approve_managed_overwrite: preview.managed_config_drift,
                     approve_codex_auth_change: preview.requires_codex_auth_approval,
                     dsh: Some(dsh_request()),
@@ -1712,6 +1913,7 @@ mod dsh_tests {
                     modes: HashMap::new(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw.clone(),
+                    selected_models: None,
                     dsh: None,
                 },
                 None,
@@ -1728,6 +1930,7 @@ mod dsh_tests {
                     modes: HashMap::new(),
                     catalog_token: discovered.catalog_token.clone(),
                     model_config: raw,
+                    selected_models: None,
                     dsh: Some(unknown),
                 },
                 None,

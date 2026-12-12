@@ -29,11 +29,13 @@ does not change which routes the proxy supports:
 | Codex | `POST /v1/responses` | OpenAI Responses and SSE streaming |
 
 Claude deferred tool fields and future open-list Anthropic request fields pass
-through unchanged. Configuration never calls an inference endpoint and never
-infers 1M context support from an ID, name, catalog position, or other
-capability signal. The router preserves authorization but does not select
-models or store keys. Every ID retained in the manager catalog is treated as
-supported on all routes above; the build filter is a manager catalog policy,
+through unchanged. Configuration never calls an inference endpoint. The desktop
+defaults Claude selections to 1M when the catalog context exceeds 1,000,000;
+that default does not verify runtime support. The router preserves authorization but does not select
+models or store keys. The historical Go manager treats every retained ID as
+available on these routes. The desktop Rust manager additionally requires an
+explicit `anthropic-messages` catalog protocol for each Claude selection;
+unknown protocol is not proof of support. The build filter is a catalog policy,
 not a proxy capability restriction or runtime model preference.
 
 ## Interactive Flow
@@ -135,10 +137,20 @@ configuration.
 
 ### Claude Code
 
+The desktop wizard's automatic role ranking and unknown-score handling are
+described in [Desktop](DESKTOP.md). For the in-process Rust manager, requests
+including Claude supply `selected_models` on render, preview, and write; every
+Claude role must reference one of these IDs and the authenticated catalog must
+explicitly list `anthropic-messages`. Preview binds the selection and trusted
+protocol/score commitments. A changed or unverifiable catalog rejects the write.
+These desktop additions do not change the frozen Go manager or model-config v1.
+
 `primary` is required. `haiku`, `sonnet`, and `opus` each either inherit the
 primary selection or select another catalog model. Optional `fable`, when
 present, uses the same inherited or explicit-selection union. Its absence means
-Fable is disabled and unmanaged; decoders and clients do not synthesize it.
+Fable is disabled and unmanaged; decoders do not synthesize it. The desktop
+wizard includes FABLE in a newly generated automatic mapping, while preserving an
+existing or explicitly disabled FABLE.
 Every explicit selection may have an optional display `name` and optional
 `context`. Omission of `context` means Claude's standard/default behavior; the
 only accepted value is the exact string `"1m"`. The canonical `model` is always
@@ -190,8 +202,8 @@ are unchanged, and the manager does not write
 `CLAUDE_CODE_DISABLE_1M_CONTEXT`. Existing values
 with one exact terminal `[1m]` are projected back to base ID plus canonical
 context; malformed, repeated, or middle markers are not repaired. Catalog and
-write-time availability checks always use the base ID. Configuration does not
-infer whether a model supports 1M context; a runtime rejection causes no model
+write-time availability checks always use the base ID. The manager does not
+verify whether a model supports 1M context; a runtime rejection causes no model
 fallback or configuration rewrite.
 
 For enabled Fable, the manager always renders

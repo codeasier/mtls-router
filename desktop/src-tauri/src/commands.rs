@@ -127,6 +127,8 @@ pub struct AgentConfigRequest {
     pub flow_id: String,
     pub catalog_token: String,
     pub model_config: ModelConfig,
+    #[serde(default)]
+    pub selected_models: Option<Vec<String>>,
     pub modes: Option<HashMap<String, String>>,
     #[serde(default)]
     pub dsh: Option<crate::protocol::DshParams>,
@@ -139,6 +141,8 @@ pub struct AgentWriteRequest {
     pub flow_id: String,
     pub catalog_token: String,
     pub model_config: ModelConfig,
+    #[serde(default)]
+    pub selected_models: Option<Vec<String>>,
     pub revision_token: String,
     pub approve_managed_overwrite: bool,
     pub approve_codex_auth_change: bool,
@@ -963,7 +967,7 @@ async fn agent_render_command(
         ));
     }
     validate_config_request(&request, model_flows).await?;
-    manager.call("agent.render", json!({ "agents": request.agents, "catalog_token": request.catalog_token, "model_config": request.model_config, "dsh": request.dsh })).await
+    manager.call("agent.render", json!({ "agents": request.agents, "catalog_token": request.catalog_token, "model_config": request.model_config, "selected_models": request.selected_models, "dsh": request.dsh })).await
 }
 
 #[tauri::command]
@@ -992,6 +996,7 @@ async fn agent_preview_command(
                 "modes": modes,
                 "catalog_token": request.catalog_token,
                 "model_config": request.model_config,
+                "selected_models": request.selected_models,
                 "dsh": request.dsh,
             }),
         )
@@ -1126,6 +1131,7 @@ async fn agent_write_command(
         "agents": request.agents,
         "catalog_token": request.catalog_token,
         "model_config": request.model_config,
+        "selected_models": request.selected_models,
         "revision_token": request.revision_token,
         "approve_managed_overwrite": request.approve_managed_overwrite,
         "approve_codex_auth_change": request.approve_codex_auth_change,
@@ -1860,6 +1866,7 @@ mod tests {
             flow_id,
             catalog_token: "catalog".into(),
             model_config: mixed_model_config(),
+            selected_models: None,
             revision_token: "revision".into(),
             approve_managed_overwrite: false,
             approve_codex_auth_change: false,
@@ -2707,6 +2714,7 @@ mod tests {
                     flow_id: flow_id.clone(),
                     catalog_token: "catalog".into(),
                     model_config: mixed_model_config(),
+                    selected_models: None,
                     modes: Some(caller_modes.clone()),
                     dsh: None,
                 },
@@ -2770,6 +2778,7 @@ mod tests {
                         flow_id: flow_id.clone(),
                         catalog_token: "catalog".into(),
                         model_config: mixed_model_config(),
+                        selected_models: None,
                         modes,
                         dsh: None,
                     },
@@ -2813,6 +2822,7 @@ mod tests {
                     flow_id: flow_id.clone(),
                     catalog_token: "catalog".into(),
                     model_config: mixed_model_config(),
+                    selected_models: None,
                     modes: Some(HashMap::from([
                         ("claude".into(), "rebuild".into()),
                         ("opencode".into(), "merge".into()),
@@ -2844,6 +2854,7 @@ mod tests {
                     flow_id,
                     catalog_token: "catalog".into(),
                     model_config: mixed_model_config(),
+                    selected_models: None,
                     modes: Some(HashMap::from([
                         ("claude".into(), "merge".into()),
                         ("opencode".into(), "merge".into()),
@@ -3095,6 +3106,7 @@ mod tests {
                     flow_id,
                     catalog_token: "catalog".into(),
                     model_config: minimal_model_config(),
+                    selected_models: None,
                     revision_token: "revision".into(),
                     approve_managed_overwrite: false,
                     approve_codex_auth_change: false,

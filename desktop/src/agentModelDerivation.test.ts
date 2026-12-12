@@ -5,6 +5,7 @@ import {
   buildModelConfig,
   capabilityProvenance,
   capabilitySummary,
+  claudeModelSelection,
   deriveOpenCodeModel,
   droppedDshModels,
   type ModelSelectionState,
@@ -20,11 +21,15 @@ const details: ModelDetails[] = [
     pdf: true,
     reasoning: true,
     tools: true,
+    protocols: ["anthropic-messages"],
+    capability_score: 90,
   },
   {
     id: "model-b",
     context_length: 128_000,
     max_completion_tokens: 4_096,
+    protocols: ["anthropic-messages"],
+    capability_score: 80,
   },
   { id: "model-c" },
 ];
@@ -35,6 +40,93 @@ const selection: ModelSelectionState = {
 };
 
 describe("model derivation", () => {
+  it("selects 1M only above one million, including the fallback catalog field", () => {
+    const catalog: ModelDetails[] = [
+      { id: "small", context_window: 999_999 },
+      { id: "boundary", context_window: 1_000_000 },
+      { id: "large", context_length: 1_000_001 },
+      { id: "unknown" },
+    ];
+    expect(claudeModelSelection("small", catalog)).toEqual({ model: "small" });
+    expect(claudeModelSelection("boundary", catalog)).toEqual({
+      model: "boundary",
+    });
+    expect(claudeModelSelection("large", catalog)).toEqual({
+      model: "large",
+      context: "1m",
+    });
+    expect(claudeModelSelection("unknown", catalog)).toEqual({
+      model: "unknown",
+    });
+  });
+
+  it("assigns 1M per ranked role without a conflicting derived numeric window", () => {
+    const catalog: ModelDetails[] = [
+      {
+        id: "large",
+        context_window: 1_024_000,
+        capability_score: 90,
+        protocols: ["anthropic-messages"],
+      },
+      {
+        id: "small",
+        context_window: 200_000,
+        capability_score: 80,
+        protocols: ["anthropic-messages"],
+      },
+    ];
+    const config = buildModelConfig({
+      targets: ["claude"],
+      selection: { models: ["large", "small"], primary: "large" },
+      details: catalog,
+      existing: {},
+    });
+    expect(config.claude?.primary).toEqual({ model: "large", context: "1m" });
+    expect(config.claude?.fable).toEqual({ model: "large", context: "1m" });
+    expect(config.claude?.haiku).toEqual({ model: "small" });
+    expect(config.claude?.context_window).toBeUndefined();
+    const edited = {
+      ...config,
+      claude: { ...config.claude!, primary: { model: "large" } },
+    };
+    const rebuilt = buildModelConfig({
+      targets: ["claude"],
+      selection: { models: ["large", "small"], primary: "large" },
+      details: catalog,
+      existing: {},
+      previous: { config: edited, primary: "large" },
+      claudeManualFields: new Set(["primary"]),
+    });
+    expect(rebuilt.claude?.primary.context).toBeUndefined();
+  });
+
+  it("preserves a stored numeric Claude window for explicit conflict resolution", () => {
+    const catalog: ModelDetails[] = [
+      {
+        id: "large",
+        context_window: 1_024_000,
+        capability_score: 90,
+        protocols: ["anthropic-messages"],
+      },
+    ];
+    const existing: ModelConfig["claude"] = {
+      primary: { model: "large" },
+      haiku: { inherit_primary: true },
+      sonnet: { inherit_primary: true },
+      opus: { inherit_primary: true },
+      context_window: 500_000,
+    };
+    const config = buildModelConfig({
+      targets: ["claude"],
+      selection: { models: ["large"], primary: "large" },
+      details: catalog,
+      existing: { claude: existing },
+    });
+    expect(config.claude?.primary.context).toBe("1m");
+    expect(config.claude?.context_window).toBe(500_000);
+    expect(config.claude?.haiku).toEqual({ inherit_primary: true });
+  });
+
   it("derives OpenCode capabilities and leaves unknown details empty", () => {
     expect(deriveOpenCodeModel(details[0])).toEqual({
       limit: { context: 200_000, output: 8_192 },
@@ -76,7 +168,8 @@ describe("model derivation", () => {
     expect(config.claude?.primary).toEqual({ model: "model-a" });
     expect(config.claude?.context_window).toBe(200_000);
     expect(config.claude?.max_output_tokens).toBe(8_192);
-    expect(config.claude?.haiku).toEqual({ inherit_primary: true });
+    expect(config.claude?.haiku).toEqual({ model: "model-b" });
+    expect(config.claude?.fable).toEqual({ model: "model-a" });
     expect(config.opencode?.default_model).toBe("model-a");
     expect(Object.keys(config.opencode?.models ?? {})).toEqual([
       "model-a",
@@ -133,7 +226,7 @@ describe("model derivation", () => {
     });
   });
 
-  it("follows a new primary for derived values and keeps manual ones", () => {
+  it("keeps Claude's ranked primary independent from the global primary", () => {
     const previous = buildModelConfig({
       targets: ["claude", "codex"],
       selection,
@@ -152,15 +245,14 @@ describe("model derivation", () => {
       existing: {},
       previous: { config: edited, primary: "model-a" },
     });
-    expect(next.claude?.primary).toEqual({ model: "model-b" });
-    // Derived from the old primary, so it follows the new one.
-    expect(next.claude?.context_window).toBe(128_000);
+    expect(next.claude?.primary).toEqual({ model: "model-a" });
+    expect(next.claude?.context_window).toBe(200_000);
     // The manual value is never reverted.
     expect(next.codex?.context_window).toBe(4_242);
     expect(next.codex?.model).toBe("model-b");
   });
 
-  it("keeps a role model only while it stays in the selection", () => {
+  it("preserves an invalid stored role for explicit correction", () => {
     const existing: Partial<ModelConfig> = {
       claude: {
         primary: { model: "model-a" },
@@ -183,7 +275,57 @@ describe("model derivation", () => {
       details,
       existing,
     });
-    expect(dropped.claude?.haiku).toEqual({ inherit_primary: true });
+    expect(dropped.claude?.haiku).toEqual({ model: "model-c" });
+  });
+
+  it("does not silently replace an unavailable stored Claude configuration", () => {
+    const automatic = buildModelConfig({
+      targets: ["claude"],
+      selection,
+      details,
+      existing: {},
+      claudeRequireManualPrimary: true,
+    });
+    expect(automatic.claude?.primary.model).toBe("");
+    const reviewed = buildModelConfig({
+      targets: ["claude"],
+      selection,
+      details,
+      existing: {},
+      previous: {
+        config: {
+          ...automatic,
+          claude: { ...automatic.claude!, primary: { model: "model-b" } },
+        },
+        primary: selection.primary,
+      },
+      claudeRequireManualPrimary: true,
+      claudeManualFields: new Set(["primary"]),
+    });
+    expect(reviewed.claude?.primary.model).toBe("model-b");
+  });
+
+  it("keeps the previous automatic primary visible while a changed score is unresolved", () => {
+    const previous = buildModelConfig({
+      targets: ["claude"],
+      selection,
+      details,
+      existing: {},
+    });
+    const changedDetails = details.map((detail) =>
+      detail.id === "model-b"
+        ? { ...detail, capability_score: undefined }
+        : detail,
+    );
+    const next = buildModelConfig({
+      targets: ["claude"],
+      selection,
+      details: changedDetails,
+      existing: {},
+      previous: { config: previous, primary: selection.primary },
+    });
+    expect(next.claude?.primary.model).toBe("model-a");
+    expect(next.claude?.haiku).toEqual({ model: "model-b" });
   });
 
   it("derives dsh drafts and reports models the selection drops", () => {

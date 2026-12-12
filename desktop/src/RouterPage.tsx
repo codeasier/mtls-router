@@ -1164,11 +1164,7 @@ export function RouterPage({
             className="traffic-light"
             data-state={copy.light}
             aria-hidden="true"
-          >
-            <span className="traffic-light__red" />
-            <span className="traffic-light__yellow" />
-            <span className="traffic-light__green" />
-          </div>
+          />
           <div>
             <p>{copy.detail}</p>
             <span>{t("router.instrumentNote")}</span>
@@ -1480,55 +1476,60 @@ export function RouterPage({
           </section>
         )}
 
-        <div className="router-diagnostics">
-          <div className="router-diagnostics__actions">
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => void copySnapshot()}
-            >
-              {t("router.copySnapshot")}
-            </button>
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => void exportBundle()}
-            >
-              {t("router.exportBundle")}
-            </button>
-          </div>
-          <p>{t("router.exportHint")}</p>
-          {diagnosticsStatus && (
-            <p role={diagnosticsStatus.role}>{t(diagnosticsStatus.key)}</p>
-          )}
-        </div>
-
-        <div className="action-row" aria-label={t("router.actionsAria")}>
-          <button
-            ref={startRouterRef}
-            type="button"
-            className="control-button"
-            onClick={start}
-            disabled={!canStart}
-          >
-            {t("router.start")}
-          </button>
-          <button
-            type="button"
-            className="control-button control-button--stop"
-            onClick={stop}
-            disabled={!canStop}
-          >
-            {t("router.stop")}
-          </button>
-          <button
-            type="button"
-            className="text-button"
-            onClick={retryHealth}
-            disabled={!canRetryHealth}
-          >
-            {t("router.retryHealth")}
-          </button>
+        <div className="router-tools">
+          <section>
+            <h3>{t("router.actionsAria")}</h3>
+            <div className="action-row" aria-label={t("router.actionsAria")}>
+              <button
+                ref={startRouterRef}
+                type="button"
+                className="control-button"
+                onClick={start}
+                disabled={!canStart}
+              >
+                {t("router.start")}
+              </button>
+              <button
+                type="button"
+                className="control-button control-button--stop"
+                onClick={stop}
+                disabled={!canStop}
+              >
+                {t("router.stop")}
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                onClick={retryHealth}
+                disabled={!canRetryHealth}
+              >
+                {t("router.retryHealth")}
+              </button>
+            </div>
+          </section>
+          <section className="router-diagnostics">
+            <h3>{t("router.diagnostics")}</h3>
+            <div className="router-diagnostics__actions">
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => void copySnapshot()}
+              >
+                {t("router.copySnapshot")}
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => void exportBundle()}
+              >
+                {t("router.exportBundle")}
+              </button>
+            </div>
+            <p>{t("router.exportHint")}</p>
+            {diagnosticsStatus && (
+              <p role={diagnosticsStatus.role}>{t(diagnosticsStatus.key)}</p>
+            )}
+          </section>
         </div>
 
         {failureGuidance && (

@@ -323,6 +323,7 @@ export const en: Record<TranslationKey, string> = {
   "router.upstreamHealthLastKnown": "Upstream health (last known)",
   "router.localAddress": "Local address",
   "router.actionsAria": "Router actions",
+  "router.diagnostics": "Diagnostics and export",
   "router.start": "Start router",
   "router.stop": "Stop router",
   "router.retryHealth": "Retry health check",
@@ -858,6 +859,13 @@ export const en: Record<TranslationKey, string> = {
   "agents.selectAgent": "Select {agent}",
   "agents.selectedCount": "{count} Agents selected",
   "agents.generatePreview": "Generate write preview",
+  "agents.previewClaude":
+    "Switch to Claude Code to resolve pending models or roles.",
+  "agents.previewScores":
+    "Claude Code: {models} lack capability scores. Assign them manually or exclude them from automatic ranking in the model compatibility and scores section.",
+  "agents.previewRoles":
+    "Claude Code: choose selected models that support anthropic-messages for these roles: {roles}.",
+  "agents.previewDsh": "Correct the marked fields on the dsh tab.",
   "agents.fileCount": "{count} files",
   "agents.approvalBoundary": "APPROVAL BOUNDARY",
   "agents.reviewScope": "Review change scope",
@@ -1104,6 +1112,58 @@ export const en: Record<TranslationKey, string> = {
   "agents.dsh.overlayNote":
     "A dsh launcher overlay (--patch and friends) cannot be checked statically; if it overrides the same entry, dsh itself refuses the write.",
   "agents.wizard.steps": "Agent configuration wizard steps",
+  "agents.claudeRank.title": "Claude protocol and capability mapping",
+  "agents.claudeWorkspace.primaryTitle": "Primary model & token budget",
+  "agents.claudeWorkspace.primaryHint":
+    "Default model and inheritance source for Claude roles.",
+  "agents.claudeWorkspace.rolesTitle": "Protocol roles & capability mapping",
+  "agents.claudeWorkspace.rolesHint":
+    "Assign models by capability or adjust each role manually.",
+  "agents.claudeWorkspace.agentsLabel": "Agent configuration sections",
+  "agents.claudeWorkspace.targets": "Target Agents",
+  "agents.claudeWorkspace.selectedModels": "{count} selected models",
+  "agents.claudeRank.intro":
+    "Roles use supported protocols and capability scores; adjust them below.",
+  "agents.claudeRank.details":
+    "Model compatibility and scores · {supported}/{total} eligible for Claude",
+  "agents.claudeRank.disabled": "Disabled",
+  "agents.claudeRank.roleLabel.primary": "Default",
+  "agents.claudeRank.roleLabel.opus": "OPUS",
+  "agents.claudeRank.roleLabel.sonnet": "SONNET",
+  "agents.claudeRank.roleLabel.haiku": "HAIKU",
+  "agents.claudeRank.roleLabel.fable": "FABLE",
+  "agents.claudeRank.refresh": "Refresh catalog and review again",
+  "agents.claudeRank.stale":
+    "The catalog changed or could not be verified. Return to editing, refresh the catalog, and review a new preview.",
+  "agents.claudeRank.note":
+    "Only selected models explicitly supporting Anthropic Messages are eligible. Claude's default may differ from the primary model for other Agents.",
+  "agents.claudeRank.fable":
+    "FABLE requires Claude Code 2.1.170 or later; disable it if unsupported.",
+  "agents.claudeRank.applyAutomatic": "Reassign Claude roles by capability",
+  "agents.claudeRank.applyAutomaticNote":
+    "Replace Claude's role choices using the selected models' protocols and scores; a disabled FABLE stays disabled. First exclude eligible models with unknown scores and resolve unfinished text drafts.",
+  "agents.claudeRank.score": "Capability score: {score}",
+  "agents.claudeRank.unknown": "unknown",
+  "agents.claudeRank.supported": "Native Anthropic Messages support",
+  "agents.claudeRank.converted":
+    "Router accepts Anthropic Messages (may translate)",
+  "agents.claudeRank.unsupported": "Does not support Anthropic Messages",
+  "agents.claudeRank.protocolUnknown":
+    "Protocol unknown; unavailable for Claude",
+  "agents.claudeRank.noCandidates":
+    "No eligible Claude model. For translated models, check that 9router reports accepted input protocols and refresh the catalog. You can also change models or remove Claude to continue.",
+  "agents.claudeRank.oldUnavailable":
+    "The existing Claude configuration references unavailable models: {models}. Select a new Claude default explicitly and review each role.",
+  "agents.claudeRank.exclude": "Exclude {model} from Claude automatic ranking",
+  "agents.claudeRank.unhandled":
+    "These models support the protocol but have unknown scores: exclude each one or assign it manually to a role.",
+  "agents.claudeRank.invalid": "Fix model {model} for role {role}: {reason}.",
+  "agents.claudeRank.missing": "not selected",
+  "agents.claudeRank.unselected": "not selected in the model step",
+  "agents.claudeRank.manual": "manual",
+  "agents.claudeRank.auto": "automatic",
+  "agents.claudeRank.inherit": "inherits the default",
+  "agents.claudeRank.role": "{role}: {model} ({source}, score {score})",
   "agents.capability.derived": "from catalog",
   "agents.capability.manual": "set by hand",
   "agents.capability.unknownShort": "unknown",
@@ -1114,6 +1174,17 @@ export const en: Record<TranslationKey, string> = {
   "agents.wizard.catalogTitle": "Router model catalog",
   "agents.wizard.searchPlaceholder": "Filter by model name",
   "agents.wizard.primary": "Primary model",
+  "agents.pick.all": "All",
+  "agents.pick.chosen": "Selected",
+  "agents.pick.unknown": "Unknown protocol",
+  "agents.pick.multi": "Multimodal only",
+  "agents.pick.visible": "Select all visible models",
+  "agents.pick.clear": "Clear selection",
+  "agents.pick.empty": "No models match. Reset filters",
+  "agents.pick.name": "Model and protocol",
+  "agents.pick.caps": "Capabilities and inputs",
+  "agents.review.all": "All changes",
+  "agents.review.scope": "Writing updates all listed Agents:",
   "agents.wizard.context": "Context",
   "agents.wizard.output": "Max output",
   "agents.wizard.input": "Input modalities",
@@ -1139,7 +1210,7 @@ export const en: Record<TranslationKey, string> = {
   "agents.catalog.recheck": "Check again",
   "agents.catalog.checking": "Checking the router catalog…",
   "agents.catalog.unconfirmed":
-    "Cannot confirm: the router catalog was not fetched. Configuration and writing are unaffected.",
+    "Cannot confirm: the router catalog was not fetched. You can keep editing; the catalog must be verified before writing.",
   "agents.catalog.undeterminable":
     "Cannot determine: no usable catalog baseline yet (it is recorded after the first successful write).",
   "agents.catalog.unchanged": "The router catalog matches the last write.",

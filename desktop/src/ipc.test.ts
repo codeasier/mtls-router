@@ -530,8 +530,23 @@ describe("typed desktop API", () => {
       },
     };
     const modes = { claude: "rebuild" } satisfies AgentModes;
-    await api.previewAgents(["claude"], "flow", "catalog", modelConfig, modes);
-    await api.renderAgentConfig(["claude"], "flow", "catalog", modelConfig);
+    await api.previewAgents(
+      ["claude"],
+      "flow",
+      "catalog",
+      modelConfig,
+      modes,
+      null,
+      ["m"],
+    );
+    await api.renderAgentConfig(
+      ["claude"],
+      "flow",
+      "catalog",
+      modelConfig,
+      null,
+      ["m"],
+    );
     await api.writeAgents(
       ["claude"],
       "flow",
@@ -541,6 +556,8 @@ describe("typed desktop API", () => {
       false,
       false,
       ["claude"],
+      null,
+      ["m"],
     );
 
     expect(invoke).toHaveBeenNthCalledWith(1, COMMANDS.agentDetect);
@@ -553,6 +570,7 @@ describe("typed desktop API", () => {
         flow_id: "flow",
         catalog_token: "catalog",
         model_config: modelConfig,
+        selected_models: ["m"],
         modes,
       },
     });
@@ -562,6 +580,7 @@ describe("typed desktop API", () => {
         flow_id: "flow",
         catalog_token: "catalog",
         model_config: modelConfig,
+        selected_models: ["m"],
       },
     });
     expect(invoke).toHaveBeenNthCalledWith(5, COMMANDS.agentWrite, {
@@ -570,6 +589,7 @@ describe("typed desktop API", () => {
         flow_id: "flow",
         catalog_token: "catalog",
         model_config: modelConfig,
+        selected_models: ["m"],
         revision_token: "revision-1",
         approve_managed_overwrite: false,
         approve_codex_auth_change: false,
@@ -578,6 +598,25 @@ describe("typed desktop API", () => {
     });
     expect(invoke.mock.calls[4][1]).not.toHaveProperty("request.modes");
     expect(JSON.stringify(invoke.mock.calls)).not.toContain("api_key");
+  });
+
+  it("passes optional catalog scores and protocols through discovery and probe", async () => {
+    const modelDetails = [
+      { id: "min", capability_score: 0, protocols: ["anthropic-messages"] },
+      {
+        id: "max",
+        capability_score: 100,
+        protocols: ["openai-chat", "anthropic-messages"],
+        recommended_protocol: "openai-chat",
+      },
+      { id: "old" },
+    ];
+    const invoke = vi.fn().mockResolvedValue({ model_details: modelDetails });
+    const api = createDesktopApi(invoke as InvokeFn);
+    expect((await api.discoverModels(["claude"])).model_details).toEqual(
+      modelDetails,
+    );
+    expect((await api.probeAgentCatalog()).model_details).toEqual(modelDetails);
   });
 
   it("uses exact key-free cleanup command payloads", async () => {

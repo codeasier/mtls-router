@@ -17,7 +17,7 @@ import { navigationItems, type SectionId } from "./model";
 import { NavIcon } from "./NavIcon";
 import { RouterPage } from "./RouterPage";
 import { SettingsPage } from "./SettingsPage";
-import { ThemeProvider } from "./theme";
+import { isThemeId, THEMES, ThemeProvider, useTheme } from "./theme";
 import { UsagePage } from "./UsagePage";
 
 const sectionKeys: Record<SectionId, string> = {
@@ -86,6 +86,30 @@ function CollapseIcon({ collapsed }: { collapsed: boolean }) {
         <path d="M10 3.5 5.5 8 10 12.5" fill="none" strokeLinecap="round" />
       )}
     </svg>
+  );
+}
+
+function AppearanceMenu() {
+  const { t } = useI18n();
+  const { theme, setTheme } = useTheme();
+  return (
+    <label className="appearance-menu" data-theme-preview={theme}>
+      <span className="theme-option__swatch" aria-hidden="true" />
+      <span aria-hidden="true">{t(`settings.theme.${theme}`)}</span>
+      <select
+        aria-label={t("settings.theme")}
+        value={theme}
+        onChange={({ currentTarget }) => {
+          if (isThemeId(currentTarget.value)) setTheme(currentTarget.value);
+        }}
+      >
+        {THEMES.map((id) => (
+          <option key={id} value={id}>
+            {t(`settings.theme.${id}`)}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -325,6 +349,8 @@ function AppContent({ api }: { api: DesktopApi }) {
             <button
               key={id}
               type="button"
+              title={t(navigationKeys[id])}
+              data-section={id}
               className={
                 activeSection === id ? "nav-item is-active" : "nav-item"
               }
@@ -373,19 +399,19 @@ function AppContent({ api }: { api: DesktopApi }) {
                 : t("app.sidebarCollapse")}
             </span>
           </button>
-          <span className="connection-light" aria-hidden="true" />
-          <div className="sidebar-foot__status">
-            <strong>{t("app.localMode")}</strong>
-            <small>{t("app.safeControlPlane")}</small>
-          </div>
         </div>
       </aside>
 
       <main id="main-content" data-section={activeSection}>
         <header className="topbar">
+          <NavIcon id={activeSection} />
           <h1 ref={sectionHeadingRef} tabIndex={-1}>
             {t(`${sectionKey}.title` as TranslationKey)}
           </h1>
+          <AppearanceMenu />
+          <span className="local-mode" title={t("app.safeControlPlane")}>
+            {t("app.localMode")}
+          </span>
         </header>
 
         <div className="main-scroll">

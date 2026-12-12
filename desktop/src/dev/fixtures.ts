@@ -149,6 +149,7 @@ export const fixtureModelDetails: ModelDetails[] = [
     reasoning: true,
     protocols: ["openai-responses", "anthropic-messages"],
     recommended_protocol: "openai-responses",
+    capability_score: 76,
   },
   {
     id: "mock-opencode",
