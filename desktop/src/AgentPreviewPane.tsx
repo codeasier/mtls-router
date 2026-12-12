@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AgentTarget } from "./agentPresentation";
-import { agentNames } from "./agentPresentation";
+import { AgentLogo, agentNames } from "./agentPresentation";
 import { useI18n } from "./i18n";
 import {
   sanitizeSensitiveText,
@@ -124,6 +124,7 @@ function AgentPreviewPaneContent({
 }: AgentPreviewPaneProps) {
   const { t } = useI18n();
   const [approveDrift, setApproveDrift] = useState(false);
+  const [filter, setFilter] = useState<AgentId | null>(null);
   const [approveAuth, setApproveAuth] = useState(false);
   const [rebuildDialogOpen, setRebuildDialogOpen] = useState(false);
   const cancelRebuildRef = useRef<HTMLButtonElement>(null);
@@ -234,46 +235,99 @@ function AgentPreviewPaneContent({
     <>
       <div className="preview-layout">
         <div className="preview-main">
-          <section className="preview-agent">
-            <div className="preview-agent__heading">
-              <h3>{t("agents.fragments")}</h3>
-            </div>
-            {preview.fragments.map((fragment) => (
-              <article
-                className="fragment-card"
-                key={`${fragment.agent}-${fragment.role}`}
+          <div className="wizard-review-bar">
+            <div className="wizard-segments">
+              <button
+                type="button"
+                aria-pressed={filter === null}
+                onClick={() => setFilter(null)}
               >
-                <strong>
-                  {agentNames[fragment.agent]} / {safe(fragment.role)}
-                </strong>
-                <code>{safe(fragment.path)}</code>
-                <pre>{safe(fragment.content)}</pre>
-              </article>
-            ))}
-          </section>
-          <section className="preview-agent">
-            <div className="preview-agent__heading">
-              <h3>{t("agents.effects")}</h3>
-            </div>
-            <div className="preview-files">
-              {preview.files.map((effect) => (
-                <AgentFileEffectCard
-                  key={`${effect.path}-${effect.role}`}
-                  effect={effect}
-                />
+                {t("agents.review.all")} ({targets.length})
+              </button>
+              {targets.map(({ agent }) => (
+                <button
+                  type="button"
+                  key={agent}
+                  aria-pressed={filter === agent}
+                  onClick={() => setFilter(agent)}
+                >
+                  {agentNames[agent]}
+                </button>
               ))}
-              {preview.state_change && (
-                <AgentFileEffectCard effect={preview.state_change} />
-              )}
-              {preview.state_backup && (
-                <AgentFileEffectCard effect={preview.state_backup} />
-              )}
             </div>
-          </section>
+            <span>{t("agents.fragments")}</span>
+          </div>
+          {targets
+            .filter(({ agent }) => !filter || filter === agent)
+            .map(({ agent }) => (
+              <section key={agent} className="preview-agent">
+                <div className="preview-agent__heading">
+                  <AgentLogo agent={agent} />
+                  <h3>{agentNames[agent]}</h3>
+                </div>
+                <div className="preview-files">
+                  {preview.files
+                    .filter((effect) => effect.agent === agent)
+                    .map((effect) => (
+                      <AgentFileEffectCard
+                        key={`${effect.path}-${effect.role}`}
+                        effect={effect}
+                      />
+                    ))}
+                </div>
+                {preview.fragments
+                  .filter((fragment) => fragment.agent === agent)
+                  .map((fragment) => (
+                    <article
+                      className="fragment-card"
+                      key={`${fragment.agent}-${fragment.role}`}
+                    >
+                      <strong>{safe(fragment.role)}</strong>
+                      <code>{safe(fragment.path)}</code>
+                      <pre>{safe(fragment.content)}</pre>
+                    </article>
+                  ))}
+              </section>
+            ))}
+          {(preview.state_change ||
+            preview.state_backup ||
+            preview.files.some((effect) => !effect.agent)) && (
+            <section className="preview-agent">
+              <div className="preview-agent__heading">
+                <h3>{t("agents.effects")}</h3>
+              </div>
+              <div className="preview-files">
+                {preview.files
+                  .filter((effect) => !effect.agent)
+                  .map((effect) => (
+                    <AgentFileEffectCard
+                      key={`${effect.path}-${effect.role}`}
+                      effect={effect}
+                    />
+                  ))}
+                {preview.state_change && (
+                  <AgentFileEffectCard effect={preview.state_change} />
+                )}
+                {preview.state_backup && (
+                  <AgentFileEffectCard effect={preview.state_backup} />
+                )}
+              </div>
+            </section>
+          )}
         </div>
         <aside className="approval-rail">
           <p className="overline">{t("agents.approvalBoundary")}</p>
           <h3>{t("agents.reviewScope")}</h3>
+          <p>{t("agents.review.scope")}</p>
+          <ul className="review-targets">
+            {targets.map(({ agent, mode }) => (
+              <li key={agent}>
+                <AgentLogo agent={agent} />
+                {agentNames[agent]}
+                <code>{mode}</code>
+              </li>
+            ))}
+          </ul>
           {preview.managed_collisions.map((collision) => (
             <p
               className="collision"

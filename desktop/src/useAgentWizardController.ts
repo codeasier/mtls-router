@@ -151,6 +151,7 @@ export interface AgentWizardController {
   toggleClaudeExcluded(model: string): void;
   flow: AgentModelsResult | null;
   toggleModel(model: string): void;
+  selectModels(ids: string[], selected: boolean): void;
   setPrimary(model: string): void;
   toggleTarget(agent: AgentId): void;
   goToStep(step: EditableStep): void;
@@ -635,12 +636,15 @@ export function useAgentWizardController({
     [commit],
   );
 
-  const toggleModel = useCallback(
-    (model: string) => {
+  const selectModels = useCallback(
+    (ids: string[], selected?: boolean) => {
       applySelection((current) => {
-        const models = current.models.includes(model)
-          ? current.models.filter((id) => id !== model)
-          : [...current.models, model];
+        const next = new Set(current.models);
+        for (const id of ids) {
+          if (selected ?? !next.has(id)) next.add(id);
+          else next.delete(id);
+        }
+        const models = [...next];
         const primary =
           current.primary && models.includes(current.primary)
             ? current.primary
@@ -1414,7 +1418,8 @@ export function useAgentWizardController({
     autoAssignClaude,
     toggleClaudeExcluded,
     flow: snapshot.flow,
-    toggleModel,
+    toggleModel: (model) => selectModels([model]),
+    selectModels,
     setPrimary,
     toggleTarget,
     goToStep,

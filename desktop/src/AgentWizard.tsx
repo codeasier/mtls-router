@@ -60,6 +60,7 @@ function phaseMessage(kind: string) {
 
 /** Explicit step navigation; the stepper itself stays a progress indicator. */
 function StepFooter({
+  summary,
   backLabel,
   nextLabel,
   nextDisabled,
@@ -67,6 +68,7 @@ function StepFooter({
   onNext,
 }: {
   backLabel?: string;
+  summary?: string;
   nextLabel: string;
   nextDisabled: boolean;
   onBack?: () => void;
@@ -74,6 +76,7 @@ function StepFooter({
 }) {
   return (
     <div className="agent-wizard__footer">
+      {summary && <strong aria-live="polite">{summary}</strong>}
       {backLabel && onBack && (
         <button type="button" className="text-button" onClick={onBack}>
           {backLabel}
@@ -533,12 +536,14 @@ export function AgentWizard({
             probe={controller.catalogProbe}
             droppedModels={controller.droppedModels}
             onToggle={controller.toggleModel}
+            onSelect={controller.selectModels}
             onPrimary={controller.setPrimary}
             onProbe={() => void controller.probeCatalog()}
             onRefresh={() => void controller.refresh()}
             onAdopt={controller.adoptCatalogValues}
           />
           <StepFooter
+            summary={`${t("agents.claudeWorkspace.selectedModels", { count: controller.selection.models.length })} · ${t("agents.primaryModel")} ${sanitizeSensitiveText(controller.selection.primary ?? "—")}`}
             nextLabel={t("agents.wizard.next")}
             nextDisabled={controller.selection.models.length === 0}
             onNext={() => controller.goToStep("agents")}
