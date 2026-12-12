@@ -2,6 +2,38 @@
 
 [中文](zh-CN/CHANGELOG.md)
 
+## v0.6.4 - 2026-12-13
+
+This release makes Claude role mapping protocol-aware and capability-ranked in the desktop Agent wizard, defaults large catalog contexts to 1M, and unifies the console around one theme system while separating router controls from diagnostics. Claude selections, bulk model selection, and the write preview now state explicitly which models are eligible, what is selected, and why a write is blocked.
+
+### Added
+
+- Claude role mapping considers only selected models that explicitly accept `anthropic-messages`, including translated input protocols; an absent input list falls back to native protocols, and an empty or malformed list grants no access. Eligible models are ranked by `capability_score`: the highest score fills the default and FABLE, while OPUS, SONNET, and HAIKU take the following scores and repeat the lowest eligible ranked model when fewer distinct models are available. Existing or manually chosen roles and an explicitly disabled FABLE are preserved until **Reassign Claude roles by capability** is chosen; that action reapplies the current ranking without affecting other Agents. An eligible model without a score must be excluded from Claude ranking or assigned explicitly, and a model without a compatible protocol cannot be assigned. Claude's model controls list only compatible models.
+- A newly selected Claude model defaults to 1M when the catalog context window is greater than 1,000,000 and to Standard otherwise; inherited roles use the primary model's mode. A stored or manually changed mode is preserved, and catalog size is not treated as proof of runtime 1M support.
+- The model picker adds protocol filters, an unknown-protocol filter, and an input-modality filter, shows the recommended protocol on each row, and lets the header checkbox select or clear the filtered rows. **Clear selection** removes every pick, including models hidden by a filter; filtering the preview by Agent only changes the review view and no longer narrows the write scope, and the confirmation panel lists every Agent that will be updated.
+- The top bar and Settings share one Warm sand, Light, and Dark theme switcher backed by the same device-local preference. Navigation and the router dashboard are restructured, and router start/stop controls are separated from diagnostics.
+
+### Changed
+
+- Claude previews bind the selected models and a trusted protocol and score snapshot. A catalog that changed or cannot be verified at write time rejects the write and requires a refreshed preview; the manager never trusts protocol or score values supplied by the webview.
+- The Agent workspace uses a compact single-page layout and a cool palette, with the Claude default, roles, compatibility, and scores grouped for scanning. Theme labels stay visible in the macOS appearance selector.
+- When the catalog check cannot confirm router state, it says editing can continue but the catalog must be verified before writing.
+
+### Fixed
+
+- A blocked write preview now lists its reasons next to the action — catalog checking or conflict, an invalid draft, unresolved dsh fields, or Claude models and roles that still need a decision — instead of leaving the button disabled without explanation.
+- Agent write responses keep `error_code` absent when a target has none and map known codes to stable names, so a successful write is no longer rejected by the desktop response contract.
+- Claude role guidance stays on the Claude tab, scored models prefill new roles even when other scores are missing, and accepted input protocols now qualify translated routes during ranking and write validation without guessing support.
+
+### Upgrade notes
+
+- 0.6.3 → 0.6.4: install the whole-package update. The account session, model API key, and Agent files are preserved.
+- Existing Claude roles stay unchanged until you choose **Reassign Claude roles by capability**. A Claude write requires every role to reference a selected model that explicitly supports Anthropic Messages; models with unknown scores must be excluded or assigned manually.
+- The 1M default is derived from the catalog context window only. Change the mode if the runtime rejects it; a rejection does not rewrite configuration or fall back to another model.
+- Historical Go CLI, manager, setup packages, and releases remain frozen and are not rebuilt or republished.
+
+---
+
 ## v0.6.3 - 2026-12-10
 
 This release makes Agent configuration model-first: choose models from the router catalog, then the Agents that should receive them, and write every selected Agent in one transaction. Catalog details now fill each Agent's capability fields, a read-only catalog check reports router-side drift before a write fails, dsh becomes a fourth managed target with routes derived from each model's recommended protocol, and managed provider ids move to `cRouter` with legacy `mtls-router` blocks migrated in the same write. Authentication refresh survives clock skew and connect failures without replaying a possibly consumed token, and the gateway allows larger model request bodies without loosening the authentication endpoints.
