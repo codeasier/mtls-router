@@ -231,11 +231,9 @@ function claudeSection(
         handledUnknown.add(value.model);
     }
   }
-  const automatic = rankClaudeModels(
-    selection.models,
-    details,
-    handledUnknown,
-  ).mapping;
+  const ranking = rankClaudeModels(selection.models, details, handledUnknown);
+  // A catalog refresh with missing scores must not replace an existing mapping.
+  const automatic = stored?.primary.model ? ranking.mapping : ranking.suggested;
   const primary =
     manual.has("primary") && stored
       ? stored.primary.model
@@ -255,7 +253,7 @@ function claudeSection(
     }
     return automatic
       ? claudeModelSelection(automatic[name], details)
-      : (current ?? { inherit_primary: true });
+      : (current ?? { model: "" });
   };
   const fable =
     manual.has("fable") && stored

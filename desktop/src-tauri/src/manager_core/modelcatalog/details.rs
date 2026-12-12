@@ -57,6 +57,8 @@ pub struct ModelDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocols: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_protocols: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended_protocol: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capability_score: Option<u8>,
@@ -82,6 +84,7 @@ impl ModelDetails {
             && self.thinking_range.is_none()
             && self.thinking_levels.is_none()
             && self.protocols.is_none()
+            && self.accepted_protocols.is_none()
             && self.recommended_protocol.is_none()
             && self.capability_score.is_none()
     }
@@ -183,6 +186,13 @@ fn details_for(id: &str, item: &Map<String, Value>) -> Option<ModelDetails> {
         .ok()
         .flatten();
     details.protocols = optional_list(item.get("protocols")).ok().flatten();
+    // Only an absent field permits legacy fallback. Invalid declarations grant no inputs.
+    details.accepted_protocols = item.get("accepted_protocols").map(|value| {
+        optional_list(Some(value))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    });
     details.capability_score = item
         .get("capability_score")
         .and_then(Value::as_u64)
@@ -381,6 +391,27 @@ mod tests {
         assert_eq!(bad_protocol.protocols, None);
         assert_eq!(bad_protocol.capability_score, Some(76));
         assert_eq!(bad_protocol.tools, Some(true));
+    }
+
+    #[test]
+    fn accepts_input_only_metadata_and_rejects_malformed_lists() {
+        let inputs = r#"{"data":[
+            {"id":"converted","accepted_protocols":["anthropic-messages"]},
+            {"id":"denied","accepted_protocols":[]},
+            {"id":"invalid","accepted_protocols":["anthropic-messages",1]}
+        ]}"#;
+        let converted = details_of(inputs, "converted").unwrap();
+        assert!(converted.protocols.is_none());
+        assert_eq!(
+            converted.accepted_protocols.unwrap(),
+            ["anthropic-messages"]
+        );
+        for id in ["denied", "invalid"] {
+            assert_eq!(
+                details_of(inputs, id).unwrap().accepted_protocols,
+                Some(vec![])
+            );
+        }
     }
 
     #[test]

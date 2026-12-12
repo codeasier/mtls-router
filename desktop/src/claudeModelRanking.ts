@@ -5,7 +5,8 @@ export type ClaudeProtocolStatus = "supported" | "unsupported" | "unknown";
 export function claudeProtocolStatus(
   detail: ModelDetails | undefined,
 ): ClaudeProtocolStatus {
-  const protocols = detail?.protocols;
+  const legacy = detail?.accepted_protocols === undefined;
+  const protocols = legacy ? detail?.protocols : detail.accepted_protocols;
   if (
     !Array.isArray(protocols) ||
     protocols.length > 32 ||
@@ -21,7 +22,8 @@ export function claudeProtocolStatus(
     )
   )
     return "unknown";
-  return protocols.includes("anthropic-messages") ? "supported" : "unsupported";
+  if (protocols.includes("anthropic-messages")) return "supported";
+  return legacy ? "unknown" : "unsupported";
 }
 
 export function claudeCapabilityScore(
@@ -48,6 +50,9 @@ export function rankClaudeModels(
       id,
       index,
       protocol: claudeProtocolStatus(detail),
+      native:
+        Array.isArray(detail?.protocols) &&
+        detail.protocols.includes("anthropic-messages"),
       score: claudeCapabilityScore(detail),
     };
   });
@@ -65,20 +70,22 @@ export function rankClaudeModels(
     .sort((a, b) => b.score - a.score || a.index - b.index);
   const tier = (index: number) =>
     ranked[Math.min(index, ranked.length - 1)]?.id;
+  // Prefill from scored models, but require resolution before explicit remapping.
+  const suggested = ranked.length
+    ? {
+        primary: tier(0)!,
+        fable: tier(0)!,
+        opus: tier(1)!,
+        sonnet: tier(2)!,
+        haiku: tier(3)!,
+      }
+    : null;
   return {
     candidates,
     unhandled,
     ranked,
-    mapping:
-      ranked.length > 0 && unhandled.length === 0
-        ? {
-            primary: tier(0)!,
-            fable: tier(0)!,
-            opus: tier(1)!,
-            sonnet: tier(2)!,
-            haiku: tier(3)!,
-          }
-        : null,
+    suggested,
+    mapping: unhandled.length === 0 ? suggested : null,
   };
 }
 

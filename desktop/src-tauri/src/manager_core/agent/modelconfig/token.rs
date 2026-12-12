@@ -62,8 +62,16 @@ pub struct CatalogModelMetadata {
 
 impl CatalogModelMetadata {
     pub fn from_details(details: &crate::manager_core::modelcatalog::ModelDetails) -> Self {
-        let protocols_hash = details.protocols.as_ref().map(|protocols| {
+        let inputs = details
+            .accepted_protocols
+            .as_ref()
+            .or(details.protocols.as_ref());
+        let protocols_hash = inputs.map(|protocols| {
             let mut hash = Sha256::new();
+            if details.accepted_protocols.is_some() {
+                hash.update(b"claude-inputs-v1\0");
+                hash.update(serde_json::to_vec(&details.protocols).expect("protocol strings"));
+            }
             hash.update(b"claude-protocols-v1\0");
             hash.update((protocols.len() as u64).to_be_bytes());
             for protocol in protocols {
@@ -74,7 +82,7 @@ impl CatalogModelMetadata {
         });
         Self {
             protocols_hash,
-            supports_anthropic: details.protocols.as_ref().is_some_and(|protocols| {
+            supports_anthropic: inputs.is_some_and(|protocols| {
                 protocols
                     .iter()
                     .any(|protocol| protocol == "anthropic-messages")

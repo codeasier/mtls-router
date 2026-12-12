@@ -1136,12 +1136,14 @@ export const en: Record<TranslationKey, string> = {
     "Replace Claude's role choices using the selected models' protocols and scores; a disabled FABLE stays disabled. First exclude eligible models with unknown scores and resolve unfinished text drafts.",
   "agents.claudeRank.score": "Capability score: {score}",
   "agents.claudeRank.unknown": "unknown",
-  "agents.claudeRank.supported": "Supports Anthropic Messages",
+  "agents.claudeRank.supported": "Native Anthropic Messages support",
+  "agents.claudeRank.converted":
+    "Router accepts Anthropic Messages (may translate)",
   "agents.claudeRank.unsupported": "Does not support Anthropic Messages",
   "agents.claudeRank.protocolUnknown":
     "Protocol unknown; unavailable for Claude",
   "agents.claudeRank.noCandidates":
-    "No eligible Claude model. Change the model selection, refresh the catalog, or remove Claude to continue with other Agents.",
+    "No eligible Claude model. For translated models, check that 9router reports accepted input protocols and refresh the catalog. You can also change models or remove Claude to continue.",
   "agents.claudeRank.oldUnavailable":
     "The existing Claude configuration references unavailable models: {models}. Select a new Claude default explicitly and review each role.",
   "agents.claudeRank.exclude": "Exclude {model} from Claude automatic ranking",

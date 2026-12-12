@@ -177,7 +177,7 @@ function ClaudeMappingPanel({
         </div>
       )}
 
-      {editable && unavailable.length > 0 && (
+      {editable && supported > 0 && unavailable.length > 0 && (
         <p className="claude-rank__alert" role="alert">
           {t("agents.claudeRank.oldUnavailable", {
             models: unavailable.map(sanitizeSensitiveText).join(", "),
@@ -195,6 +195,7 @@ function ClaudeMappingPanel({
         </p>
       )}
       {editable &&
+        supported > 0 &&
         mapping.invalid.map((item) => (
           <p className="claude-rank__alert" role="alert" key={item.role}>
             {t("agents.claudeRank.invalid", {
@@ -284,7 +285,9 @@ function ClaudeMappingPanel({
                 >
                   {t(
                     candidate.protocol === "supported"
-                      ? "agents.claudeRank.supported"
+                      ? candidate.native
+                        ? "agents.claudeRank.supported"
+                        : "agents.claudeRank.converted"
                       : candidate.protocol === "unsupported"
                         ? "agents.claudeRank.unsupported"
                         : "agents.claudeRank.protocolUnknown",
@@ -625,11 +628,15 @@ export function AgentWizard({
                 onClick={() => setActiveAgent(agent)}
               >
                 <AgentLogo agent={agent} /> {agentNames[agent]}
+                {agent === "claude" &&
+                  controller.claudeMapping &&
+                  !controller.claudeMapping.valid && (
+                    <span aria-hidden="true"> · !</span>
+                  )}
               </button>
             ))}
           </nav>
-          {(displayedAgent === "claude" ||
-            !controller.claudeMapping?.valid) && (
+          {displayedAgent === "claude" && (
             <ClaudeMappingPanel controller={controller} editable />
           )}
           {configSections}

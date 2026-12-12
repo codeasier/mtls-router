@@ -1119,11 +1119,12 @@ export const zhCN = {
     "用当前所选模型的协议和评分替换 Claude 的角色选择；已关闭的 FABLE 保持关闭。评分未知的合格模型须先排除，未完成的文本草稿须先处理。",
   "agents.claudeRank.score": "能力分：{score}",
   "agents.claudeRank.unknown": "未知",
-  "agents.claudeRank.supported": "支持 Anthropic Messages",
+  "agents.claudeRank.supported": "原生支持 Anthropic Messages",
+  "agents.claudeRank.converted": "路由支持 Anthropic Messages（可经转换）",
   "agents.claudeRank.unsupported": "不支持 Anthropic Messages",
-  "agents.claudeRank.protocolUnknown": "协议未知，不能用于 Claude",
+  "agents.claudeRank.protocolUnknown": "目录未确认支持 Anthropic Messages",
   "agents.claudeRank.noCandidates":
-    "没有符合条件的 Claude 模型。请修改模型选择、刷新目录，或移除 Claude 后继续其他 Agent。",
+    "没有符合条件的 Claude 模型。若模型需要协议转换，请确认 9router 已提供输入协议信息并刷新目录。也可更换模型或移除 Claude 后继续。",
   "agents.claudeRank.oldUnavailable":
     "已有 Claude 配置引用不可用模型：{models}。请明确选择新的 Claude 默认模型并审阅各角色。",
   "agents.claudeRank.exclude": "从 Claude 自动排序中排除 {model}",

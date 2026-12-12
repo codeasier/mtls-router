@@ -339,10 +339,15 @@ describe("model-first Agent wizard", () => {
       },
       {
         id: "model-d",
-        protocols: ["anthropic-messages"],
+        protocols: ["openai-chat"],
+        accepted_protocols: ["openai-chat", "anthropic-messages"],
         capability_score: 95,
       },
-      { id: "model-e", protocols: ["openai-chat"], capability_score: 99 },
+      {
+        id: "model-e",
+        accepted_protocols: ["openai-chat"],
+        capability_score: 99,
+      },
     ];
     const { api, discoverModels, previewAgents } = makeApi({
       models: modelDetails.map((detail) => detail.id),
@@ -394,6 +399,7 @@ describe("model-first Agent wizard", () => {
       fireEvent.click(screen.getByText(/模型兼容性与评分/)),
     );
     expect(screen.getByText("不支持 Anthropic Messages")).toBeVisible();
+    expect(screen.getByText(/路由支持 Anthropic Messages/)).toBeVisible();
     await act(async () =>
       fireEvent.click(screen.getByRole("button", { name: "生成写入预览" })),
     );
@@ -518,11 +524,28 @@ describe("model-first Agent wizard", () => {
     await renderWizard(api);
     await pickModels(["model-a", "model-b"]);
     await act(async () => fireEvent.click(stepButton("选 Agent")));
-    await applyAgents(["Claude Code"]);
+    await applyAgents(["Claude Code", "OpenCode"]);
     await waitFor(() =>
-      expect(discoverModels).toHaveBeenLastCalledWith(["claude"]),
+      expect(discoverModels).toHaveBeenLastCalledWith(["claude", "opencode"]),
     );
     await act(async () => fireEvent.click(stepButton("配置")));
+    expect(screen.getByText(/评分未知：/)).toBeVisible();
+    expect(screen.queryByText(/请修正角色/)).toBeNull();
+    for (const role of ["opus", "sonnet", "haiku"]) {
+      expect(
+        screen.getByRole("combobox", { name: `${role} 模型` }),
+      ).toHaveValue("model-a");
+    }
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "OpenCode" })),
+    );
+    expect(screen.queryByText(/评分未知：/)).toBeNull();
+    expect(screen.queryByText(/模型兼容性与评分/)).toBeNull();
+    expect(screen.getByRole("button", { name: "生成写入预览" })).toBeDisabled();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Claude Code" })),
+    );
+    expect(screen.getByText(/评分未知：/)).toBeVisible();
     expect(screen.getByRole("button", { name: "生成写入预览" })).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "按能力分重新分配 Claude 角色" }),
@@ -562,6 +585,7 @@ describe("model-first Agent wizard", () => {
     );
     await act(async () => fireEvent.click(stepButton("配置")));
     expect(screen.getByText(/没有符合条件的 Claude 模型/)).toBeVisible();
+    expect(screen.queryByText(/请修正角色/)).toBeNull();
     expect(screen.getByRole("button", { name: "生成写入预览" })).toBeDisabled();
     await act(async () => fireEvent.click(stepButton("选 Agent")));
     await applyAgents(["Claude Code"]);
@@ -596,11 +620,9 @@ describe("model-first Agent wizard", () => {
       expect(discoverModels).toHaveBeenLastCalledWith(["claude"]),
     );
     await act(async () => fireEvent.click(stepButton("配置")));
-    await act(async () =>
-      fireEvent.click(
-        screen.getByRole("checkbox", { name: "haiku 继承主模型" }),
-      ),
-    );
+    expect(
+      screen.getByRole("checkbox", { name: "haiku 继承主模型" }),
+    ).not.toBeChecked();
     await act(async () =>
       fireEvent.change(screen.getByRole("combobox", { name: "haiku 模型" }), {
         target: { value: "model-b" },

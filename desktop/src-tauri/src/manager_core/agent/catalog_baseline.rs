@@ -39,6 +39,8 @@ pub struct BaselineModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocols: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_protocols: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capability_score: Option<u8>,
 }
 
@@ -52,6 +54,7 @@ impl BaselineModel {
             input_modalities,
             reasoning: details.reasoning,
             protocols: details.protocols.clone(),
+            accepted_protocols: details.accepted_protocols.clone(),
             capability_score: details.capability_score,
         }
     }
@@ -284,6 +287,9 @@ fn changed_fields(baseline: &BaselineModel, current: &BaselineModel) -> Vec<Stri
         if left != right {
             fields.push("protocols".to_owned());
         }
+    }
+    if baseline.accepted_protocols != current.accepted_protocols {
+        fields.push("accepted_protocols".to_owned());
     }
     if let (Some(left), Some(right)) = (baseline.capability_score, current.capability_score) {
         if left != right {

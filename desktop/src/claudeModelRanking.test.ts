@@ -12,6 +12,27 @@ function detail(
 }
 
 describe("Claude protocol and score ranking", () => {
+  it("honors explicit denial and never assumes conversion", () => {
+    const result = rankClaudeModels(
+      ["legacy", "denied", "converted"],
+      [
+        detail("legacy", 99, ["openai-chat"]),
+        { ...detail("denied", 98), accepted_protocols: [] },
+        {
+          id: "converted",
+          accepted_protocols: ["anthropic-messages"],
+          capability_score: 90,
+        },
+      ],
+    );
+    expect(result.candidates.map((item) => item.protocol)).toEqual([
+      "unknown",
+      "unsupported",
+      "supported",
+    ]);
+    expect(result.mapping?.primary).toBe("converted");
+  });
+
   it("skips ineligible higher scores before assigning all tiers", () => {
     const result = rankClaudeModels(
       ["a", "b", "c"],

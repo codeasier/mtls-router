@@ -730,6 +730,7 @@ export interface ModelDetails {
   thinking_range?: ThinkingRange;
   thinking_levels?: string[];
   protocols?: string[];
+  accepted_protocols?: string[];
   recommended_protocol?: string;
   capability_score?: number;
 }

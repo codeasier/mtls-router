@@ -101,7 +101,8 @@ Agent 配置采用模型优先的单页向导（选模型 → 选 Agent → 配�
 1. 进入向导即执行 `agent.detect` 并只读取凭据摘要；存在 key 时为全部四个 Agent 调用一次 `agent.models`，得到共享模型目录、目录详情与基线比对。没有 key、认证失败或目录不可用时，向导只展示安全检测 metadata 与恢复入口，不暴露字段级配置；这是因为 render 与 preview 都需要由已认证 `agent.models` discovery 签发的 catalog token。Webview 绝不会收到 key。
 2. 选模型：在目录中多选模型，并指定 Codex 与 OpenCode 使用的**主模型**；Claude 单独选择默认模型，规则见下文。所选模型还会进入 OpenCode `models` 与 dsh route。每个模型展示目录给出的上下文窗口、输出上限、输入模态、推理与工具能力；目录未提供的项标注「未知」，绝不臆造默认值。
 3. 选 Agent：勾选要应用所选模型的目标，可多选。清理仍是独立入口，不参与写入事务。目标是否可写、是否具备恢复资格由检测决定。
-4. 配置：每个已选 Agent 提供其原生字段。Claude 先从所选模型中筛选 `protocols` 明确包含 `anthropic-messages` 的模型，再按 `capability_score` 降序排序（同分按选择顺序）。默认模型和 FABLE 使用最高分，OPUS、SONNET、HAIKU 依次使用后续模型；不足时复用最低档的合格模型。已有或手动编辑的角色以及显式关闭的 FABLE 会保留。FABLE 要求 Claude Code 2.1.170 或更高版本。协议合格但评分未知时，须将该模型排除出 Claude 排序或手动分配给角色；协议未知或不合格时不能分配。没有合格模型时，可修改选择、刷新目录，或移除 Claude 后继续配置其他 Agent。这些字段依赖上游 9router 目录；缺失时保持未知。目标集合变化会重新绑定 discovery flow，新 flow 中不存在的模型会从选择中移除并提示。
+4. 配置：每个已选 Agent 提供其原生字段。Claude 要求 `accepted_protocols` 明确包含 `anthropic-messages`（含协议转换）。仅当该字段缺失时，才按 `protocols` 判断原生支持；空数组或格式错误均不放行。合格模型按 `capability_score` 降序排序（同分按选择顺序）。默认模型和 FABLE 使用最高分，OPUS、SONNET、HAIKU 依次使用后续模型；不足时复用最低档的合格模型。已有或手动编辑的角色以及显式关闭的 FABLE 会保留。FABLE 要求 Claude Code 2.1.170 或更高版本。协议合格但评分未知时，须将该模型排除出 Claude 排序或手动分配给角色；协议未知或不合格时不能分配。没有合格模型时，可修改选择、刷新目录，或移除 Claude 后继续配置其他 Agent。这些字段依赖上游 9router 目录；缺失时保持未知。目标集合变化会重新绑定 discovery flow，新 flow 中不存在的模型会从选择中移除并提示。
+   Claude 角色详情仅在其标签页展示。部分模型缺少评分时，仍用有评分的合格模型预填新角色。没有可排名的模型时，新角色留空，需手动选择模型或开启继承。
 5. 生成一次覆盖全部所选 Agent 的结构化预览，审查脱敏片段以及每个创建、替换、保留、迁移、漂移批准、状态与备份操作；预览必须精确属于所选 Agent 集合，跨 Agent 的片段、文件、漂移或碰撞都会让写入 fail-closed。
 6. 批准并写入：一次 `agent.write` 事务覆盖全部所选 Agent。托管漂移与 Codex 认证变更仍需显式批准；rebuild 需要单独的破坏性确认，并且必须与预览精确一致。写入前 Rust 会重新加载已保存的全局 key，manager 会刷新目录。成功后同页显示结果，并重新读取磁盘状态作为新的基线；结果可以关闭，无需离开向导。
 

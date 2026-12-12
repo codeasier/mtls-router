@@ -1324,7 +1324,11 @@ fn claude_model_metadata(
 {
     details
         .iter()
-        .filter(|detail| detail.protocols.is_some() || detail.capability_score.is_some())
+        .filter(|detail| {
+            detail.protocols.is_some()
+                || detail.accepted_protocols.is_some()
+                || detail.capability_score.is_some()
+        })
         .map(|detail| {
             (
                 detail.id.clone(),

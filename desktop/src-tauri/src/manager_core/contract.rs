@@ -122,6 +122,8 @@ async fn claude_catalog_changes_after_preview_leave_all_files_untouched() {
                 detail.clone(),
                 super::ModelDetails {
                     id: "model-b".into(),
+                    protocols: Some(vec!["openai-chat".into()]),
+                    accepted_protocols: Some(vec!["anthropic-messages".into()]),
                     ..detail
                 },
             ],
@@ -154,6 +156,21 @@ async fn claude_catalog_changes_after_preview_leave_all_files_untouched() {
     let config = json!({"version":1,"claude":{"primary":{"model":"model-a"},"fable":{"inherit_primary":true},"haiku":{"inherit_primary":true},"sonnet":{"inherit_primary":true},"opus":{"inherit_primary":true}}});
     let preview = result_of(call(&manager, Method::AgentPreview, json!({"agents":["claude"],"catalog_token":token,"model_config":config,"selected_models":["model-a"]})).await);
     let revision = preview["revision_token"].as_str().unwrap();
+    let mut translated = config.clone();
+    translated["claude"]["primary"]["model"] = json!("model-b");
+    let translated_preview = result_of(call(&manager, Method::AgentPreview, json!({
+        "agents":["claude"],"catalog_token":token,"model_config":translated,"selected_models":["model-b"]
+    })).await);
+    catalog.0.lock().unwrap().details[1].accepted_protocols = Some(vec![]);
+    let revoked = call(&manager, Method::AgentWrite, json!({
+        "agents":["claude"],"catalog_token":token,"model_config":translated,"selected_models":["model-b"],
+        "revision_token":translated_preview["revision_token"],"api_key":INTEGRATION_KEY,
+        "approve_managed_overwrite":false,"approve_codex_auth_change":false
+    })).await;
+    assert_eq!(error_of(revoked)["code"], "MODEL_CATALOG_STALE");
+    assert_eq!(std::fs::read(&config_path).unwrap(), original);
+    catalog.0.lock().unwrap().details[1].accepted_protocols =
+        Some(vec!["anthropic-messages".into()]);
     let ranked_preview = result_of(call(&manager, Method::AgentPreview, json!({"agents":["claude"],"catalog_token":token,"model_config":config,"selected_models":["model-a","model-b"]})).await);
     catalog.0.lock().unwrap().details[1].capability_score = Some(88);
     let candidate_changed = call(&manager, Method::AgentWrite, json!({
@@ -164,9 +181,11 @@ async fn claude_catalog_changes_after_preview_leave_all_files_untouched() {
     assert_eq!(error_of(candidate_changed)["code"], "MODEL_CATALOG_STALE");
     assert_eq!(std::fs::read(&config_path).unwrap(), original);
     catalog.0.lock().unwrap().details[1].capability_score = Some(71);
-    for change in ["score", "protocol"] {
+    for change in ["score", "inputs", "protocol"] {
         {
             let mut snapshot = catalog.0.lock().unwrap();
+            snapshot.details[0].accepted_protocols =
+                (change == "inputs").then(|| vec!["anthropic-messages".into()]);
             snapshot.details[0].capability_score = Some(if change == "score" { 72 } else { 71 });
             snapshot.details[0].protocols = Some(vec![if change == "protocol" {
                 "openai-chat"
