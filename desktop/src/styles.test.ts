@@ -396,16 +396,16 @@ describe("appearance themes", () => {
     const light = compact(
       extractBlock(css, /\[data-theme="light"\]\s*\{/, "light theme tokens"),
     );
-    expect(light).toMatch(/--paper:\s*#f5f5f5;/);
+    expect(light).toMatch(/--paper:\s*#f8fafc;/);
     expect(light).toMatch(/--surface:\s*#ffffff;/);
     expect(light).toMatch(/--surface-raised:\s*#ffffff;/);
-    expect(light).toMatch(/--ink:\s*#3a3a3a;/);
+    expect(light).toMatch(/--ink:\s*#0f172a;/);
     expect(light).toMatch(/--signal:\s*#2563eb;/);
     expect(light).toMatch(/--signal-hover:\s*#1d4ed8;/);
-    expect(light).toMatch(/--good:\s*#2563eb;/);
-    expect(light).toMatch(/--danger:\s*#3a3a3a;/);
-    expect(light).toMatch(/--warning:\s*#6b5e3a;/);
-    expect(light).toMatch(/--muted:\s*#636366;/);
+    expect(light).toMatch(/--good:\s*#047857;/);
+    expect(light).toMatch(/--danger:\s*#b91c1c;/);
+    expect(light).toMatch(/--warning:\s*#92400e;/);
+    expect(light).toMatch(/--muted:\s*#58687d;/);
     expect(light).not.toMatch(/--signal:\s*#3b82f6;/);
     expect(light).not.toMatch(/--good:\s*#3b82f6;/);
     expect(light).not.toMatch(/--warning:\s*#8e8e93;/);
@@ -528,7 +528,9 @@ describe("narrow overview and compact nav", () => {
     expect(narrow).toMatch(
       /\.primary-panel \.readout-grid\s*\{[^}]*grid-template-columns:\s*repeat\(\s*2,\s*minmax\(\s*0,\s*1fr\s*\)\s*\);/,
     );
-    expect(narrow).toMatch(/\.primary-panel \.action-row\s*\{[^}]*order:\s*3;/);
+    expect(narrow).toMatch(
+      /\.primary-panel \.router-tools\s*\{[^}]*order:\s*3;/,
+    );
     expect(narrow).toMatch(/\.primary-panel \.instrument\s*\{[^}]*order:\s*5;/);
   });
 

@@ -30,7 +30,7 @@ On first launch the application:
 2. Inspects the configured loopback listener (factory default `127.0.0.1:19099`).
 3. Reuses a trusted CLI router only when OS identity, deployment, protocol and authentication generation match; migrates a correlated legacy desktop router once after complete identity verification; or starts the embedded router when the port is free. A v4 mTLS CLI is not a session-compatible router.
 4. Opens the Router page and checks process availability separately from upstream and session health. When gated, choose **Connect GitCode account**, compare the browser account/organization/device/code and approve. **Updates and diagnostics** stays available without signing in.
-5. Enables current-user launch-at-login by default. It can be disabled immediately in Settings without administrator privileges. Settings also offers Warm sand, Light, and Dark appearance themes; the choice stays on this device and is not sent to the manager.
+5. Enables current-user launch-at-login by default. It can be disabled immediately in Settings without administrator privileges. Choose Warm sand, Light, or Dark from the top bar or Settings. Both controls share the same device-local preference, which is not sent to the manager.
 
 First launch never changes Claude Code, opencode, or Codex files. A second application launch activates the existing window instead of starting a second manager or router.
 

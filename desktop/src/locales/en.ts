@@ -323,6 +323,7 @@ export const en: Record<TranslationKey, string> = {
   "router.upstreamHealthLastKnown": "Upstream health (last known)",
   "router.localAddress": "Local address",
   "router.actionsAria": "Router actions",
+  "router.diagnostics": "Diagnostics and export",
   "router.start": "Start router",
   "router.stop": "Stop router",
   "router.retryHealth": "Retry health check",

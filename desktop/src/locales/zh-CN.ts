@@ -295,6 +295,7 @@ export const zhCN = {
   "router.upstreamHealthLastKnown": "上游健康（上次已知）",
   "router.localAddress": "本地地址",
   "router.actionsAria": "路由操作",
+  "router.diagnostics": "诊断与导出",
   "router.start": "启动路由",
   "router.stop": "停止路由",
   "router.retryHealth": "重试健康检查",
