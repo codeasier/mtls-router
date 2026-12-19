@@ -1,4 +1,16 @@
 use super::*;
+
+#[test]
+fn maintenance_event_only_contains_utc_time_event_and_code() {
+    let event = maintenance_event(AuthError::ClockSkew);
+    let time = event["timestamp"].as_str().unwrap();
+    assert!(time.ends_with('Z'));
+    chrono::DateTime::parse_from_rfc3339(time).unwrap();
+    assert_eq!(
+        event,
+        json!({"timestamp":time,"event":"auth_maintenance_failed","code":"AUTH_CLOCK_SKEW"})
+    );
+}
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn summary(phase: &str) -> AuthSummary {

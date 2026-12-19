@@ -215,13 +215,19 @@ fn is_active(state: &State, generation: u64, session: &Session) -> bool {
             s.session_id == session.session_id && s.refresh_token == session.refresh_token
         })
 }
-fn valid_reply(session: &Session, now: i64) -> bool {
-    // Server and client clocks can differ even when both are synchronized.
-    const CLOCK_SKEW_SECONDS: i64 = 30;
-    session.validate().is_ok()
-        && session.access_expires_at > now
-        && session.access_expires_at <= now.saturating_add(600 + CLOCK_SKEW_SECONDS)
-        && session.refresh_expires_at <= now.saturating_add(2592000 + CLOCK_SKEW_SECONDS)
+const CLOCK_SKEW_SECONDS: i64 = 90;
+// Leave two maintenance ticks even when the local clock is slow.
+const REFRESH_LEAD_SECONDS: i64 = CLOCK_SKEW_SECONDS + 30;
+
+fn validate_reply(session: &Session, now: i64) -> Result<()> {
+    session.validate().map_err(|_| AuthError::Unavailable)?;
+    if session.access_expires_at <= now
+        || session.access_expires_at > now.saturating_add(600 + CLOCK_SKEW_SECONDS)
+        || session.refresh_expires_at > now.saturating_add(2592000 + CLOCK_SKEW_SECONDS)
+    {
+        return Err(AuthError::ClockSkew);
+    }
+    Ok(())
 }
 
 impl NativeClient {
@@ -521,11 +527,12 @@ impl NativeClient {
             return self.summary().await;
         }
         let session = match result.session {
-            Some(session)
-                if result.status == "authenticated"
-                    && result.interval == 0
-                    && valid_reply(&session, (self.now)()) =>
-            {
+            Some(session) if result.status == "authenticated" && result.interval == 0 => {
+                if let Err(error) = validate_reply(&session, (self.now)()) {
+                    self.abort_login(generation, pending, Some(session), error)
+                        .await?;
+                    return Err(error);
+                }
                 session
             }
             other => {
@@ -601,7 +608,11 @@ impl NativeClient {
                 .await?;
             return Err(AuthError::SessionExpired);
         }
-        if !snapshot.refresh_needed && active.access_expires_at > now.saturating_add(30) {
+        // A grant capped by the absolute family deadline cannot be extended.
+        if !snapshot.refresh_needed
+            && (active.access_expires_at > now.saturating_add(REFRESH_LEAD_SECONDS)
+                || active.access_expires_at == active.refresh_expires_at)
+        {
             return Ok(Self::grant(snapshot.generation, &active));
         }
         let generation = snapshot.generation;
@@ -652,8 +663,7 @@ impl NativeClient {
                 return Err(error);
             }
         };
-        if !valid_reply(&session, (self.now)())
-            || session.session_id != active.session_id
+        if session.session_id != active.session_id
             || session.policy_epoch != active.policy_epoch
             || session.user_id != active.user_id
             || session.organization_id != active.organization_id
@@ -664,6 +674,11 @@ impl NativeClient {
             self.abort_refresh(generation, active, Some(session), AuthError::SessionExpired)
                 .await?;
             return Err(AuthError::SessionExpired);
+        }
+        if let Err(error) = validate_reply(&session, (self.now)()) {
+            self.abort_refresh(generation, active, Some(session), error)
+                .await?;
+            return Err(error);
         }
         let old = active.clone();
         let save = session.clone();
@@ -847,7 +862,15 @@ impl NativeClient {
         self.summary().await
     }
 
-    pub async fn run_maintenance(&self, mut stop: tokio::sync::watch::Receiver<bool>) {
+    pub async fn run_maintenance(&self, stop: tokio::sync::watch::Receiver<bool>) {
+        self.run_maintenance_with_errors(stop, |_| {}).await;
+    }
+
+    pub async fn run_maintenance_with_errors(
+        &self,
+        mut stop: tokio::sync::watch::Receiver<bool>,
+        report: impl Fn(AuthError),
+    ) {
         let mut failures = 0u32;
         loop {
             if *stop.borrow() {
@@ -866,7 +889,8 @@ impl NativeClient {
                         15
                     }
                 }
-                Err(_) => {
+                Err(error) => {
+                    report(error);
                     failures = (failures + 1).min(4);
                     (5u64 << failures).min(60)
                 }

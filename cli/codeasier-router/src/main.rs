@@ -214,6 +214,7 @@ fn login_complete(summary: &AuthSummary, generation: u64) -> Result<bool> {
             Some("AUTH_LOGIN_DENIED") => AuthError::LoginDenied,
             Some("AUTH_LOGIN_EXPIRED") => AuthError::LoginExpired,
             Some("AUTH_LOGIN_CANCELLED") => AuthError::LoginCancelled,
+            Some("AUTH_CLOCK_SKEW") => AuthError::ClockSkew,
             _ => AuthError::LoginRequired,
         }
         .into()),
@@ -259,6 +260,14 @@ impl Drop for RecordGuard {
         }
     }
 }
+fn timestamp() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn maintenance_event(error: AuthError) -> serde_json::Value {
+    json!({"timestamp": timestamp(), "event": "auth_maintenance_failed", "code": error.code()})
+}
+
 async fn serve(options: &Options, client: NativeClient) -> Result<()> {
     #[cfg(unix)]
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -266,9 +275,9 @@ async fn serve(options: &Options, client: NativeClient) -> Result<()> {
     let _lease = private_files::Lock::acquire(&options.data.join("serve.lock"))?;
     let logger = Arc::new(|entry: router_core::ProxyLog| {
         if let router_core::ProxyLog::Access(record) = entry {
-            if let Ok(line) = serde_json::to_string(&record) {
-                eprintln!("{line}")
-            }
+            let mut line = json!(record);
+            line["timestamp"] = timestamp().into();
+            eprintln!("{line}");
         }
     });
     let supervisor = RouterSupervisor::spawn(SupervisorConfig {
@@ -307,7 +316,11 @@ async fn serve(options: &Options, client: NativeClient) -> Result<()> {
     let _record = RecordGuard { path, record };
     let (stop, receiver) = tokio::sync::watch::channel(false);
     let auth_task = tokio::spawn(async move {
-        client.run_maintenance(receiver).await;
+        client
+            .run_maintenance_with_errors(receiver, |error| {
+                eprintln!("{}", maintenance_event(error));
+            })
+            .await;
     });
     print(json!({"state":"listening","listen_addr":address}))?;
     #[cfg(unix)]

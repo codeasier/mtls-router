@@ -31,6 +31,7 @@
 | `ROUTER_LOGIN_REQUIRED` | 在当前设备登录；单有有效模型 key 不足以准入。 |
 | `ROUTER_SESSION_EXPIRED` | 原生维护可刷新时等待其完成，否则重新登录；刷新不延长 30 天家族期限，禁止重放已消费 refresh 或兑换证明。 |
 | `ORG_MEMBERSHIP_REQUIRED` | 服务已确认成员资格拒绝；核对浏览器账号并联系组织管理员，换模型 key 不能取得准入。 |
+| `AUTH_CLOCK_SKEW` | 网关返回的访问凭据已过期，或到期时间超出预期有效期加 90 秒。请检查时钟同步后重新登录。客户端在访问凭据到期前 120 秒开始刷新。`serve` 将认证维护失败的 UTC 时间戳和错误码写入标准错误（重定向到 `serve.log` 时可在其中查看）。 |
 | `AUTH_UNAVAILABLE` | 检查网络、DNS、系统时钟及服务/提供商可用性。刷新无法建立连接时客户端保留账号并稍后重试；刷新中断且结果未知时须重新登录，不能重放可能已消费的 token。不要把故障当作已确认退组。 |
 | `AUTH_LOGIN_EXPIRED` / `AUTH_LOGIN_CANCELLED` / `AUTH_LOGIN_DENIED` | 本次登录已终止；确有意图时发起新事务，旧浏览器页面批准不能使其复活。 |
 | `AUTH_BUSY` / `AUTH_OPERATION_CONFLICT` / `AUTH_SLOW_DOWN` | 等待正在进行的原生操作/轮询间隔，刷新状态后再尝试，避免并发登录/刷新循环。 |
