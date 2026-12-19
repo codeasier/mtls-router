@@ -12,6 +12,9 @@
 
 ## 不变量
 
+- 登录和刷新响应的有效期上限允许 90 秒时钟偏差，已过期的访问凭据仍拒绝。提前 120 秒刷新；访问凭据已覆盖家族绝对期限时不重复定时轮换，刷新不延长家族期限。
+- 时间校验失败返回 `AUTH_CLOCK_SKEW`。为兼容 0.6.4，schema 1 落盘为 `SessionExpired`，私有 `auth/clock-skew.generation` 仅记录代际。仅同代、无活跃或待登录会话的过期状态可显示该诊断；标记缺失或不可读不影响认证事务。
+
 - 私有状态位于用户数据目录下 `auth/state.json`，与旧 `identity/`、`credentials.json` 分离；复用 [router-identity](../router-identity/INDEX.md) 的权限/文件锁/原子替换，不读取证书或 API key。
 - access/refresh/verifier 使用 `Zeroizing`；秘密 DTO 不公开、不 Debug、不经 IPC。状态锁不跨网络等待；刷新与登录各自跨进程串行，退出先本地停用且不等待刷新网络锁。
 - 刷新/最终兑换前先持久化进行中标记；进程退出或响应丢失后不重用旧 refresh/兑换证明重取票，转需重登和有界取消/撤销待办。迟到结果仅进入远端撤销，不覆盖新 generation。

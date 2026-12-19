@@ -193,6 +193,8 @@ describe("IdentityPanel", () => {
     ["en", "needs_login", "AUTH_LOGIN_DENIED", "denied in the browser"],
     ["zh-CN", "needs_login", "ROUTER_SESSION_EXPIRED", "重新登录"],
     ["en", "needs_login", "ROUTER_SESSION_EXPIRED", "Sign in again"],
+    ["zh-CN", "needs_login", "AUTH_CLOCK_SKEW", "同步系统时间后重新登录"],
+    ["en", "needs_login", "AUTH_CLOCK_SKEW", "system clock"],
     ["zh-CN", "unavailable", "AUTH_UNAVAILABLE", "稍后重试"],
     ["en", "unavailable", "AUTH_UNAVAILABLE", "retry later"],
   ])(

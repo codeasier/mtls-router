@@ -25,6 +25,8 @@ export const en: Record<TranslationKey, string> = {
     "Authentication could not be completed. Retry or sign in again.",
   "identity.error.serviceUnavailable":
     "The authentication service is unavailable. Check your network or retry later (AUTH_UNAVAILABLE).",
+  "identity.error.clockSkew":
+    "Check your system clock, synchronize it, then sign in again (AUTH_CLOCK_SKEW).",
   "identity.error.loginRequired":
     "The session is no longer valid. Sign in again.",
   "identity.error.loginExpired": "This login expired. Start a new sign-in.",

@@ -31,12 +31,15 @@ A rollback is operator-coordinated: retain compatible new authentication state/k
 | `ROUTER_LOGIN_REQUIRED` | Sign in on this device; a valid model key alone is insufficient. |
 | `ROUTER_SESSION_EXPIRED` | Let native maintenance refresh if possible; otherwise sign in again. The 30-day family deadline is not extended by refresh. Never replay a consumed refresh or exchange proof. |
 | `ORG_MEMBERSHIP_REQUIRED` | The service confirmed a membership denial. Check the browser account and ask the organization administrator; changing the model key does not grant admission. |
+| `AUTH_CLOCK_SKEW` | The gateway returned an already expired grant or an expiry beyond the expected lifetime plus 90 seconds. Check clock synchronization, then log in again. The client starts refreshing 120 seconds before access expires. `serve` writes maintenance failures to stderr with a UTC timestamp and error code (in `serve.log` if redirected). |
 | `AUTH_UNAVAILABLE` | Check network, DNS, system clock and service/provider availability. If refresh cannot establish a connection, the client retains the account and retries later. An interrupted refresh with an unknown outcome requires a new login rather than replaying a potentially consumed token. Do not interpret an outage as confirmed non-membership. |
 | `AUTH_LOGIN_EXPIRED` / `AUTH_LOGIN_CANCELLED` / `AUTH_LOGIN_DENIED` | This login attempt ended. Start a new attempt if intended; approval on an old browser page cannot reactivate it. |
 | `AUTH_BUSY` / `AUTH_OPERATION_CONFLICT` / `AUTH_SLOW_DOWN` | Allow the active native operation/poll interval to finish; refresh status before trying again. Do not start competing login/refresh loops. |
 | `AUTH_STATE_INVALID` / `AUTH_STORAGE_UNAVAILABLE` | Check the owning user, selected data directory, permissions and available disk. Preserve state; do not delete, edit or restore `auth/state.json` from an older backup. Contact the maintainer for controlled recovery. |
 | `remote_revocation_pending: true` | Locally signed out, but remote revocation is not confirmed. Keep private pending state and allow native maintenance (CLI `serve` or another `logout`) to retry when online. |
 | Model API-key/quota HTTP errors | Preserve the upstream business error and check the key, model permission or quota. A bare 401/403/503 is not evidence that the GitCode account was logged out. |
+
+After a rollback to 0.6.4, a clock-related failure appears as `ROUTER_SESSION_EXPIRED`. The same fallback applies if the separate clock diagnostic is unavailable. Synchronize the system clock and sign in again. Keep the current `auth/` directory so pending revocations can finish.
 
 The gateway's closed `X-Codeasier-Auth-Status` signal is trusted only with its matching HTTP status; model responses cannot forge it through the gateway. Once a model body has started sending, there is no automatic authentication/network replay. A stream already admitted can finish after expiry or logout; make an explicit new request only after reviewing possible partial work or charges.
 

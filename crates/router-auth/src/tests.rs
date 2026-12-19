@@ -98,6 +98,111 @@ async fn login(c: &NativeClient) {
 }
 
 #[tokio::test]
+async fn slow_clock_accepts_login_and_rotates_before_gateway_expiry() {
+    for skew in [31, 60, 90] {
+        let temp = Temp::new();
+        let clock = Arc::new(AtomicI64::new(1800000000 - skew));
+        let h: Handler = Arc::new(move |route, body| {
+            if route != Route::Refresh {
+                return basic()(route, body);
+            }
+            Box::pin(async move { reply(200, json!(session(1800000480 + skew, 4, 5))) })
+        });
+        let c = client(&temp, h, clock.clone());
+        login(&c).await;
+        clock.store(1800000479, Ordering::SeqCst);
+        assert!(c.access_token().await.unwrap().token() == token(1));
+        clock.store(1800000480, Ordering::SeqCst);
+        let summary = c.maintain().await.unwrap();
+        assert_eq!(summary.refresh_expires_at, Some(1800000000 + 2592000));
+        assert!(c.current_grant().await.unwrap().token() == token(4));
+    }
+}
+
+#[tokio::test]
+async fn excessive_clock_skew_is_diagnosed_without_replaying_rotation() {
+    let temp = Temp::new();
+    let clock = Arc::new(AtomicI64::new(1800000000));
+    login(&client(&temp, basic(), clock.clone())).await;
+    clock.store(1800000580, Ordering::SeqCst);
+    let h: Handler = Arc::new(|route, _| {
+        assert_eq!(route, Route::Refresh);
+        Box::pin(async { reply(200, json!(session(1800000671, 4, 5))) })
+    });
+    let c = client(&temp, h, clock);
+    let (stop, receiver) = tokio::sync::watch::channel(false);
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        c.run_maintenance_with_errors(receiver, |error| {
+            assert_eq!(error.code(), "AUTH_CLOCK_SKEW");
+            stop.send(true).unwrap();
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(c.access_token().await.is_err());
+    let summary = c.summary().await.unwrap();
+    assert_eq!(summary.phase, "needs_login");
+    assert_eq!(summary.last_error.as_deref(), Some("AUTH_CLOCK_SKEW"));
+    let path = temp.0.join("auth/state.json");
+    let disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(disk["schema_version"], 1);
+    assert_eq!(disk["last_error"], "SessionExpired");
+    assert!(!disk["revocations"].as_array().unwrap().is_empty());
+    let restarted = client(&temp, basic(), Arc::new(AtomicI64::new(1800000580)));
+    assert_eq!(
+        restarted.recover().await.unwrap().last_error.as_deref(),
+        Some("AUTH_CLOCK_SKEW")
+    );
+    login(&restarted).await;
+    assert!(restarted.access_token().await.is_err());
+    assert_eq!(
+        restarted.summary().await.unwrap().last_error.as_deref(),
+        Some("ROUTER_SESSION_EXPIRED")
+    );
+}
+
+#[tokio::test]
+async fn unavailable_clock_marker_does_not_block_login_cleanup() {
+    let temp = Temp::new();
+    let clock = Arc::new(AtomicI64::new(1800000000 - 91));
+    let c = client(&temp, basic(), clock);
+    std::fs::create_dir(temp.0.join("auth/clock-skew.generation")).unwrap();
+    c.begin("cli", "Synthetic device").await.unwrap();
+    assert_eq!(c.poll().await.unwrap_err(), AuthError::ClockSkew);
+    let summary = c.summary().await.unwrap();
+    assert_eq!(summary.phase, "needs_login");
+    assert_eq!(
+        summary.last_error.as_deref(),
+        Some("ROUTER_SESSION_EXPIRED")
+    );
+    assert!(summary.remote_revocation_pending);
+}
+
+#[tokio::test]
+async fn maintenance_does_not_repeat_rotations_at_family_deadline() {
+    let temp = Temp::new();
+    let clock = Arc::new(AtomicI64::new(1800000000));
+    login(&client(&temp, basic(), clock.clone())).await;
+    let deadline = 1800000000 + 2592000;
+    clock.store(deadline - 100, Ordering::SeqCst);
+    let h: Handler = Arc::new(move |route, body| {
+        assert_eq!(route, Route::Refresh);
+        assert!(body["refresh_token"] == token(2));
+        Box::pin(async move { reply(200, json!(session(deadline - 600, 4, 5))) })
+    });
+    let c = client(&temp, h, clock.clone());
+    c.maintain().await.unwrap();
+    clock.store(deadline - 85, Ordering::SeqCst);
+    assert!(c.access_token().await.unwrap().token() == token(4));
+    clock.store(deadline, Ordering::SeqCst);
+    assert!(matches!(
+        c.access_token().await,
+        Err(AuthError::SessionExpired)
+    ));
+}
+
+#[tokio::test]
 async fn native_maintenance_completes_login_refreshes_and_recovers_offline_logout() {
     let temp = Temp::new();
     let clock = Arc::new(AtomicI64::new(1800000000));

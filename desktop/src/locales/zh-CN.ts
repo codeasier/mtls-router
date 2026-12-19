@@ -20,6 +20,8 @@ export const zhCN = {
   "identity.failed": "登录认证暂时未完成，可重试或重新发起登录。",
   "identity.error.serviceUnavailable":
     "认证服务不可用，请检查网络或稍后重试（AUTH_UNAVAILABLE）。",
+  "identity.error.clockSkew":
+    "系统时间可能与认证服务不一致，请同步系统时间后重新登录（AUTH_CLOCK_SKEW）。",
   "identity.error.loginRequired": "会话已失效，请重新登录。",
   "identity.error.loginExpired": "本次登录已过期，请重新发起登录。",
   "identity.error.loginDenied": "浏览器中已拒绝本次登录，可重新发起登录。",

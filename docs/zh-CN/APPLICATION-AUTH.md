@@ -31,12 +31,15 @@
 | `ROUTER_LOGIN_REQUIRED` | 在当前设备登录；单有有效模型 key 不足以准入。 |
 | `ROUTER_SESSION_EXPIRED` | 原生维护可刷新时等待其完成，否则重新登录；刷新不延长 30 天家族期限，禁止重放已消费 refresh 或兑换证明。 |
 | `ORG_MEMBERSHIP_REQUIRED` | 服务已确认成员资格拒绝；核对浏览器账号并联系组织管理员，换模型 key 不能取得准入。 |
+| `AUTH_CLOCK_SKEW` | 网关返回的访问凭据已过期，或到期时间超出预期有效期加 90 秒。请检查时钟同步后重新登录。客户端在访问凭据到期前 120 秒开始刷新。`serve` 将认证维护失败的 UTC 时间戳和错误码写入标准错误（重定向到 `serve.log` 时可在其中查看）。 |
 | `AUTH_UNAVAILABLE` | 检查网络、DNS、系统时钟及服务/提供商可用性。刷新无法建立连接时客户端保留账号并稍后重试；刷新中断且结果未知时须重新登录，不能重放可能已消费的 token。不要把故障当作已确认退组。 |
 | `AUTH_LOGIN_EXPIRED` / `AUTH_LOGIN_CANCELLED` / `AUTH_LOGIN_DENIED` | 本次登录已终止；确有意图时发起新事务，旧浏览器页面批准不能使其复活。 |
 | `AUTH_BUSY` / `AUTH_OPERATION_CONFLICT` / `AUTH_SLOW_DOWN` | 等待正在进行的原生操作/轮询间隔，刷新状态后再尝试，避免并发登录/刷新循环。 |
 | `AUTH_STATE_INVALID` / `AUTH_STORAGE_UNAVAILABLE` | 检查所属用户、数据目录、权限和磁盘；保留状态，不删除、编辑或从旧备份恢复 `auth/state.json`，联系维护者受控恢复。 |
 | `remote_revocation_pending: true` | 本地已退出，远端撤销未确认；保留私有待办，联网后由原生维护（CLI `serve` 或再次 `logout`）重试。 |
 | 模型 API key/额度 HTTP 错误 | 保留业务错误，检查 key、模型权限或额度；仅凭 401/403/503 不代表 GitCode 账号退出。 |
+
+回滚至 0.6.4 后，时钟校验失败显示为 `ROUTER_SESSION_EXPIRED`；独立的时钟诊断标记不可用时也会这样显示。请同步系统时间后重新登录，保留当前 `auth/` 目录以便完成待处理的撤销任务。
 
 网关闭集 `X-Codeasier-Auth-Status` 仅在对应 HTTP 状态匹配时受信，模型响应不能经网关伪造该信号。模型正文开始发送后不会因认证/网络失败自动重放；已准入流可跨过期或退出完成，人工重试前先核对可能的部分执行及计费。
 
