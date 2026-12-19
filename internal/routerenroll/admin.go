@@ -52,7 +52,7 @@ func OpenAdmin(directory, journalDir string) (*Admin, error) {
 		return nil, err
 	}
 	var version, application int
-	if db.QueryRow("PRAGMA user_version").Scan(&version) != nil || db.QueryRow("PRAGMA application_id").Scan(&application) != nil || (version < 2 || version > 5) || application != 1129465137 {
+	if db.QueryRow("PRAGMA user_version").Scan(&version) != nil || db.QueryRow("PRAGMA application_id").Scan(&application) != nil || (version < 2 || version > 6) || application != 1129465137 {
 		_ = db.Close()
 		j.close()
 		return nil, ErrStorage

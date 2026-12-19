@@ -254,7 +254,7 @@ func readCheckpoint(ctx context.Context, reader policyReader) (RecoveryCheckpoin
 		}
 		return RecoveryCheckpoint{}, nil
 	}
-	if version < 2 || version > 5 {
+	if version < 2 || version > 6 {
 		return RecoveryCheckpoint{}, ErrContinuity
 	}
 	var application int

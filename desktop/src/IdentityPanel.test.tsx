@@ -38,6 +38,36 @@ const authorization = {
 };
 
 describe("IdentityPanel", () => {
+  it("copies only the pending code on request and handles clipboard denial", async () => {
+    const writeText = vi
+      .fn()
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      const api = createMockApi({
+        getIdentityStatus: vi.fn(async () => ({
+          ...disconnected,
+          ...authorization,
+          phase: "login_pending",
+        })),
+      });
+      render(
+        <I18nProvider>
+          <IdentityPanel api={api} />
+        </I18nProvider>,
+      );
+      const button = await screen.findByRole("button", { name: "复制授权码" });
+      expect(writeText).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      expect(await screen.findByRole("alert")).toHaveTextContent("手动复制");
+      fireEvent.click(button);
+      expect(await screen.findByText("已复制")).toBeInTheDocument();
+      expect(writeText).toHaveBeenLastCalledWith(authorization.short_code);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("blocks the app with a modal gate during OAuth and keeps local reset distinct from remote sign-out", async () => {
     let state = disconnected;
     const api = createMockApi({

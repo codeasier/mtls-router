@@ -763,7 +763,15 @@ main[data-section="images"] {
   background: var(--paper-deep);
 }
 
+.identity-panel__code-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
 .identity-panel__short-code {
+  user-select: all;
   color: var(--signal);
   font-family: "SFMono-Regular", Consolas, monospace;
   font-size: 22px;

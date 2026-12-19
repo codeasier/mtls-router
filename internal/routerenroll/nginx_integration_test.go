@@ -695,7 +695,7 @@ func exerciseNativeThroughNginx(t *testing.T, f *renewalFixture, client *http.Cl
 		t.Fatal("browser binding cookie")
 	}
 	cookie := cookies[0]
-	authorize := url.Values{"transaction": {started.Transaction}, "csrf": {extractCSRF(t, string(page))}}
+	authorize := url.Values{"code": {started.ShortCode}, "transaction": {started.Transaction}, "csrf": {extractCSRF(t, string(page))}}
 	status, _, headers = request("POST", "/enroll/native/authorize", "application/x-www-form-urlencoded", strings.NewReader(authorize.Encode()), cookie)
 	if status != 303 {
 		t.Fatal("native OAuth authorization", status)

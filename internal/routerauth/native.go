@@ -7,9 +7,13 @@ import (
 	"errors"
 	"strings"
 	"unicode"
+
+	"github.com/codeasier/mtls-router/internal/devicecode"
 )
 
 type login struct {
+	Attempts                                  int  `json:",omitempty"`
+	CodeOK                                    bool `json:",omitempty"`
 	FamilyID                                  string
 	ID, Challenge, Kind, Label, Short, Status string
 	Epoch, Expires, NextPoll, Revision        int64
@@ -90,11 +94,10 @@ func (s *Service) Start(ctx context.Context, r NativeStart) (NativeStarted, erro
 	if err != nil {
 		return NativeStarted{}, err
 	}
-	short, err := randomToken()
+	short, err := devicecode.Generate(false)
 	if err != nil {
-		return NativeStarted{}, err
+		return NativeStarted{}, ErrUnavailable
 	}
-	short = strings.ToUpper(short[:4] + "-" + short[4:8])
 	err = s.store.update(ctx, func(d *state) error {
 		for id, v := range d.Logins {
 			if now.Unix() >= v.Expires {

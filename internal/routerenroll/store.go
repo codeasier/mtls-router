@@ -127,7 +127,7 @@ CREATE TABLE organization_policy (singleton INTEGER PRIMARY KEY CHECK(singleton=
 CREATE TABLE users (epoch INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, verified_at INTEGER NOT NULL DEFAULT 0, verification_status TEXT NOT NULL DEFAULT 'unknown', verification_attempted_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(epoch,user_id));
 CREATE TABLE gitcode_tokens (epoch INTEGER NOT NULL, user_id TEXT NOT NULL, version INTEGER NOT NULL CHECK(version>0), ciphertext BLOB NOT NULL, PRIMARY KEY(epoch,user_id), FOREIGN KEY(epoch,user_id) REFERENCES users(epoch,user_id));
 CREATE TABLE devices (id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)), FOREIGN KEY(epoch,user_id) REFERENCES users(epoch,user_id));
-CREATE TABLE enrollment_transactions (id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, device_id TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, csr BLOB NOT NULL, csr_digest TEXT NOT NULL, spki_digest TEXT NOT NULL, challenge TEXT NOT NULL, short_code TEXT NOT NULL, expires_at INTEGER NOT NULL, next_poll INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, browser_hash TEXT NOT NULL DEFAULT '', csrf_hash TEXT NOT NULL DEFAULT '', state_hash TEXT UNIQUE, state_used INTEGER NOT NULL DEFAULT 0, user_id TEXT NOT NULL DEFAULT '', account_json TEXT NOT NULL DEFAULT '', failure_code TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE enrollment_transactions (id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, device_id TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, csr BLOB NOT NULL, csr_digest TEXT NOT NULL, spki_digest TEXT NOT NULL, challenge TEXT NOT NULL, short_code TEXT NOT NULL, expires_at INTEGER NOT NULL, next_poll INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, browser_hash TEXT NOT NULL DEFAULT '', csrf_hash TEXT NOT NULL DEFAULT '', state_hash TEXT UNIQUE, state_used INTEGER NOT NULL DEFAULT 0, user_id TEXT NOT NULL DEFAULT '', account_json TEXT NOT NULL DEFAULT '', failure_code TEXT NOT NULL DEFAULT '', code_attempts INTEGER NOT NULL DEFAULT 0, code_ok INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE issuance_requests (id TEXT PRIMARY KEY, transaction_id TEXT UNIQUE REFERENCES enrollment_transactions(id), device_id TEXT NOT NULL REFERENCES devices(id), csr_digest TEXT NOT NULL, spki_digest TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, committed_at INTEGER NOT NULL, recovery_until INTEGER NOT NULL);
 CREATE TABLE certificates (issuer_id TEXT NOT NULL, serial TEXT NOT NULL UNIQUE, request_id TEXT NOT NULL UNIQUE REFERENCES issuance_requests(id), device_id TEXT NOT NULL REFERENCES devices(id), epoch INTEGER NOT NULL, organization_id TEXT NOT NULL, user_id TEXT NOT NULL, csr_digest TEXT NOT NULL, spki_digest TEXT NOT NULL, certificate_pem TEXT NOT NULL, chain_pem TEXT NOT NULL, not_before INTEGER NOT NULL, not_after INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(issuer_id,serial), FOREIGN KEY(epoch,user_id) REFERENCES users(epoch,user_id));
 CREATE TABLE renewal_operations (id TEXT PRIMARY KEY, issuer_id TEXT NOT NULL, predecessor_serial TEXT NOT NULL, csr_digest TEXT NOT NULL, spki_digest TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE REFERENCES issuance_requests(id), handover_until INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1, UNIQUE(issuer_id,predecessor_serial), FOREIGN KEY(issuer_id,predecessor_serial) REFERENCES certificates(issuer_id,serial));
@@ -141,7 +141,7 @@ CREATE INDEX certificates_user ON certificates(epoch,user_id,not_after);
 CREATE INDEX certificates_device ON certificates(device_id,not_after);
 CREATE INDEX revocations_decision ON revocations(decided_at);
 PRAGMA application_id=1129465137;
-PRAGMA user_version=5;
+PRAGMA user_version=6;
 `
 
 func (s *Store) migrate() error {
@@ -183,7 +183,13 @@ func (s *Store) migrate() error {
 			}
 			version = 5
 		}
-		if version != 5 || application != 1129465137 {
+		if version == 5 && application == 1129465137 {
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE enrollment_transactions ADD COLUMN code_attempts INTEGER NOT NULL DEFAULT 0; ALTER TABLE enrollment_transactions ADD COLUMN code_ok INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=6"); err != nil {
+				return ErrStorage
+			}
+			version = 6
+		}
+		if version != 6 || application != 1129465137 {
 			return ErrStorage
 		}
 		var encrypted []byte

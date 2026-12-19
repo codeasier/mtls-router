@@ -53,8 +53,8 @@ codeasier-router auth status
 codeasier-router serve
 ```
 
-Open the printed **public HTTPS link** on a phone or another device. Sign into
-GitCode, verify the account, organization, device and short code, then approve.
+Open the printed **public HTTPS link** on a phone or another device. Enter the
+printed `short_code`, sign in with GitCode, check the account, organization and device, then approve.
 The original Linux process privately generates the transaction verifier and
 exchanges approval for its session. No verifier or session token is copied through
 the browser, printed, or accepted as an argument. No callback listener is needed.

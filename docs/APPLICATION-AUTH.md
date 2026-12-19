@@ -8,7 +8,7 @@ The shared Rust `router-auth` library implements native login, private session s
 
 ## Desktop Sign-In
 
-Choose **Connect GitCode account**, compare the displayed code in the browser, and approve sign-in. If the browser cannot open automatically, copy the displayed verification link. The native host completes the exchange, refreshes sessions and resumes cancellation/revocation work independently of the WebView. Reloading the interface restores a pending confirmation. **Cancel sign-in** disables that attempt locally; late results cannot activate it.
+Choose **Connect GitCode account**, then **Copy code**. Paste the code in the browser, sign in with GitCode and check the account, organization and device before approving. Use only a code from your own client. After five incorrect entries, start again from the client. If the browser cannot open automatically, copy the displayed verification link. The native host completes the exchange, refreshes sessions and resumes cancellation/revocation work independently of the WebView. Reloading the interface restores a pending confirmation. **Cancel sign-in** disables that attempt locally; late results cannot activate it.
 
 The gate distinguishes an expired/denied login, required sign-in, confirmed non-membership, temporary authentication unavailability and pending remote sign-out. **Updates and diagnostics** opens Settings without requiring authentication; Runtime logs and support-bundle export remain available. Settings also exposes account sign-out. Switching accounts or signing out does not delete the model API key or change Agent configuration; existing preview/revision and unsaved-draft protections remain in force.
 

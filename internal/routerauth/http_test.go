@@ -85,6 +85,9 @@ func newBrowserFixture(t *testing.T) *browserFixture {
 	}
 	h := s.Handler()
 	w := request(h, "GET", "/auth/native/verify?transaction="+start.Transaction, "", "", nil)
+	if strings.Contains(w.Body.String(), start.ShortCode) {
+		t.Fatal("code disclosed")
+	}
 	if w.Code != 200 || len(w.Result().Cookies()) != 1 {
 		t.Fatalf("verify: %d", w.Code)
 	}
@@ -96,7 +99,7 @@ func newBrowserFixture(t *testing.T) *browserFixture {
 }
 func (f *browserFixture) authorize(t *testing.T) {
 	t.Helper()
-	body := url.Values{"transaction": {f.started.Transaction}, "csrf": {f.csrf}}.Encode()
+	body := url.Values{"transaction": {f.started.Transaction}, "csrf": {f.csrf}, "code": {f.started.ShortCode}}.Encode()
 	w := request(f.handler, "POST", "/auth/native/authorize", body, "application/x-www-form-urlencoded", f.cookie)
 	if w.Code != 303 {
 		t.Fatalf("authorize: %d", w.Code)
@@ -106,6 +109,31 @@ func (f *browserFixture) authorize(t *testing.T) {
 }
 func (f *browserFixture) callback() *httptest.ResponseRecorder {
 	return request(f.handler, "GET", "/auth/gitcode/callback?state="+f.oauthState+"&code=synthetic-code", "", "", f.cookie)
+}
+
+func TestCodeAttempts(t *testing.T) {
+	f := newBrowserFixture(t)
+	submit := func(csrf, code string) *httptest.ResponseRecorder {
+		body := url.Values{"transaction": {f.started.Transaction}, "csrf": {csrf}, "code": {code}}.Encode()
+		return request(f.handler, "POST", "/auth/native/authorize", body, "application/x-www-form-urlencoded", f.cookie)
+	}
+	for i := 1; i <= 5; i++ {
+		w := submit(f.csrf, "wrong")
+		if w.Code != 200 || strings.Contains(w.Body.String(), f.started.ShortCode) {
+			t.Fatal("wrong code response")
+		}
+		if submit(f.csrf, f.started.ShortCode).Code != 400 {
+			t.Fatal("stale form accepted")
+		}
+		if i < 5 {
+			f.csrf = csrfFrom(t, w)
+		} else if strings.Contains(w.Body.String(), "<form") {
+			t.Fatal("retry after denial")
+		}
+	}
+	if _, err := f.service.Poll(context.Background(), f.proof); err != ErrDenied {
+		t.Fatal(err)
+	}
 }
 
 func TestBrowserToNativeOneTimeSession(t *testing.T) {

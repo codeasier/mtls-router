@@ -28,7 +28,7 @@ CodeasierRouter 是面向 AI 编码 Agent 的本地反向代理，在 `127.0.0.1
 
 ## 桌面应用
 
-本分支选择「连接 GitCode 账号」，浏览器核对账号、组织、设备和短码后批准。原生侧私有保存会话，网关将准入与模型 API key 分开验证。access 有效 10 分钟，轮换 refresh 家族最多 30 天，成员租约最多 300 秒。未登录仍可更新与诊断；退出先本地停用，远端撤销单独确认，API key 与 Agent 文件保持不变。见[登录、升级与恢复](APPLICATION-AUTH.md)、[桌面操作](DESKTOP.md)和 [Linux CLI](LINUX-CLI.md)。共存期间现有发布仍使用个人 mTLS，[领证运维](ENROLLMENT-OPERATIONS.md)与[旧 mTLS 迁移 runbook](MTLS-MIGRATION.md)仅描述旧通道，不能作为新网关部署指令。真实平台与生产验收独立于仓库实现。
+本分支选择「连接 GitCode 账号」，点击「复制授权码」，在浏览器粘贴并登录 GitCode，核对账号、组织和设备后批准。原生侧私有保存会话，网关将准入与模型 API key 分开验证。access 有效 10 分钟，轮换 refresh 家族最多 30 天，成员租约最多 300 秒。未登录仍可更新与诊断；退出先本地停用，远端撤销单独确认，API key 与 Agent 文件保持不变。见[登录、升级与恢复](APPLICATION-AUTH.md)、[桌面操作](DESKTOP.md)和 [Linux CLI](LINUX-CLI.md)。共存期间现有发布仍使用个人 mTLS，[领证运维](ENROLLMENT-OPERATIONS.md)与[旧 mTLS 迁移 runbook](MTLS-MIGRATION.md)仅描述旧通道，不能作为新网关部署指令。真实平台与生产验收独立于仓库实现。
 
 Tauri 桌面应用提供当前用户 router 控制、托盘操作、默认登录时启动、健康/日志视图、受 supervisor 管理的端口冲突恢复、整包在线更新，Claude Code、opencode 和 Codex 的显式预览/写入流程，以及本地「对话生图」工作台。工作台先闲聊再出图/改图，由 Rust 在不可重拨的 loopback 连接上持 Key；WebView 拿不到 API key、上游 URL 或除有界导入外的原始图片字节。会话与图片未加密存放在应用数据目录的 `image-workbench` 文件夹。对话模型来自 `GET /v1/models`（丢掉含 `/` 的 ID）；生图模型来自 `GET /v1/models/image`，按上游返回原样呈现并可选，不做别名映射、过滤或白名单。默认 ID 不在目录中时禁用发送，不写死 fallback。这是显式的产品数据面，不是路由生命周期的附属功能。端口恢复会报告结构化原因和 supervisor 人工引导，绝不提权或执行停止命令，并在约 10 秒内定期采样端口，报告是否检测到重新占用。manager 控制面和 mTLS router 内嵌在桌面进程中：router 运行在独立、受监督的运行时线程上，具备请求超时、有界并发和 panic 隔离，不会拉起 `mtls-router` 或 `mtls-router-manager` 子进程。首次启动绝不会修改 Agent 文件。
 
