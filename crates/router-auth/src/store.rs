@@ -11,6 +11,7 @@ use std::{
 use zeroize::Zeroizing;
 
 const MAX_TODOS: usize = 32;
+const CLOCK_DIAGNOSTIC: &str = "clock-skew.generation";
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -216,9 +217,14 @@ impl AuthStore {
         state.validate()?;
         Ok(state)
     }
-    fn persist(&self, state: &State) -> Result<()> {
+    fn persist(&self, mut state: State) -> Result<()> {
         state.validate()?;
-        let data = Zeroizing::new(serde_json::to_vec(state).map_err(|_| AuthError::Storage)?);
+        // v0.6.4 rejects both unknown fields and unknown error variants in schema 1.
+        let clock_skew = state.last_error == Some(AuthError::ClockSkew);
+        if clock_skew {
+            state.last_error = Some(AuthError::SessionExpired);
+        }
+        let data = Zeroizing::new(serde_json::to_vec(&state).map_err(|_| AuthError::Storage)?);
         if data.len() > 512 * 1024 {
             return Err(AuthError::Busy);
         }
@@ -230,11 +236,30 @@ impl AuthStore {
             return Err(AuthError::Storage);
         }
         private_files::atomic_write(&self.root.join("state.json"), &data)?;
+        // Diagnostics must never prevent a durable disable or revocation.
+        if clock_skew {
+            let _ = private_files::atomic_write(
+                &self.root.join(CLOCK_DIAGNOSTIC),
+                state.generation.to_string().as_bytes(),
+            );
+        }
         Ok(())
     }
     fn read_sync(&self) -> Result<State> {
         let _lock = private_files::Lock::acquire(&self.root.join("state.lock"))?;
-        self.load()
+        let mut state = self.load()?;
+        // Only annotate a terminal snapshot. Transactions always use the canonical state.
+        if state.active.is_none()
+            && state.pending.is_none()
+            && state.last_error == Some(AuthError::SessionExpired)
+        {
+            if let Ok(Some(marker)) = private_files::read(&self.root.join(CLOCK_DIAGNOSTIC)) {
+                if marker.as_slice() == state.generation.to_string().as_bytes() {
+                    state.last_error = Some(AuthError::ClockSkew);
+                }
+            }
+        }
+        Ok(state)
     }
     pub(crate) async fn read(&self) -> Result<State> {
         let store = self.clone();
@@ -251,7 +276,7 @@ impl AuthStore {
             let _lock = private_files::Lock::acquire(&store.root.join("state.lock"))?;
             let mut state = store.load()?;
             let value = f(&mut state)?;
-            store.persist(&state)?;
+            store.persist(state)?;
             Ok(value)
         })
         .await

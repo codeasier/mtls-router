@@ -19,6 +19,7 @@ const errorMessages: Record<string, TranslationKey> = {
   AUTH_UNAVAILABLE: "identity.error.serviceUnavailable",
   ROUTER_LOGIN_REQUIRED: "identity.error.loginRequired",
   ROUTER_SESSION_EXPIRED: "identity.error.loginRequired",
+  AUTH_CLOCK_SKEW: "identity.error.clockSkew",
   AUTH_LOGIN_EXPIRED: "identity.error.loginExpired",
   AUTH_LOGIN_DENIED: "identity.error.loginDenied",
   AUTH_LOGIN_CANCELLED: "identity.error.loginCancelled",

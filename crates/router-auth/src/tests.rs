@@ -144,6 +144,39 @@ async fn excessive_clock_skew_is_diagnosed_without_replaying_rotation() {
     let summary = c.summary().await.unwrap();
     assert_eq!(summary.phase, "needs_login");
     assert_eq!(summary.last_error.as_deref(), Some("AUTH_CLOCK_SKEW"));
+    let path = temp.0.join("auth/state.json");
+    let disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(disk["schema_version"], 1);
+    assert_eq!(disk["last_error"], "SessionExpired");
+    assert!(!disk["revocations"].as_array().unwrap().is_empty());
+    let restarted = client(&temp, basic(), Arc::new(AtomicI64::new(1800000580)));
+    assert_eq!(
+        restarted.recover().await.unwrap().last_error.as_deref(),
+        Some("AUTH_CLOCK_SKEW")
+    );
+    login(&restarted).await;
+    assert!(restarted.access_token().await.is_err());
+    assert_eq!(
+        restarted.summary().await.unwrap().last_error.as_deref(),
+        Some("ROUTER_SESSION_EXPIRED")
+    );
+}
+
+#[tokio::test]
+async fn unavailable_clock_marker_does_not_block_login_cleanup() {
+    let temp = Temp::new();
+    let clock = Arc::new(AtomicI64::new(1800000000 - 91));
+    let c = client(&temp, basic(), clock);
+    std::fs::create_dir(temp.0.join("auth/clock-skew.generation")).unwrap();
+    c.begin("cli", "Synthetic device").await.unwrap();
+    assert_eq!(c.poll().await.unwrap_err(), AuthError::ClockSkew);
+    let summary = c.summary().await.unwrap();
+    assert_eq!(summary.phase, "needs_login");
+    assert_eq!(
+        summary.last_error.as_deref(),
+        Some("ROUTER_SESSION_EXPIRED")
+    );
+    assert!(summary.remote_revocation_pending);
 }
 
 #[tokio::test]

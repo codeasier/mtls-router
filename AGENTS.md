@@ -29,7 +29,7 @@ test -z "$(gofmt -l .)"                    # 格式检查（CI 强制）
 ### 代码规范
 
 - Go 文件必须通过 `gofmt` 检查；CI 强制 `test -z "$(gofmt -l .)"`。
-- 日志 API 统一用 `slog`；访问日志只记录 method/path/status/bytes/latency，绝不记录请求体。
+- 日志 API 统一用 `slog`；访问日志的请求和响应字段只允许 method/path/status/bytes/latency，允许附加 UTC 时间戳作为日志元数据，绝不记录请求体、请求头或凭据。
 - 运行时 flag 都有 `MTLS_` 前缀的 env 孪生项；优先级为 `flag > env > build-time > default`。
 - `mtls-router` 二进制只做路由生命周期管理；Agent 配置属于 manager 和 setup 脚本。
 - Manager 协议错误码是稳定的、可用于分支判断；错误消息仅作诊断用途。
