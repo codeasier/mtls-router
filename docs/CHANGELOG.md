@@ -2,9 +2,30 @@
 
 [中文](zh-CN/CHANGELOG.md)
 
-## Unreleased
+## v0.6.5 - 2026-12-20
 
-- GitCode sign-in and device enrollment now ask for the client code in a simplified Chinese form. Desktop adds **Copy code**. Five incorrect entries end the attempt.
+This release requires entering the client authorization code in the browser for GitCode sign-in and device enrollment, so a forwarded approval link alone cannot approve a device. Session refresh now tolerates a slow client clock without discarding a rotated session, clock-skew failures stay diagnosable, and the Router page distinguishes a missing, denied or unavailable GitCode session from an upstream outage.
+
+### Added
+
+- GitCode sign-in and device enrollment approval pages no longer display the authorization code; the browser asks for the code shown by the client, so visiting or forwarding an approval link alone cannot approve a device. Both flows use focused Simplified Chinese forms, generate eight-character codes without ambiguous characters, verify them server-side, and end the attempt after five incorrect entries. The desktop adds **Copy code** beside a pending code, and the Linux CLI prints `short_code` for entry on the browser page.
+- Router health results include the secret-free authentication lifecycle (`status` and `remote_revocation_pending`) so a degraded router can be told apart from an upstream outage.
+
+### Fixed
+
+- A slow client clock no longer discards a freshly rotated session: login and refresh replies accept up to 90 seconds of clock skew, the client starts refreshing 120 seconds before access expires so maintenance has two ticks of lead, and a grant capped by the 30-day family deadline is used until it expires instead of being refreshed again. A reply that is already expired or exceeds the expected lifetime plus 90 seconds returns `AUTH_CLOCK_SKEW` without replaying a possibly consumed refresh token.
+- `AUTH_CLOCK_SKEW` is shown as its own diagnostic while the stored schema stays readable by v0.6.4: the terminal snapshot keeps `SessionExpired` and a separate generation-matched marker carries the clock diagnostic only when no active or pending session exists. Rolling back to 0.6.4 shows `ROUTER_SESSION_EXPIRED`.
+- The Router page no longer reports a missing, expired or rejected GitCode session as an upstream outage: a correlated degraded router keeps its self-reported health and authentication phase, reports **Not authenticated**, **Access denied** or **Auth unavailable** with the process still shown as running and a link to Settings, and carries only the lifecycle phase and remote-revocation flag, never account or token material. An endpoint that never answers stays unknown, and stale results or unrecognized phases keep the existing copy.
+- The Linux CLI `serve` command writes authentication maintenance failures with a UTC timestamp and error code to stderr, and access-log records include a UTC timestamp.
+
+### Upgrade notes
+
+- 0.6.4 → 0.6.5: install the whole-package update. The account session, model API key, and Agent files are preserved.
+- Sign-in, enrollment, and reauthentication now require entering the code shown by the client on the browser page. After five incorrect entries, start a new attempt from the client.
+- If you roll back to 0.6.4, a clock-related failure appears as `ROUTER_SESSION_EXPIRED`; synchronize the system clock and sign in again without deleting `auth/`.
+- Historical Go CLI, manager, setup packages, and releases remain frozen and are not rebuilt or republished.
+
+---
 
 ## v0.6.4 - 2026-12-13
 
