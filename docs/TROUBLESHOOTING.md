@@ -8,7 +8,7 @@ Use the Router, Logs, and Settings pages before deleting state. Diagnostic summa
 
 This branch uses `gitcode_oauth/1` at the fixed gateway; published personal-mTLS versions still use their protected old lane. Follow [Application authentication](APPLICATION-AUTH.md) for the error/action matrix, upgrade and rollback; do not apply old CA/CRL/network migration instructions to the new service.
 
-- No login, expired family, denied browser confirmation and confirmed non-membership are different states. Compare account/organization/device/code and start a fresh attempt when required; do not paste tokens into an Agent or change its API key to repair membership.
+- No login, expired family, denied browser confirmation and confirmed non-membership are different states. Enter the client code in the browser, check the account, organization and device and start a fresh attempt when required; do not paste tokens into an Agent or change its API key to repair membership.
 - `AUTH_UNAVAILABLE` is an availability problem, not confirmed non-membership. Keep the account and examine network/clock/service status. Model API-key/quota errors do not log out GitCode.
 - Local sign-out with `remote_revocation_pending` is not remote revocation confirmation. Preserve the private pending state and allow native maintenance to finish online. Already admitted streams can complete; new requests are rejected after confirmed logout.
 - For `AUTH_STATE_INVALID` or `AUTH_STORAGE_UNAVAILABLE`, preserve private state and verify owning user/directory/permissions/disk. Do not reset `auth/`, restore a stale snapshot or alter installation metadata. Export the supported bundle, never the entire data directory or callback URL.

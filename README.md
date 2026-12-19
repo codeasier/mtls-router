@@ -28,8 +28,8 @@ Initial release of the single-binary local reverse proxy for forwarding local HT
 
 ## Desktop application
 
-On this branch, choose **Connect GitCode account**, compare the account,
-organization, device and short code in the browser, then approve. Native code
+Choose **Connect GitCode account**, then **Copy code**. Paste it in the browser,
+sign in with GitCode, check the account, organization and device, then approve. Native code
 keeps the session private; the gateway checks admission separately from the
 model API key. Access lasts 10 minutes, the rotating refresh family lasts at
 most 30 days, and membership leases last at most 300 seconds. Updates and

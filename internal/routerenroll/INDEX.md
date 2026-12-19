@@ -41,7 +41,7 @@
 - 自动领证固定 `enroll.codeasier.top`，模型固定 `relay.codeasier.top`；无可变回调/组织/入口输入。
 - CSR subject/SAN/扩展仅是未经信任的请求数据，不能作为签发身份；仅接受签名有效的 ECDSA P-256 PKCS#10。
 - CSR/SPKI 摘要按 DER 求 SHA-256 后小写 hex；交接 challenge 是 verifier UTF-8 的 SHA-256、无填充 base64url。
-- verifier 为 32 随机字节的无填充 base64url；浏览器只见公开事务 ID。
+- verifier 为 32 随机字节的无填充 base64url；验证链接仅含公开事务 ID。[中文授权页](../devicecode/INDEX.md) 要求输入客户端授权码，错误 5 次终止本次领证。
 - `cmd/codeasier-router-enroll` 以前台方式运行，flag 优先于同名 `MTLS_ENROLL_*` env；ready 校验独立日志/投影及当前有效 CA，不依赖 GitCode 在线状态。
 - 所有控制面端点精确匹配；访问日志仅 method/path/status/bytes/latency，path/method 均为封闭分类，不含 query、请求头或正文。
 - [共用 fixture](../../testdata/router-mtls-v1/protocol.json) 供 Go/Rust 使用，全部为合成数据，不代表生产验收。
@@ -50,7 +50,7 @@
 - 台账分离 policy/users/encrypted tokens/devices/enrollment/issuance/certificates/renewal/revocations/CRL/实际网关 ack；不包含 Router access/refresh 会话。
 - `GITCODE_ORG_PATH` 缺省 `msinsight-org`、显式空值拒绝；首次核验绑定稳定 ID，配置变更推进 epoch 并记录旧证书撤销意图，不冒充网关已生效。
 - GitCode user ID 为不透明稳定字符串，组织成员结果必须匹配该 user ID 与稳定组织。只有成员响应里明确的 `active=false/0` 才确认退组并撤销。404 对本轮注册返回 `ORG_MEMBERSHIP_REQUIRED`（reason `membership_not_found`），但不撤销已有证书。`insufficient_scope`、额外 scope、`invalid_grant`，以及不含应用凭据错误的 HTTP 401，返回 `CERT_REAUTH_REQUIRED`。`invalid_client` 与 `unauthorized_client` 记 reason `gitcode_client_unauthorized`，公开码仍是 `CERT_SERVICE_UNAVAILABLE`。5xx、超时、缺字段、组织 ID/路径漂移仍是 `CERT_SERVICE_UNAVAILABLE`。失败日志 `enroll_provider_failure` 只记封闭 reason、公开 code 和 provider HTTP 状态。请求 scope 为 `all_user read_groups`（GitCode 用户权限平台固定读写；Key/Action/项目/PR/Issue/Notes/Hook/Repository/看板/讨论均禁止）；代码兼容旧 `read_user`，非预期 scope 拒绝。
-- schema 5 的 SQLite 是独立日志投影；已锚定 schema 2–4 通过日志化迁移增加浏览器、复核时间和 root CRL ack 字段，早期未锚定 schema 1 不自动接管。普通启动不新建日志；日志须有独立于 DB 备份的快照/异地备份域（当前为 jump 10 分钟快照），不能随 DB 回滚，哈希链不防御服务账户同时篡改两者。独立 `head.json` 高水位可发现完整尾记录丢失。
+- schema 6 的 SQLite 是独立日志投影；已锚定 schema 2–5 通过日志化迁移增加浏览器、复核时间、root CRL ack 及授权码校验状态字段，早期未锚定 schema 1 不自动接管。普通启动不新建日志；日志须有独立于 DB 备份的快照/异地备份域（当前为 jump 10 分钟快照），不能随 DB 回滚，哈希链不防御服务账户同时篡改两者。独立 `head.json` 高水位可发现完整尾记录丢失。
 - 单主锁同时绑定 state 与 journal，持有到关闭，不删除锁文件；不同 state 目录不能绕过同一 journal 的签发租约。跨主机仍须先 fence 旧主，本地锁不是分布式 HA。
 - 在线签发者仅持 issuing key；公有链固定 root→clientAuth issuing→leaf，叶仅 digitalSignature/clientAuth。身份 URI 为 `urn:codeasier:router:identity:v1:` 加无填充 base64url JSON，CSR 的 subject/SAN/CA 扩展不会被复制。
 - 最终领证只在正确 native verifier、显式设备批准及可信成员复核后进行；先日志和 SQLite 持久化，再通过 native poll 返回公有结果，不向浏览器返回 private key 或原生证明。正常轮询不改变浏览器授权版本，取消/拒绝/策略变化会使迟到返回失效。

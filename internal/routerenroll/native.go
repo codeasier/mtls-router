@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/codeasier/mtls-router/internal/devicecode"
 )
 
 const MaxPendingEnrollments = 1024
@@ -94,14 +95,6 @@ func randomProof() (string, error) {
 	}
 	return base64.RawURLEncoding.EncodeToString(value[:]), nil
 }
-func randomShortCode() (string, error) {
-	var value [5]byte
-	if _, err := rand.Read(value[:]); err != nil {
-		return "", ErrStorage
-	}
-	code := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(value[:])
-	return code[:4] + "-" + code[4:], nil
-}
 func publicCode(err error) string {
 	if err == nil {
 		return ""
@@ -139,7 +132,7 @@ func (s *Service) start(ctx context.Context, request NativeStart) (NativeStarted
 	if err != nil {
 		return NativeStarted{}, ServiceUnavailable
 	}
-	short, err := randomShortCode()
+	short, err := devicecode.Generate(true)
 	if err != nil {
 		return NativeStarted{}, ServiceUnavailable
 	}

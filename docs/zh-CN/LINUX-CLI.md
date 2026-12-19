@@ -36,7 +36,7 @@ codeasier-router auth status
 codeasier-router serve
 ```
 
-在手机/另一设备打开输出的**公信 HTTPS 链接**，登录 GitCode，核对账号、组织、设备和短码后批准。原 Linux 进程私有生成事务 verifier，将批准兑换为会话；浏览器不接触 verifier 或会话 token，CLI 不输出这些秘密，也不接受其参数输入，无需回调监听端口。不带 `--no-browser` 且存在图形会话时可调用 `xdg-open`；无 GUI 仍输出链接。业务 API key 与 Agent 配置保持独立。
+在手机/另一设备打开输出的**公信 HTTPS 链接**，输入终端显示的 `short_code`，登录 GitCode，核对账号、组织和设备后批准。原 Linux 进程私有生成事务 verifier，将批准兑换为会话；浏览器不接触 verifier 或会话 token，CLI 不输出这些秘密，也不接受其参数输入，无需回调监听端口。不带 `--no-browser` 且存在图形会话时可调用 `xdg-open`；无 GUI 仍输出链接。业务 API key 与 Agent 配置保持独立。
 
 默认状态目录为 `${XDG_STATE_HOME:-$HOME/.local/state}/codeasier-router/`；`--data-dir` / `MTLS_ROUTER_DATA_DIR` 显式改为其他私有目录，`--listen` / `MTLS_ROUTER_LISTEN` 指定 `127.0.0.1:<port>`（默认 19099），flag 优先。登录、状态、退出与服务必须使用**同一用户、同一目录**。桌面只在预期 XDG 状态位置关联 CLI，并校验 OS 身份、deployment 和认证代际，不信任 HTTP 自报任意状态路径。
 

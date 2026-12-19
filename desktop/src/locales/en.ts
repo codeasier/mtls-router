@@ -20,7 +20,10 @@ export const en: Record<TranslationKey, string> = {
   "identity.remotePending":
     "Remote sign-out is not yet confirmed. Late results cannot re-enable the disabled local session.",
   "identity.confirm":
-    "Approve sign-in in your browser and check code {code}. The console will unlock automatically.",
+    "Enter this code in your browser to sign in with GitCode.",
+  "identity.copy": "Copy code",
+  "identity.copied": "Copied",
+  "identity.copyFailed": "Copy failed. Select the code and copy it manually.",
   "identity.failed":
     "Authentication could not be completed. Retry or sign in again.",
   "identity.error.serviceUnavailable":

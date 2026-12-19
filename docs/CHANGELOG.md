@@ -2,6 +2,10 @@
 
 [中文](zh-CN/CHANGELOG.md)
 
+## Unreleased
+
+- GitCode sign-in and device enrollment now ask for the client code in a simplified Chinese form. Desktop adds **Copy code**. Five incorrect entries end the attempt.
+
 ## v0.6.4 - 2026-12-13
 
 This release makes Claude role mapping protocol-aware and capability-ranked in the desktop Agent wizard, defaults large catalog contexts to 1M, and unifies the console around one theme system while separating router controls from diagnostics. Claude selections, bulk model selection, and the write preview now state explicitly which models are eligible, what is selected, and why a write is blocked.

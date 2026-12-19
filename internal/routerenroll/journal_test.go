@@ -301,7 +301,7 @@ func TestAnchoredSchemaTwoMigratesThroughJournal(t *testing.T) {
 	s, _, _, _ := prepareLedger(t)
 	state, key, journalDir := databaseFiles(t, s)
 	if err := s.transaction(context.Background(), func(tx *writeTx) error {
-		_, err := tx.ExecContext(context.Background(), "ALTER TABLE enrollment_transactions DROP COLUMN csrf_hash; ALTER TABLE enrollment_transactions DROP COLUMN account_json; ALTER TABLE users DROP COLUMN verification_attempted_at; ALTER TABLE gateway_acknowledgments DROP COLUMN root_digest; PRAGMA user_version=2")
+		_, err := tx.ExecContext(context.Background(), "ALTER TABLE enrollment_transactions DROP COLUMN code_attempts; ALTER TABLE enrollment_transactions DROP COLUMN code_ok; ALTER TABLE enrollment_transactions DROP COLUMN csrf_hash; ALTER TABLE enrollment_transactions DROP COLUMN account_json; ALTER TABLE users DROP COLUMN verification_attempted_at; ALTER TABLE gateway_acknowledgments DROP COLUMN root_digest; PRAGMA user_version=2")
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -313,10 +313,10 @@ func TestAnchoredSchemaTwoMigratesThroughJournal(t *testing.T) {
 	}
 	defer reopened.Close()
 	var version int
-	if reopened.db.QueryRow("PRAGMA user_version").Scan(&version) != nil || version != 5 {
+	if reopened.db.QueryRow("PRAGMA user_version").Scan(&version) != nil || version != 6 {
 		t.Fatal("anchored schema did not migrate")
 	}
-	rows, err := reopened.db.Query("SELECT csrf_hash,account_json FROM enrollment_transactions LIMIT 0")
+	rows, err := reopened.db.Query("SELECT csrf_hash,account_json,code_attempts,code_ok FROM enrollment_transactions LIMIT 0")
 	if err != nil {
 		t.Fatal("browser columns missing", err)
 	}

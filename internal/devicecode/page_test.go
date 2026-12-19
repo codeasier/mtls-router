@@ -1,4 +1,4 @@
-package routerauth
+package devicecode
 
 import (
 	"net/http/httptest"
@@ -8,38 +8,30 @@ import (
 
 func TestRenderPageHeadersAndBranding(t *testing.T) {
 	w := httptest.NewRecorder()
-	renderPage(w, pageData{
-		Short:       "ABCD-EFGH",
+	Page{
 		Device:      "CodeasierRouter Linux",
-		Message:     "message",
 		Action:      "/auth/native/authorize",
 		Transaction: "tx",
 		CSRF:        "csrf",
-	})
+	}.Render(w)
 	if got := w.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
 		t.Fatalf("unexpected content type %q", got)
 	}
 	if got := w.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("unexpected cache control %q", got)
 	}
-	csp := w.Header().Get("Content-Security-Policy")
-	if csp != authCSP || !strings.Contains(csp, "style-src 'sha256-"+styleDigest(authCSS)+"'") {
-		t.Fatalf("unexpected CSP %q", csp)
+	if w.Header().Get("Content-Security-Policy") != csp || !strings.Contains(w.Body.String(), "<style>"+css+"</style>") {
+		t.Fatal("unexpected CSP or style")
 	}
 	body := w.Body.String()
 	for _, want := range []string{
-		`class="brand"`,
-		`class="code-box"`,
-		`class="code-value"`,
-		"ABCD-EFGH",
+		`name="code" required`,
 		"CodeasierRouter Linux",
 		`action="/auth/native/authorize"`,
 		`name="transaction"`,
 		`value="tx"`,
 		`name="csrf"`,
 		`value="csrf"`,
-		"待核验 · Step 1/2",
-		"gateway.codeasier.top",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("page missing %q", want)
@@ -51,17 +43,15 @@ func TestRenderPageHeadersAndBranding(t *testing.T) {
 }
 
 func TestRenderPageStates(t *testing.T) {
-	member := Member{UserID: "u1", Username: "alice", OrganizationID: "org1"}
+	member := Account{ID: "u1", Username: "alice", Organization: "org1"}
 	w := httptest.NewRecorder()
-	renderPage(w, pageData{
-		Short:       "ABCD-EFGH",
+	Page{
 		Device:      "dev",
-		Message:     "check",
 		Action:      "/auth/native/approve",
 		Transaction: "tx",
 		CSRF:        "csrf",
 		Account:     &member,
-	})
+	}.Render(w)
 	body := w.Body.String()
 	for _, want := range []string{
 		"alice",
@@ -69,17 +59,17 @@ func TestRenderPageStates(t *testing.T) {
 		"org1",
 		`name="decision" value="approve"`,
 		`name="decision" value="deny"`,
-		"GitCode 已核验 · Step 2/2",
+		"确认授权",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("step 2 page missing %q", want)
 		}
 	}
-	for tone, badge := range map[string]string{"approved": "已批准 · Approved", "denied": "已拒绝 · Denied"} {
+	for _, tone := range []string{Approved, Denied, Locked} {
 		w = httptest.NewRecorder()
-		renderPage(w, pageData{Short: "ABCD-EFGH", Device: "dev", Message: "done", Tone: tone})
+		Page{Result: tone}.Render(w)
 		body = w.Body.String()
-		if !strings.Contains(body, badge) {
+		if !strings.Contains(body, tone) {
 			t.Fatalf("tone %q badge missing", tone)
 		}
 		if strings.Contains(body, "<form") {
@@ -90,7 +80,7 @@ func TestRenderPageStates(t *testing.T) {
 
 func TestRenderPageEscapesDeviceLabel(t *testing.T) {
 	w := httptest.NewRecorder()
-	renderPage(w, pageData{Short: "ABCD-EFGH", Device: "<script>alert(1)</script>", Message: "m"})
+	Page{Device: "<script>alert(1)</script>", Action: "/auth/native/authorize"}.Render(w)
 	if strings.Contains(w.Body.String(), "<script>alert(1)</script>") {
 		t.Fatal("device label must be escaped")
 	}

@@ -47,6 +47,39 @@ function errorCode(error: unknown): string | null {
     : null;
 }
 
+function AuthorizationCode({ code }: { code: string }) {
+  const { t } = useI18n();
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (status === "idle") return;
+    const timer = window.setTimeout(() => setStatus("idle"), 3000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setStatus("copied");
+    } catch {
+      setStatus("failed");
+    }
+  }
+  return (
+    <>
+      <div className="identity-panel__code-row">
+        <strong className="identity-panel__short-code">{code}</strong>
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => void copy()}
+        >
+          {t(status === "copied" ? "identity.copied" : "identity.copy")}
+        </button>
+      </div>
+      {status === "failed" && <p role="alert">{t("identity.copyFailed")}</p>}
+    </>
+  );
+}
+
 export function IdentityPanel({
   api,
   maintenance = false,
@@ -186,10 +219,11 @@ export function IdentityPanel({
           )}
           {pending && (
             <div className="identity-panel__code" role="status">
-              <p>{t("identity.confirm", { code: pending.short_code })}</p>
-              <strong className="identity-panel__short-code">
-                {pending.short_code}
-              </strong>
+              <p>{t("identity.confirm")}</p>
+              <AuthorizationCode
+                key={pending.verification_uri}
+                code={pending.short_code}
+              />
               <code>{pending.verification_uri}</code>
               {!pending.browser_opened && (
                 <p>{t("identity.browserNotOpened")}</p>

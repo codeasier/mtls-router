@@ -92,7 +92,7 @@ func newBrowserFlow(t *testing.T) *browserFlow {
 	if strings.Contains(w.Body.String(), "<script>") {
 		t.Fatal("device label XSS")
 	}
-	if got := w.Header().Get("Content-Security-Policy"); got != enrollmentCSP || !strings.Contains(got, "style-src 'sha256-"+styleDigest(enrollmentCSS)+"'") {
+	if got := w.Header().Get("Content-Security-Policy"); strings.Contains(w.Body.String(), started.ShortCode) || !strings.Contains(got, "style-src 'sha256-") {
 		t.Fatalf("unexpected CSP %q", got)
 	}
 	return flow
@@ -127,7 +127,7 @@ func (f *browserFlow) post(path string, values url.Values, cookie *http.Cookie, 
 }
 func (f *browserFlow) authorize(t *testing.T) {
 	t.Helper()
-	w := f.post("/enroll/native/authorize", url.Values{"transaction": {f.started.Transaction}, "csrf": {f.csrf}}, f.cookie, EnrollOrigin)
+	w := f.post("/enroll/native/authorize", url.Values{"transaction": {f.started.Transaction}, "csrf": {f.csrf}, "code": {f.started.ShortCode}}, f.cookie, EnrollOrigin)
 	if w.Code != 303 {
 		t.Fatalf("authorize failed %d", w.Code)
 	}
@@ -141,9 +141,28 @@ func (f *browserFlow) callback() *httptest.ResponseRecorder {
 	return f.get("/enroll/gitcode/callback?"+url.Values{"state": {f.state}, "code": {"oauth-code-canary"}, "client_id": {"fixture-app"}, "scopes": {"all_user,read_groups"}, "response_type": {"code"}}.Encode(), f.cookie)
 }
 
+func TestEnrollmentCodeAttempts(t *testing.T) {
+	f := newBrowserFlow(t)
+	for i := 1; i <= 5; i++ {
+		w := f.post("/enroll/native/authorize", url.Values{"transaction": {f.started.Transaction}, "csrf": {f.csrf}, "code": {"wrong"}}, f.cookie, EnrollOrigin)
+		if w.Code != 200 || strings.Contains(w.Body.String(), f.started.ShortCode) {
+			t.Fatal("wrong code response")
+		}
+		if i < 5 {
+			f.csrf = extractCSRF(t, w.Body.String())
+		} else if strings.Contains(w.Body.String(), "<form") {
+			t.Fatal("retry after denial")
+		}
+	}
+	v, err := readNative(context.Background(), f.s.store.db, f.started.Transaction)
+	if err != nil || v.Status != "denied" {
+		t.Fatal("attempt limit not enforced")
+	}
+}
+
 func TestBrowserStateCookieCSRFAndFixedRedirect(t *testing.T) {
 	f := newBrowserFlow(t)
-	values := url.Values{"transaction": {f.started.Transaction}, "csrf": {f.csrf}}
+	values := url.Values{"transaction": {f.started.Transaction}, "csrf": {f.csrf}, "code": {f.started.ShortCode}}
 	if w := f.post("/enroll/native/authorize", values, f.cookie, "https://attacker.invalid"); w.Code != 400 {
 		t.Fatal("cross-origin write accepted")
 	}
@@ -168,7 +187,7 @@ func TestBrowserStateCookieCSRFAndFixedRedirect(t *testing.T) {
 	if w.Code != 200 || f.exchanges.Load() != 1 {
 		t.Fatalf("callback failed %d", w.Code)
 	}
-	if strings.Contains(w.Body.String(), "<script>") || !strings.Contains(w.Body.String(), f.started.ShortCode) || !strings.Contains(w.Body.String(), "new-member-id") || !strings.Contains(w.Body.String(), "1783195") {
+	if strings.Contains(w.Body.String(), "<script>") || strings.Contains(w.Body.String(), f.started.ShortCode) || !strings.Contains(w.Body.String(), "new-member-id") || !strings.Contains(w.Body.String(), "1783195") {
 		t.Fatal("unsafe/incomplete approval summary")
 	}
 	if w := f.callback(); w.Code != 400 || f.exchanges.Load() != 1 {

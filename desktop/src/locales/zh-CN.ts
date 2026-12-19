@@ -15,8 +15,10 @@ export const zhCN = {
   "identity.expires": "有效至：{date}",
   "identity.remotePending":
     "远端退出待确认；当前设备登录状态已停用，不会被迟到结果重新启用。",
-  "identity.confirm":
-    "请在浏览器确认登录并核对确认码 {code}；完成后将自动进入应用。",
+  "identity.confirm": "在浏览器中输入授权码，完成 GitCode 登录。",
+  "identity.copy": "复制授权码",
+  "identity.copied": "已复制",
+  "identity.copyFailed": "复制失败，请选中授权码手动复制。",
   "identity.failed": "登录认证暂时未完成，可重试或重新发起登录。",
   "identity.error.serviceUnavailable":
     "认证服务不可用，请检查网络或稍后重试（AUTH_UNAVAILABLE）。",
