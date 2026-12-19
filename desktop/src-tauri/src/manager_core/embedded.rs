@@ -21,7 +21,7 @@ use chrono::{DateTime, Local, SecondsFormat, Utc};
 use crate::protocol::{ErrorCode, RouterOwner};
 use crate::router_core::{ProxyLog, ProxyLogger, RouterSupervisor, RuntimePhase, SupervisorConfig};
 
-use super::backend::fetch_health_status;
+use super::backend::fetch_health;
 use super::discovery::{self, DiscoveryConfig, DiscoveryHost, Found, SystemHost};
 use super::errors::{
     closed_error, lifecycle_error_from_supervisor, map_lifecycle_error, LifecycleError,
@@ -480,9 +480,7 @@ impl Backend for EmbeddedBackend {
     async fn discover_health(&self) -> DiscoverySnapshot {
         match self.bound_phase() {
             Some(phase) => {
-                let health = fetch_health_status(&self.config.listener.authority)
-                    .await
-                    .map(|status| HealthInfo { status });
+                let health = fetch_health(&self.config.listener.authority).await;
                 self.owned_snapshot(phase, health)
             }
             None => self.classify(true).snapshot(),

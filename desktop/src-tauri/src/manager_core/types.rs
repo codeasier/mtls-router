@@ -44,6 +44,9 @@ pub struct VersionInfo {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HealthInfo {
     pub status: String,
+    /// Authentication lifecycle reported by the router's own `/health` body.
+    /// Absent for routers that do not expose it (per-user mTLS, older builds).
+    pub auth: Option<crate::protocol::RouterAuthStatus>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

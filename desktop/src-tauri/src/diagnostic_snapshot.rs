@@ -582,6 +582,7 @@ mod tests {
         RouterHealth {
             status: "degraded".into(),
             checked_at: "2026-09-03T09:59:00Z".into(),
+            auth: None,
         }
     }
 
@@ -589,6 +590,7 @@ mod tests {
         RouterHealth {
             status: "degraded".into(),
             checked_at: "2026-09-03T09:59:45Z".into(),
+            auth: None,
         }
     }
 
@@ -596,6 +598,7 @@ mod tests {
         RouterHealth {
             status: "ok".into(),
             checked_at: "2026-09-03T09:59:45Z".into(),
+            auth: None,
         }
     }
 
@@ -764,6 +767,7 @@ mod tests {
             health: Some(RouterHealth {
                 status: "ok".into(),
                 checked_at: "not-a-timestamp".into(),
+                auth: None,
             }),
             ..PollSnapshot::default()
         };
@@ -877,6 +881,7 @@ mod tests {
                 health: Some(RouterHealth {
                     status: "ok".into(),
                     checked_at: Utc::now().to_rfc3339(),
+                    auth: None,
                 }),
                 ..PollSnapshot::default()
             },

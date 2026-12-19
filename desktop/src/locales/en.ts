@@ -110,6 +110,18 @@ export const en: Record<TranslationKey, string> = {
   "router.state.degraded.signal": "Degraded",
   "router.state.degraded.detail":
     "The router is still running, but the upstream health check failed.",
+  "router.state.auth.login.title": "GitCode sign-in is required",
+  "router.state.auth.login.signal": "Not authenticated",
+  "router.state.auth.login.detail":
+    "The router is still running, but there is no usable GitCode session, so model requests are rejected. This is not an upstream outage; complete sign-in in Settings.",
+  "router.state.auth.membership.title": "This account is not admitted",
+  "router.state.auth.membership.signal": "Access denied",
+  "router.state.auth.membership.detail":
+    "The router is still running, but the current GitCode account is not a member of the admitted organization, so model requests are rejected. Sign in with another account.",
+  "router.state.auth.unavailable.title": "GitCode sign-in state is unavailable",
+  "router.state.auth.unavailable.signal": "Auth unavailable",
+  "router.state.auth.unavailable.detail":
+    "The router is still running, but the authentication state cannot be confirmed right now (the auth service is unavailable or a session refresh is in progress), so model requests are rejected. Retry the health check later.",
   "router.state.stale.title": "Health check is out of date",
   "router.state.stale.signal": "Out of date",
   "router.state.stale.detail":
@@ -151,6 +163,10 @@ export const en: Record<TranslationKey, string> = {
   "router.health.checking": "Checking",
   "router.health.healthy": "Healthy",
   "router.health.degraded": "Upstream unavailable",
+  "router.health.auth.login": "Not authenticated",
+  "router.health.auth.membership": "Access denied",
+  "router.health.auth.unavailable": "Auth unavailable",
+  "router.authAction": "Open Settings to sign in",
   "router.health.stale": "Result expired",
   "router.lastChecked.label": "Last checked",
   "router.lastChecked.never": "Not checked yet",

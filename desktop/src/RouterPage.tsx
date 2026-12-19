@@ -194,6 +194,62 @@ function offersListenOverride(
 
 type HealthOverlay = "stale" | "pending" | null;
 
+/**
+ * Authentication lifecycle phases reported by the router's own `/health`
+ * body. A degraded upstream caused by a missing, expired or rejected GitCode
+ * session must not be presented as an upstream outage.
+ */
+type AuthBlock = "login" | "membership" | "unavailable";
+
+const authBlockPhases: Record<string, AuthBlock> = {
+  logged_out: "login",
+  login_pending: "login",
+  needs_login: "login",
+  login_expired: "login",
+  logout_pending: "login",
+  membership_required: "membership",
+  unavailable: "unavailable",
+  refreshing: "unavailable",
+};
+
+const authStateKeys: Record<
+  AuthBlock,
+  { title: TranslationKey; signal: TranslationKey; detail: TranslationKey }
+> = {
+  login: {
+    title: "router.state.auth.login.title",
+    signal: "router.state.auth.login.signal",
+    detail: "router.state.auth.login.detail",
+  },
+  membership: {
+    title: "router.state.auth.membership.title",
+    signal: "router.state.auth.membership.signal",
+    detail: "router.state.auth.membership.detail",
+  },
+  unavailable: {
+    title: "router.state.auth.unavailable.title",
+    signal: "router.state.auth.unavailable.signal",
+    detail: "router.state.auth.unavailable.detail",
+  },
+};
+
+const authHealthKeys: Record<AuthBlock, TranslationKey> = {
+  login: "router.health.auth.login",
+  membership: "router.health.auth.membership",
+  unavailable: "router.health.auth.unavailable",
+};
+
+function authBlock(
+  health: RouterHealth | null,
+  currentState: ViewState,
+  observedHealth: HealthState,
+): AuthBlock | null {
+  if (currentState !== "degraded" || observedHealth !== "degraded") return null;
+  const phase = health?.auth?.status;
+  if (typeof phase !== "string") return null;
+  return authBlockPhases[phase] ?? null;
+}
+
 function healthOverlay(
   currentState: ViewState,
   observedHealth: HealthState,
@@ -211,6 +267,7 @@ function displayCopy(
   t: Translator,
   currentState: ViewState,
   overlay: HealthOverlay,
+  auth: AuthBlock | null,
 ): StateCopy {
   const copy = getStateCopy(t)[currentState];
   if (overlay === "stale") {
@@ -229,6 +286,15 @@ function displayCopy(
       signal: t("router.state.pending.signal"),
     };
   }
+  if (auth) {
+    const keys = authStateKeys[auth];
+    return {
+      ...copy,
+      title: t(keys.title),
+      detail: t(keys.detail),
+      signal: t(keys.signal),
+    };
+  }
   return copy;
 }
 
@@ -236,9 +302,10 @@ function processCopy(
   t: Translator,
   currentState: ViewState,
   overlay: HealthOverlay,
+  auth: AuthBlock | null,
   reportedState: RouterStatus["state"] | undefined,
 ): string {
-  if (overlay) {
+  if (overlay || auth) {
     return reportedState === "external_compatible"
       ? t("router.state.external.signal")
       : t("router.state.healthy.signal");
@@ -416,8 +483,10 @@ function healthLabel(
   value: HealthState,
   available: boolean,
   t: Translator,
+  auth: AuthBlock | null,
 ): string {
   if (!available) return t("router.health.unavailable");
+  if (auth) return t(authHealthKeys[auth]);
   const labels: Record<HealthState, string> = {
     unknown: t("router.health.unknown"),
     checking: t("router.health.checking"),
@@ -551,10 +620,12 @@ export function RouterPage({
   api,
   onNavigateToAgents,
   onNavigateToLogs,
+  onNavigateToSettings,
 }: {
   api: DesktopApi;
   onNavigateToAgents: () => void;
   onNavigateToLogs: () => void;
+  onNavigateToSettings?: () => void;
 }) {
   const { t } = useI18n();
   const [status, setStatus] = useState<RouterStatus | null>(null);
@@ -928,8 +999,15 @@ export function RouterPage({
     reinstallRequired,
   );
   const overlay = healthOverlay(currentState, observedHealth, status?.state);
-  const copy = displayCopy(t, currentState, overlay);
-  const processSignal = processCopy(t, currentState, overlay, status?.state);
+  const auth = authBlock(health, currentState, observedHealth);
+  const copy = displayCopy(t, currentState, overlay, auth);
+  const processSignal = processCopy(
+    t,
+    currentState,
+    overlay,
+    auth,
+    status?.state,
+  );
   const failureDiagnostics = sanitizedFailureDiagnostics(status);
   const configuredListen = displayListenAddr(
     status?.listen_addr,
@@ -1191,7 +1269,7 @@ export function RouterPage({
               )}
             </dt>
             <dd className={`health-value health-value--${observedHealth}`}>
-              {healthLabel(observedHealth, available, t)}
+              {healthLabel(observedHealth, available, t, auth)}
             </dd>
           </div>
           <div>
@@ -1505,6 +1583,15 @@ export function RouterPage({
               >
                 {t("router.retryHealth")}
               </button>
+              {auth && onNavigateToSettings && (
+                <button
+                  type="button"
+                  className="control-button"
+                  onClick={onNavigateToSettings}
+                >
+                  {t("router.authAction")}
+                </button>
+              )}
             </div>
           </section>
           <section className="router-diagnostics">

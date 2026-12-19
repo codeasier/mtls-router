@@ -561,6 +561,7 @@ mod tests {
                 .set_health(RouterHealth {
                     status: "degraded".to_owned(),
                     checked_at: "2026-07-12T00:00:00Z".to_owned(),
+                    auth: None,
                 })
                 .await;
         });
@@ -802,6 +803,7 @@ mod tests {
         let health = RouterHealth {
             status: "ok".to_owned(),
             checked_at: chrono::Utc::now().to_rfc3339(),
+            auth: None,
         };
 
         runtime().block_on(async {
@@ -881,10 +883,12 @@ mod tests {
         assert!(health_is_stale(&RouterHealth {
             status: "ok".to_owned(),
             checked_at: "2026-01-01T00:00:00Z".to_owned(),
+            auth: None,
         }));
         assert!(health_is_stale(&RouterHealth {
             status: "ok".to_owned(),
             checked_at: "invalid".to_owned(),
+            auth: None,
         }));
     }
 

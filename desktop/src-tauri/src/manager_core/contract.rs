@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use super::agent::StaticCatalog;
 use super::apikeyusage::{Model, Period, Quota, QuotaUnit, Snapshot, Summary};
 use crate::protocol::{
-    deadline, ErrorCode, ManagerInfoResult, Method, Request, RouterOwner, RouterStatusResult,
-    MANAGEMENT_PROTOCOL_VERSION,
+    deadline, ErrorCode, ManagerInfoResult, Method, Request, RouterAuthStatus, RouterOwner,
+    RouterStatusResult, MANAGEMENT_PROTOCOL_VERSION,
 };
 use crate::router_core::{
     test_support::{start_mtls_server, MtlsServerOptions},
@@ -301,6 +301,7 @@ async fn diagnostics_use_status_discovery_and_sanitize_listen_query() {
         classification: Classification::DesktopOwned,
         health: Some(HealthInfo {
             status: INTEGRATION_KEY.into(),
+            auth: None,
         }),
         ..DiscoverySnapshot::absent()
     });
@@ -338,6 +339,7 @@ async fn status_health_and_version_use_separate_discovery_paths() {
         classification: Classification::DesktopOwned,
         health: Some(HealthInfo {
             status: "ok".into(),
+            auth: None,
         }),
         ..DiscoverySnapshot::absent()
     });
@@ -352,10 +354,33 @@ async fn status_health_and_version_use_separate_discovery_paths() {
     let health = result_of(call(&manager, Method::RouterHealth, json!({})).await);
     assert_eq!(health["status"], "ok");
     assert_eq!(health["checked_at"], "2026-07-20T01:02:03Z");
+    assert!(health.get("auth").is_none());
 
     let version = result_of(call(&manager, Method::RouterVersion, json!({})).await);
     assert_eq!(version["version"], "router-v1");
     assert_eq!(version["deployment_id"], "prod-a");
+}
+
+#[tokio::test]
+async fn router_health_reports_auth_lifecycle_for_degraded_routers() {
+    let backend = FakeBackend::default();
+    backend.set_health(DiscoverySnapshot {
+        classification: Classification::Degraded,
+        health: Some(HealthInfo {
+            status: "degraded".into(),
+            auth: Some(RouterAuthStatus {
+                status: "logged_out".into(),
+                remote_revocation_pending: false,
+            }),
+        }),
+        ..DiscoverySnapshot::absent()
+    });
+    let manager = manager_with(backend);
+
+    let health = result_of(call(&manager, Method::RouterHealth, json!({})).await);
+    assert_eq!(health["status"], "degraded");
+    assert_eq!(health["auth"]["status"], "logged_out");
+    assert_eq!(health["auth"]["remote_revocation_pending"], false);
 }
 
 #[tokio::test]

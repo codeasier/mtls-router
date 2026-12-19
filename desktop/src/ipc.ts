@@ -146,9 +146,16 @@ export interface RouterStatus {
   manager_code?: string;
 }
 
+export interface RouterAuthStatus {
+  status: string;
+  remote_revocation_pending?: boolean;
+}
+
 export interface RouterHealth {
   status: "ok" | "degraded" | "unknown";
   checked_at: string;
+  /** Secret-free authentication lifecycle reported by the router itself. */
+  auth?: RouterAuthStatus;
 }
 
 interface OccupantInspectionBase {
