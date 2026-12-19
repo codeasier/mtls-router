@@ -72,7 +72,12 @@ async fn external_https_enrollment() {
             .unwrap()
             .into()
     }
-    let body = format!("transaction={}&csrf={}", started.transaction, csrf(&page));
+    let body = format!(
+        "transaction={}&csrf={}&code={}",
+        started.transaction,
+        csrf(&page),
+        started.short_code
+    );
     let response = browser
         .post(format!("{enroll}/enroll/native/authorize"))
         .header("Cookie", &cookie)
