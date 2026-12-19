@@ -10,6 +10,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use router_contract::protocol::RouterAuthStatus;
 use router_contract::upstream_auth::UpstreamAuth;
 use serde::Deserialize;
 use serde_json::Value;
@@ -138,6 +139,28 @@ pub struct RemoteVersion {
 struct RemoteHealth {
     #[serde(default)]
     status: String,
+    #[serde(default)]
+    auth: Option<RemoteAuth>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct RemoteAuth {
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    remote_revocation_pending: bool,
+}
+
+impl RemoteHealth {
+    /// Only the secret-free lifecycle fields of the `/health` `auth` object
+    /// are carried; a malformed object is treated as absent.
+    fn auth(&self) -> Option<RouterAuthStatus> {
+        let auth = self.auth.as_ref()?;
+        (!auth.status.is_empty()).then(|| RouterAuthStatus {
+            status: auth.status.clone(),
+            remote_revocation_pending: auth.remote_revocation_pending,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +170,7 @@ pub struct Found {
     pub listen_addr: String,
     pub version: RemoteVersion,
     pub health: String,
+    pub auth: Option<RouterAuthStatus>,
     pub state: Option<RouterState>,
 }
 
@@ -158,6 +182,7 @@ impl Found {
             listen_addr: base_url.to_owned(),
             version: RemoteVersion::default(),
             health: String::new(),
+            auth: None,
             state: None,
         }
     }
@@ -185,7 +210,10 @@ impl Found {
                 deployment_id: value.deployment_id.clone(),
                 management_protocol_version: value.management_protocol_version.clone(),
             }),
-            health: nonempty(&self.health).map(|status| HealthInfo { status }),
+            health: nonempty(&self.health).map(|status| HealthInfo {
+                status,
+                auth: self.auth.clone(),
+            }),
             log_path: state
                 .map(|value| value.log_path.as_str())
                 .filter(|path| !path.is_empty())
@@ -352,8 +380,19 @@ fn classify(
             .get_json(&config.authority, "/health", config.health_request_timeout)
             .and_then(|value| serde_json::from_value::<RemoteHealth>(value).ok());
         match healthy {
-            Some(health) if health.status == "ok" => found.health = health.status,
-            _ => {
+            Some(health) => {
+                // A correlated router that answers `/health` keeps reporting its
+                // own status and authentication lifecycle even while degraded,
+                // so an unauthenticated router is not reported as an upstream
+                // outage. An endpoint that never answers stays unknown.
+                found.auth = health.auth();
+                found.health = health.status;
+                if found.health != "ok" {
+                    found.classification = Classification::Degraded;
+                    return found;
+                }
+            }
+            None => {
                 found.classification = Classification::Degraded;
                 return found;
             }
@@ -798,6 +837,43 @@ mod tests {
                 assert_eq!(found.snapshot().pid, None);
             }
         }
+    }
+
+    #[test]
+    fn degraded_endpoint_keeps_health_and_auth_lifecycle() {
+        let host = FakeHost::new();
+        host.serve(73, "prod-a", "1", "degraded");
+        *host.health.lock().unwrap() = Some(json!({
+            "status": "degraded",
+            "upstream": "unreachable",
+            "error": "upstream probe failed",
+            "auth": {
+                "status": "logged_out",
+                "remote_revocation_pending": true,
+                "account": { "username": "canary-user" },
+            },
+        }));
+        host.state("cli", complete_state("cli", 73, "prod-a"));
+        host.all_status(Status::Genuine);
+        let found = discover(&config("prod-a", "1"), &host);
+        assert_eq!(found.classification, Classification::Degraded);
+        let health = found.snapshot().health.expect("health");
+        assert_eq!(health.status, "degraded");
+        let auth = health.auth.expect("auth");
+        assert_eq!(auth.status, "logged_out");
+        assert!(auth.remote_revocation_pending);
+    }
+
+    #[test]
+    fn endpoint_that_never_answers_health_stays_unknown() {
+        let host = FakeHost::new();
+        host.serve(73, "prod-a", "1", "ok");
+        *host.health.lock().unwrap() = None;
+        host.state("cli", complete_state("cli", 73, "prod-a"));
+        host.all_status(Status::Genuine);
+        let found = discover(&config("prod-a", "1"), &host);
+        assert_eq!(found.classification, Classification::Degraded);
+        assert!(found.snapshot().health.is_none());
     }
 
     #[test]

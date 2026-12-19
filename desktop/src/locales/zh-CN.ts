@@ -101,6 +101,18 @@ export const zhCN = {
   "router.state.degraded.title": "上游连接不可用",
   "router.state.degraded.signal": "降级运行",
   "router.state.degraded.detail": "路由进程仍在运行，但上游健康检查失败。",
+  "router.state.auth.login.title": "尚未完成 GitCode 登录",
+  "router.state.auth.login.signal": "未认证",
+  "router.state.auth.login.detail":
+    "路由进程仍在运行，但当前没有可用的 GitCode 登录会话，模型请求会被拒绝。这不是上游故障，请前往设置完成登录。",
+  "router.state.auth.membership.title": "当前账号没有准入资格",
+  "router.state.auth.membership.signal": "认证被拒绝",
+  "router.state.auth.membership.detail":
+    "路由进程仍在运行，但当前 GitCode 账号不属于准入组织，模型请求会被拒绝。请更换账号后重新登录。",
+  "router.state.auth.unavailable.title": "无法确认 GitCode 登录状态",
+  "router.state.auth.unavailable.signal": "认证不可用",
+  "router.state.auth.unavailable.detail":
+    "路由进程仍在运行，但认证状态暂时无法确认（认证服务不可用或正在刷新会话），模型请求会被拒绝。请稍后重试健康检查。",
   "router.state.stale.title": "健康检查结果已过期",
   "router.state.stale.signal": "已过期",
   "router.state.stale.detail":
@@ -140,6 +152,10 @@ export const zhCN = {
   "router.health.checking": "检查中",
   "router.health.healthy": "健康",
   "router.health.degraded": "上游不可用",
+  "router.health.auth.login": "未认证",
+  "router.health.auth.membership": "认证被拒绝",
+  "router.health.auth.unavailable": "认证不可用",
+  "router.authAction": "前往设置完成登录",
   "router.health.stale": "结果已过期",
   "router.lastChecked.label": "最近检查",
   "router.lastChecked.never": "尚未检查",

@@ -173,6 +173,7 @@ impl SupervisorBackend {
                 } else {
                     "ok".to_owned()
                 },
+                auth: None,
             }),
             log_path: None,
         }
@@ -223,13 +224,11 @@ impl Backend for SupervisorBackend {
         let Some(addr) = snapshot.listen_addr.clone() else {
             return snapshot;
         };
-        if let Some(status) = fetch_health_status(&addr).await {
-            snapshot.health = Some(HealthInfo {
-                status: status.clone(),
-            });
-            if status != "ok" {
+        if let Some(health) = fetch_health(&addr).await {
+            if health.status != "ok" {
                 snapshot.classification = Classification::Degraded;
             }
+            snapshot.health = Some(health);
         }
         snapshot
     }
@@ -243,7 +242,7 @@ impl Backend for SupervisorBackend {
     }
 }
 
-pub(super) async fn fetch_health_status(addr: &str) -> Option<String> {
+pub(super) async fn fetch_health(addr: &str) -> Option<HealthInfo> {
     let stream = TcpStream::connect(addr).await.ok()?;
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
@@ -264,8 +263,59 @@ pub(super) async fn fetch_health_status(addr: &str) -> Option<String> {
     }
     let body = response.into_body().collect().await.ok()?.to_bytes();
     let value: serde_json::Value = serde_json::from_slice(&body).ok()?;
-    value
-        .get("status")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
+    let status = value.get("status")?.as_str()?.to_owned();
+    Some(HealthInfo {
+        status,
+        auth: health_auth(&value),
+    })
+}
+
+/// Reads only the secret-free lifecycle fields of the `/health` `auth` object.
+fn health_auth(value: &serde_json::Value) -> Option<crate::protocol::RouterAuthStatus> {
+    let auth = value.get("auth")?;
+    let status = auth.get("status")?.as_str()?.to_owned();
+    Some(crate::protocol::RouterAuthStatus {
+        status,
+        remote_revocation_pending: auth
+            .get("remote_revocation_pending")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn health_auth_carries_only_lifecycle_fields() {
+        let value = json!({
+            "status": "degraded",
+            "auth": {
+                "status": "needs_login",
+                "remote_revocation_pending": true,
+                "account": { "username": "canary-user" },
+                "token": "canary-token",
+            },
+        });
+        let auth = health_auth(&value).expect("auth");
+        assert_eq!(auth.status, "needs_login");
+        assert!(auth.remote_revocation_pending);
+        let encoded = serde_json::to_string(&auth).expect("auth json");
+        assert!(!encoded.contains("canary"));
+    }
+
+    #[test]
+    fn health_auth_is_absent_without_a_readable_status() {
+        assert!(health_auth(&json!({ "status": "ok" })).is_none());
+        assert!(health_auth(&json!({ "status": "ok", "auth": {} })).is_none());
+        assert!(health_auth(&json!({ "status": "ok", "auth": "unavailable" })).is_none());
+    }
+
+    #[test]
+    fn health_auth_defaults_revocation_to_false() {
+        let auth = health_auth(&json!({ "auth": { "status": "authenticated" } })).expect("auth");
+        assert!(!auth.remote_revocation_pending);
+    }
 }

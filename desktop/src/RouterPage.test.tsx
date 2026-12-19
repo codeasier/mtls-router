@@ -269,6 +269,193 @@ describe("RouterPage states", () => {
     expect(screen.queryByText("降级运行")).not.toBeInTheDocument();
   });
 
+  it.each<{
+    name: string;
+    phase: string;
+    heading: string;
+    signal: string;
+    upstream: string;
+  }>([
+    {
+      name: "a router that is not signed in",
+      phase: "logged_out",
+      heading: "尚未完成 GitCode 登录",
+      signal: "未认证",
+      upstream: "未认证",
+    },
+    {
+      name: "an expired login",
+      phase: "login_expired",
+      heading: "尚未完成 GitCode 登录",
+      signal: "未认证",
+      upstream: "未认证",
+    },
+    {
+      name: "an account outside the admitted organization",
+      phase: "membership_required",
+      heading: "当前账号没有准入资格",
+      signal: "认证被拒绝",
+      upstream: "认证被拒绝",
+    },
+    {
+      name: "an unreadable authentication state",
+      phase: "unavailable",
+      heading: "无法确认 GitCode 登录状态",
+      signal: "认证不可用",
+      upstream: "认证不可用",
+    },
+  ])(
+    "reports $name instead of an upstream failure",
+    async ({ phase, heading, signal, upstream }) => {
+      const api = createMockApi({
+        getRouterStatus: vi.fn().mockResolvedValue({
+          state: "desktop_owned",
+          owner: "desktop",
+        }),
+        retryRouterHealth: vi.fn().mockResolvedValue({
+          status: "degraded",
+          checked_at: new Date().toISOString(),
+          auth: { status: phase, remote_revocation_pending: false },
+        }),
+      });
+
+      renderWithI18n(
+        <RouterPage
+          api={api}
+          onNavigateToAgents={vi.fn()}
+          onNavigateToLogs={vi.fn()}
+        />,
+      );
+
+      expect(
+        await screen.findByRole("heading", { name: heading }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("heading", { name: "上游连接不可用" }),
+      ).not.toBeInTheDocument();
+      expect(document.querySelector(".signal")).toHaveTextContent(signal);
+      expect(processStatusValue()).toHaveTextContent("运行中");
+      expect(
+        screen.getByText(upstream, { selector: ".health-value" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("上游不可用")).not.toBeInTheDocument();
+    },
+  );
+
+  it("keeps the upstream failure copy while the router is authenticated", async () => {
+    const api = createMockApi({
+      getRouterStatus: vi.fn().mockResolvedValue({
+        state: "desktop_owned",
+        owner: "desktop",
+      }),
+      retryRouterHealth: vi.fn().mockResolvedValue({
+        status: "degraded",
+        checked_at: new Date().toISOString(),
+        auth: { status: "authenticated", remote_revocation_pending: false },
+      }),
+    });
+
+    renderWithI18n(
+      <RouterPage
+        api={api}
+        onNavigateToAgents={vi.fn()}
+        onNavigateToLogs={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "上游连接不可用" }),
+    ).toBeInTheDocument();
+    expect(document.querySelector(".signal")).toHaveTextContent("降级运行");
+    expect(
+      screen.getByText("上游不可用", { selector: ".health-value" }),
+    ).toBeInTheDocument();
+  });
+
+  it("never claims an authentication state from an unrecognized phase", async () => {
+    const api = createMockApi({
+      getRouterStatus: vi.fn().mockResolvedValue({
+        state: "desktop_owned",
+        owner: "desktop",
+      }),
+      retryRouterHealth: vi.fn().mockResolvedValue({
+        status: "degraded",
+        checked_at: new Date().toISOString(),
+        auth: { status: "future_phase" },
+      }),
+    });
+
+    renderWithI18n(
+      <RouterPage
+        api={api}
+        onNavigateToAgents={vi.fn()}
+        onNavigateToLogs={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "上游连接不可用" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not claim an authentication state from stale health", async () => {
+    const api = createMockApi({
+      getRouterStatus: vi.fn().mockResolvedValue({
+        state: "desktop_owned",
+        owner: "desktop",
+      }),
+      retryRouterHealth: vi.fn().mockResolvedValue({
+        status: "degraded",
+        checked_at: new Date(Date.now() - 31_000).toISOString(),
+        auth: { status: "logged_out" },
+      }),
+    });
+
+    renderWithI18n(
+      <RouterPage
+        api={api}
+        onNavigateToAgents={vi.fn()}
+        onNavigateToLogs={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "健康检查结果已过期" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "尚未完成 GitCode 登录" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers the settings sign-in action only while authentication blocks the router", async () => {
+    const onNavigateToSettings = vi.fn();
+    const api = createMockApi({
+      getRouterStatus: vi.fn().mockResolvedValue({
+        state: "desktop_owned",
+        owner: "desktop",
+      }),
+      retryRouterHealth: vi.fn().mockResolvedValue({
+        status: "degraded",
+        checked_at: new Date().toISOString(),
+        auth: { status: "needs_login" },
+      }),
+    });
+
+    renderWithI18n(
+      <RouterPage
+        api={api}
+        onNavigateToAgents={vi.fn()}
+        onNavigateToLogs={vi.fn()}
+        onNavigateToSettings={onNavigateToSettings}
+      />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "前往设置完成登录" }),
+    );
+    expect(onNavigateToSettings).toHaveBeenCalledTimes(1);
+  });
+
   it("rerenders when fresh health crosses the thirty second stale boundary", async () => {
     vi.useFakeTimers();
     const api = createMockApi({

@@ -1015,6 +1015,7 @@ mod tests {
             health: Some(RouterHealth {
                 status: "ok".to_owned(),
                 checked_at: "2026-07-20T00:00:00Z".to_owned(),
+                auth: None,
             }),
             status_error: Some(PollError::new("MANAGER_FAILED")),
             ..PollSnapshot::default()
@@ -1060,6 +1061,7 @@ mod tests {
             health: Some(RouterHealth {
                 status: "ok".to_owned(),
                 checked_at: "2026-07-20T00:00:00Z".to_owned(),
+                auth: None,
             }),
             health_stale: true,
             status_error: Some(PollError::new("MANAGER_FAILED")),

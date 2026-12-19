@@ -237,10 +237,23 @@ pub struct RouterStatusResult {
     pub recent_logs: Option<Vec<String>>,
 }
 
+/// Secret-free authentication lifecycle reported next to router health, so a
+/// degraded upstream can be told apart from a missing or rejected login.
+/// Only the lifecycle phase and the remote revocation flag cross the
+/// management protocol; account, token and proof material never do.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RouterAuthStatus {
+    pub status: String,
+    #[serde(default)]
+    pub remote_revocation_pending: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RouterHealthResult {
     pub status: String,
     pub checked_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<RouterAuthStatus>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

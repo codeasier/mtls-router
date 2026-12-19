@@ -430,6 +430,7 @@ function AppContent({ api }: { api: DesktopApi }) {
               api={api}
               onNavigateToAgents={() => navigate("agents")}
               onNavigateToLogs={() => navigate("logs")}
+              onNavigateToSettings={() => navigate("settings")}
             />
           )}
           {activeSection === "logs" && <LogsPage api={api} />}

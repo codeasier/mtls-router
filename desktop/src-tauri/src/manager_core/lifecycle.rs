@@ -375,8 +375,13 @@ impl<B: Backend> Manager<B> {
             return Err(error);
         }
         Ok(RouterHealthResult {
-            status: found.health.map(|health| health.status).unwrap_or_default(),
+            status: found
+                .health
+                .as_ref()
+                .map(|health| health.status.clone())
+                .unwrap_or_default(),
             checked_at: (self.now)().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            auth: found.health.and_then(|health| health.auth),
         })
     }
 
@@ -1313,6 +1318,7 @@ pub fn version_from_parts(
 pub fn health(status: impl Into<String>) -> HealthInfo {
     HealthInfo {
         status: status.into(),
+        auth: None,
     }
 }
 

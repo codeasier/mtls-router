@@ -91,6 +91,10 @@ pub struct ManagerFailure {
 pub struct RouterHealth {
     pub status: String,
     pub checked_at: String,
+    /// Authentication lifecycle reported by the router; absent when the
+    /// router does not expose it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<crate::protocol::RouterAuthStatus>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
